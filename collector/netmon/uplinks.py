@@ -23,7 +23,8 @@ UPLINK_COMMANDS = {
     "cisco_ios": {"interface": "show interfaces {port}", "portchannel": "show etherchannel summary"},
     "cisco_nxos": {"interface": "show interface {port}", "portchannel": "show port-channel summary"},
     # SG/CBS/C1300 give byte totals, not a rate: read twice SX_SAMPLE_SECONDS apart (network team choice A).
-    "cisco_s300": {"status": "show interfaces status", "counters": "show interfaces counters"},
+    # Port by port: an SG300-28 garbles the full counters table in the middle (seen live 2026-11-30).
+    "cisco_s300": {"status": "show interfaces status", "counters": "show interfaces counters {port}"},
 }
 
 for _cmds in UPLINK_COMMANDS.values():
@@ -233,41 +234,53 @@ def poll_switch(d, platform, login, cfg, collected, at):
 
 
 def _read_sx(conn, d, selected, at, threshold, timeout):
-    """SG/CBS/C1300 rows: link speeds, then the byte counters twice, SX_SAMPLE_SECONDS apart.
+    """SG/CBS/C1300 rows: link speeds, then each uplink's byte counters twice, SX_SAMPLE_SECONDS apart.
 
-    Outgoing rate = bytes sent between the readings x 8 / seconds measured. Bundles are not known on
-    these switches yet, so every uplink is a plain port. A refused or failed command fails every row."""
+    Outgoing rate = bytes sent between the two readings of that port x 8 / seconds measured between
+    them. The counters are read port by port (short answers): an SG300-28 garbles the full table.
+    Bundles are not known on these switches yet, so every uplink is a plain port. A refused status
+    command fails every row; a refused or failed port command fails only that port's row."""
     plain = lambda **kw: [_row(d, p["port"], "port", "", p["neighbor"], at, **kw) for p in selected]
-    texts = {}
 
-    def ask(key):
+    def ask(key, port=None):
+        """(text, problem): problem is the error or the switch's refusal, else ''."""
         try:
-            text = conn.send_command(command("cisco_s300", key), read_timeout=timeout)
+            text = conn.send_command(command("cisco_s300", key, port), read_timeout=timeout)
         except Exception as exc:
-            return devices._short_error(exc)
-        texts[key] = text
-        return _rejected(text)
+            return "", devices._short_error(exc)
+        return text, _rejected(text)
 
-    problem = ask("status")
+    text, problem = ask("status")
     if problem:
         return plain(state="failed", detail=problem)
-    speeds = parse.port_speeds(texts["status"])
-    readings = []
+    speeds = parse.port_speeds(text)
+    ports = list(dict.fromkeys(p["port"] for p in selected))
+    readings = {p: [] for p in ports}  # port -> [(time, octets out or None)]
+    failed = {}  # port -> why its counters could not be read
     for i in range(2):
         if i:
             _sleep(SX_SAMPLE_SECONDS)
-        before = _clock()
-        problem = ask("counters")
-        if problem:
-            return plain(state="failed", detail=problem)
-        readings.append(((before + _clock()) / 2, parse.counter_octets(texts["counters"])))
-    (t1, first), (t2, second) = readings
-    seconds = t2 - t1
+        for port in ports:
+            if port in failed:
+                continue
+            before = _clock()
+            # The switch prints its ports in lower case (gi26, te1/0/1); safe_port is checked by command().
+            text, problem = ask("counters", port.lower())
+            if problem:
+                failed[port] = problem
+                continue
+            out = parse.counter_octets(text).get(parse.short_if(port), {}).get("out")
+            readings[port].append(((before + _clock()) / 2, out))
     rows = []
     for p in selected:
         port = parse.short_if(p["port"])
         row = _row(d, p["port"], "port", "", p["neighbor"], at)
-        a, b = first.get(port, {}).get("out"), second.get(port, {}).get("out")
+        if p["port"] in failed:
+            row.update(state="failed", detail=failed[p["port"]])
+            rows.append(row)
+            continue
+        (t1, a), (t2, b) = readings[p["port"]]
+        seconds = t2 - t1
         if a is None or b is None:
             row["detail"] = "Port not in the switch's counters"
         elif b < a:

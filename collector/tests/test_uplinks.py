@@ -210,8 +210,9 @@ class Poll(unittest.TestCase):
         self.assertEqual(conn.sent, ["show port-channel summary", "show interface Po10", "show interface Eth1/49",
                                      "show interface Eth1/50"])
 
-    def sx_poll(self, second_counters, status=fx.SX_STATUS_CBS350):
-        """One round with an SG/CBS switch whose counters read fx.SX_COUNTERS_CBS350, then second_counters."""
+    def sx_poll(self, second_counters, status=fx.SX_STATUS_CBS350, refuse=(), first_counters=fx.SX_COUNTERS_CBS350):
+        """One round with an SG/CBS switch: each per-port counters command answers first_counters before the
+        30-second wait and second_counters after it; ports in `refuse` are rejected by the switch."""
         asw = dev("10.0.1.5", "access", "cisco_s300", [
             nb("Gi24", "dsw-test-01", "10.0.1.1", peer="10.0.1.1"),           # uplink, up at 1000 Mbps
             nb("Gi2", "asw-test-09", "10.0.1.9", platform="Cisco CBS350"),     # port down: no speed
@@ -219,10 +220,18 @@ class Poll(unittest.TestCase):
             nb("Gi50", "aruba-test", "10.0.1.11", platform="Aruba 2930F")])     # not Cisco: not an uplink
         dsw = dev("10.0.1.1", "distribution", "cisco_ios", [])
         self.snapshot([asw, dsw], platforms={"10.0.1.5": "cisco_s300"})
-        readings = iter([fx.SX_COUNTERS_CBS350, second_counters])
-        conn = self.conns["10.0.1.5"] = FakeConn(lambda cmd: status if cmd == "show interfaces status"
-                                                 else next(readings) if cmd == "show interfaces counters" else None)
         now, slept = [100.0], []
+
+        def answer(cmd):
+            if cmd == "show interfaces status":
+                return status
+            if cmd.startswith("show interfaces counters "):
+                if cmd.split()[-1] in refuse:
+                    return "% Unrecognized command\n"
+                return second_counters if slept else first_counters
+            return None
+
+        conn = self.conns["10.0.1.5"] = FakeConn(answer)
 
         def sleep(seconds):
             slept.append(seconds)
@@ -237,7 +246,9 @@ class Poll(unittest.TestCase):
         """Network team choice A (2026-11-27): bytes sent between two readings 30 s apart, over the port speed."""
         # 3,000,000,000 bytes in 30 s = 800 Mbit/s = 80% of 1000 Mbps: over the 75% threshold.
         conn, slept, rows = self.sx_poll(fx.SX_COUNTERS_CBS350.replace("37884659241", "40884659241"))
-        self.assertEqual(conn.sent, ["show interfaces status", "show interfaces counters", "show interfaces counters"])
+        # Port by port (an SG300 garbles the full table; seen live 2026-11-30), lower-case as the switch prints them.
+        per_port = ["show interfaces counters gi24", "show interfaces counters gi2", "show interfaces counters gi49"]
+        self.assertEqual(conn.sent, ["show interfaces status"] + per_port + per_port)
         self.assertEqual(slept, [30])
         self.assertTrue(conn.closed)
         self.assertEqual([(r["port"], r["kind"], r["state"]) for r in rows],
@@ -264,6 +275,36 @@ class Poll(unittest.TestCase):
         self.assertEqual({(r["state"], r["detail"]) for r in rows}, {("failed", "% Unrecognized command")})
         self.assertEqual((conn.sent, slept), (["show interfaces status"], []), "stops at the first refused command")
         self.assertTrue(conn.closed)
+
+    def test_sx_refused_port_fails_only_its_row(self):
+        conn, slept, rows = self.sx_poll(fx.SX_COUNTERS_CBS350.replace("37884659241", "40884659241"), refuse=("gi2",))
+        by = {r["port"]: r for r in rows}
+        self.assertEqual((by["Gi2"]["state"], by["Gi2"]["detail"]), ("failed", "% Unrecognized command"))
+        self.assertEqual((by["Gi24"]["state"], by["Gi24"]["outPct"]), ("ok", 80.0))
+        self.assertEqual(conn.sent.count("show interfaces counters gi2"), 1, "a refused port is not asked again")
+        self.assertEqual(slept, [30])
+
+    def test_sx_per_port_output_of_an_sg300(self):
+        """The short per-port answer of an SG300 (In block, Out block, error lines) gives the rate."""
+        later = fx.SX_COUNTERS_SG300_PORT.replace("47884710482", "47959710482")  # +75,000,000 bytes in 30 s
+        status = fx.SX_STATUS_CBS350.replace("gi26     1G-Fiber       --      --     --     --  Down           --     --",
+                                             "gi26     1G-Fiber     Full    1000  Enabled  Off  Up          Disabled Off")
+        asw_ports = [nb("Gi26", "dsw-test-01", "10.0.1.1", peer="10.0.1.1")]
+        dsw = dev("10.0.1.1", "distribution", "cisco_ios", [])
+        self.snapshot([dev("10.0.1.5", "access", "cisco_s300", asw_ports), dsw], platforms={"10.0.1.5": "cisco_s300"})
+        now, slept = [100.0], []
+        answer = lambda cmd: (status if cmd == "show interfaces status" else
+                              (later if slept else fx.SX_COUNTERS_SG300_PORT) if cmd == "show interfaces counters gi26" else None)
+        self.conns["10.0.1.5"] = FakeConn(answer)
+
+        def sleep(seconds):
+            slept.append(seconds)
+            now[0] += seconds
+
+        with mock.patch("netmon.uplinks._sleep", side_effect=sleep), mock.patch("netmon.uplinks._clock", side_effect=lambda: now[0]):
+            _, data = self.poll()
+        row = next(r for r in data["ports"] if r["ip"] == "10.0.1.5")
+        self.assertEqual((row["state"], row["outBps"], row["outPct"], row["bwMbps"]), ("ok", 20000000, 2.0, 1000))
 
     def test_sx_logs_in_with_the_remembered_set_and_sends_only_show(self):
         conn, _, _ = self.sx_poll(fx.SX_COUNTERS_CBS350)

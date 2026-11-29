@@ -415,6 +415,23 @@ class UplinkParsers(unittest.TestCase):
         # Without the dashes line the columns are unknown: a wrapped value is not trusted.
         self.assertEqual(parse.counter_octets(head.splitlines()[0] + "\n" + row + " " * 56 + "56\n"), {})
 
+    def test_sx_counters_per_port_output(self):
+        """SG300 `show interfaces counters gi26`: In and Out blocks for one port, then error-counter lines."""
+        self.assertEqual(parse.counter_octets(fx.SX_COUNTERS_SG300_PORT),
+                         {"Gi26": {"in": 8954861015, "out": 47884710482}})
+
+    def test_sx_counters_rows_after_a_garbled_line_are_ignored(self):
+        """Seen live on an SG300-28: the full table comes back with one garbled line where the OutOctets
+        header should be; the Out rows that follow must never be filed as In numbers."""
+        text = ("      Port       InUcastPkts  InMcastPkts  InBcastPkts    InOctets   \n"
+                "---------------- ------------ ------------ ------------ ------------ \n"
+                "      gi25            0            0            0            0       \n"
+                "      gi26         14649357      203894       324991     8954858274  \n"
+                "3635672    268    21780     gi25            0          0         0       0     gi26  35159605  h  astPkts\n"
+                "      gi25            0            0            0            0       \n"
+                "      gi26         35159605     16669847     17221800   47884589168  \n")
+        self.assertEqual(parse.counter_octets(text), {"Gi25": {"in": 0}, "Gi26": {"in": 8954858274}})
+
     def test_sx_port_speeds(self):
         """Link speed in Mbps from SG/CBS/C1300 'show interfaces status'; down ports ('--') are left out."""
         cbs = parse.port_speeds(fx.SX_STATUS_CBS350)

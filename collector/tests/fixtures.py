@@ -823,3 +823,29 @@ SX_SYSTEM_ID_STACK = """
          1              FOC0000SX01
          2              FOC0000SX02
 """
+
+# SG300 `show interfaces counters gi26` (live sample, 2026-11-30): per-port output, In and Out blocks, then error lines.
+SX_COUNTERS_SG300_PORT = """
+      Port       InUcastPkts  InMcastPkts  InBcastPkts    InOctets   
+---------------- ------------ ------------ ------------ ------------ 
+      gi26         14649375      203903       324991     8954861015  
+
+      Port       OutUcastPkts OutMcastPkts OutBcastPkts  OutOctets   
+---------------- ------------ ------------ ------------ ------------ 
+      gi26         35159624     16670655     17222278   47884710482  
+
+Alignment Errors: 0
+FCS Errors: 0
+Single Collision Frames: 0
+Multiple Collision Frames: 0
+SQE Test Errors: 0
+Deferred Transmissions: 0
+Late Collisions: 0
+Excessive Collisions: 0
+Carrier Sense Errors: 0
+Oversize Packets: 0
+Internal MAC Rx Errors: 0
+Symbol Errors: 0
+Received Pause Frames: 0
+Transmitted Pause Frames: 0
+"""

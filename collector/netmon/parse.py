@@ -532,6 +532,11 @@ def counter_octets(text):
         if len(words) == width and re.match(r"[A-Za-z]", words[0]) and all(w.isdigit() for w in words[1:]):
             last = [short_if(words[0]), direction, [None] + [int(w) for w in words[1:]]]
             rows.append(last)
+        else:
+            # A line that is no header, row or continuation (seen live: an SG300 garbling the full table
+            # where the OutOctets header should be): rows after it belong to no known block until the
+            # next header, so they are never filed under the wrong direction.
+            direction = None
     out = {}
     for port, way, values in rows:
         if values[octets] is not None:
