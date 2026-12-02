@@ -31,6 +31,15 @@ TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
 # 4: POST /api/v1/forget (Remove a Down or SSH-failed switch). GET /api/v1/uplinks came in the same release (no bump:
 # the page treats a 404 from it as "no data yet").
 API_VERSION = 4
+
+WLC_BUSY = "The hourly WLC read is updating the dashboard data. Try again in a few seconds."
+
+
+def _wlc_holds(store):
+    """True while the hourly WLC read holds refresh.lock for its rebuild (run.wlc_run)."""
+    return (store.read("state", "refresh.lock", default={}) or {}).get("action") == "wlc"
+
+
 NETWORK_REFUSAL = "This account is not on the IT Network Team list for the network dashboard."
 CCTV_REFUSAL = "This account is not on the CCTV dashboard list. Ask the IT Network Team to add it."
 
@@ -208,10 +217,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"email": email, "canRun": True, "apiVersion": API_VERSION})
         if path == "/api/v1/status":
             reach = store.read("reachability.json", default={}) or {}
+            # The hourly WLC read holds refresh.lock for its few-second rebuild: not a switch refresh.
+            refreshing = store.running("refresh.lock") and not _wlc_holds(store)
             return self._send(200, {"run": store.read("run-status.json", default={}) or {},
                                     "running": store.running(), "reachabilityAt": reach.get("checkedAt"),
                                     "refresh": store.read("refresh-status.json", default={}) or {},
-                                    "refreshing": store.running("refresh.lock")})
+                                    "refreshing": refreshing,
+                                    "wlc": store.read("wlc-status.json", default={}) or {}})
         if path == "/api/v1/snapshot":
             return self._file("latest.json", "application/json")
         if path == "/api/v1/reachability":
@@ -278,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
         if ip not in self.server.known_switches():  # any IP of any switch row
             return self._error(404, "This address is not a switch from the last full discovery run.")
         if not store.acquire({"ip": ip, "by": email}, "refresh.lock"):
+            if _wlc_holds(store):
+                return self._error(409, WLC_BUSY)
             busy = (store.read("refresh-status.json", default={}) or {}).get("ip") or "another switch"
             return self._error(409, f"{busy} is being refreshed. Try again when it finishes (usually under a minute).")
         store.write({"state": "running", "ip": ip, "by": email, "startedAt": None, "finishedAt": None, "ok": None,
@@ -338,6 +352,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, refusal)
         who = ip or key  # the audit line and the 202 carry the id where the IP goes
         if not store.acquire({"ip": who, "by": email, "action": "forget"}, "refresh.lock"):
+            if _wlc_holds(store):
+                return self._error(409, WLC_BUSY)
             busy = (store.read("refresh-status.json", default={}) or {}).get("ip") or "another switch"
             return self._error(409, f"{busy} is being refreshed or removed. Try again when it finishes.")
         store.write({"action": "forget", "state": "running", "ip": who, "by": email, "startedAt": None,

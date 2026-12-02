@@ -291,7 +291,7 @@ def _discover(cfg, store, trigger, by, started):
     scan_info["collected"] = sum(r["ok"] for r in records)
 
     # Aruba WLCs.
-    wlcs = []
+    wlcs, wlc_at = [], None
     if cfg["wlc"]["hosts"]:
         store.status(phase="wlc")
         for h in cfg["wlc"]["hosts"]:
@@ -302,9 +302,11 @@ def _discover(cfg, store, trigger, by, started):
             progress.mark(h, state="running")
             progress.write(force=True)
             w = wlc.collect(h, wuser, wpass, cfg)
+            w["readAt"] = build.iso_now()
             progress.mark(h, state="ok" if w["ok"] else "failed", error=None if w["ok"] else w.get("error"),
                           hostname=f"{len(w.get('aps', []))} APs" if w["ok"] else "")
             wlcs.append(w)
+        wlc_at = build.iso_now()
 
     # 6. Report generation.
     store.status(phase="report")
@@ -328,6 +330,8 @@ def _discover(cfg, store, trigger, by, started):
         {"trigger": trigger, "triggeredBy": by, "startedAt": started}, ssh_closed=frozenset(closed),
         known=remembered, reach=reach, web_only=web_only, identity=ident)
     snapshot["finishedAt"] = build.iso_now()
+    if wlc_at:
+        snapshot["wlcReadAt"] = wlc_at
     progress.write(force=True, phase="done", finishedAt=snapshot["finishedAt"])
     store.write(baseline, "state", "links-baseline.json")
     store.write(counters, "state", "counters.json")
@@ -336,9 +340,20 @@ def _discover(cfg, store, trigger, by, started):
     # full run (refresh_switch, forget_switch). The same data as latest.json in raw form; never passwords.
     store.write({"generatedAt": snapshot["generatedAt"], "finishedAt": snapshot["finishedAt"],
                  "meta": {"trigger": trigger, "triggeredBy": by, "startedAt": started}, "scan": scan_info,
-                 "records": records, "wlcs": wlcs, "closed": sorted(closed), "countersBase": prev_counters,
-                 "webOnly": web_only}, "state", "last-run.json")
+                 "records": records, "wlcs": wlcs, "wlcReadAt": wlc_at, "closed": sorted(closed),
+                 "countersBase": prev_counters, "webOnly": web_only}, "state", "last-run.json")
+    if wlc_at:
+        _wlc_status(store, wlc_at, "full run", wlcs)
     return snapshot
+
+
+def _wlc_status(store, read_at, trigger, wlcs, error=None):
+    """data/wlc-status.json: when the WLCs were last read, for the dashboard (reloads the snapshot when it changes)."""
+    store.write({"readAt": read_at, "trigger": trigger, "error": error,
+                 "wlcs": [{"host": w["host"], "ok": bool(w.get("ok")) and not w.get("readFailed"),
+                           "aps": len(w.get("aps") or []),
+                           "error": (w.get("readFailed") or {}).get("error") or (None if w.get("ok") else w.get("error"))}
+                          for w in wlcs]}, "wlc-status.json")
 
 
 def _apply_reach(store, probe_results, keep_others):
@@ -465,10 +480,11 @@ def _reach_results(store):
     return (store.read("reachability.json", default={}) or {}).get("results", {}) or {}
 
 
-def _rebuild_from_last(store, cfg, records, last, now, refreshed=None):
+def _rebuild_from_last(store, cfg, records, last, now, refreshed=None, mark_refresh=True):
     """Rebuild latest.json from the last full run's raw records (state/last-run.json) without logging in.
 
-    Shared by refresh_switch (`refreshed`: the switch just re-read) and forget_switch. Known switches
+    Shared by refresh_switch (`refreshed`: the switch just re-read), forget_switch and wlc_run
+    (`mark_refresh` False: the snapshot keeps its last single-switch refresh time). Known switches
     come from state/known-switches.json and up/down misses from reachability.json, both as they are
     now (R6): a removed switch is gone, and Down / Not answering follows the latest 15-minute check. The
     identity map too (state/identity.json): one row per switch, as the full run builds it.
@@ -486,7 +502,15 @@ def _rebuild_from_last(store, cfg, records, last, now, refreshed=None):
         last["scan"], last["meta"], ssh_closed=frozenset(last.get("closed", [])), now=now,
         known=known_mod.load(store), reach=_reach_results(store), web_only=last.get("webOnly"),
         identity=identity_mod.load(store))
-    snapshot.update(generatedAt=last["generatedAt"], finishedAt=last.get("finishedAt"), refreshedAt=now)
+    snapshot.update(generatedAt=last["generatedAt"], finishedAt=last.get("finishedAt"))
+    if mark_refresh:
+        snapshot["refreshedAt"] = now
+    else:
+        prev = (store.read("latest.json", default={}) or {}).get("refreshedAt")
+        if prev:
+            snapshot["refreshedAt"] = prev
+    if last.get("wlcReadAt"):
+        snapshot["wlcReadAt"] = last["wlcReadAt"]
     store.write(baseline, "state", "links-baseline.json")
     if refreshed and refreshed in new_counters:
         counters[refreshed] = new_counters[refreshed]
@@ -692,6 +716,86 @@ def forget_switch(cfg, ip=None, by="", locked=False, key=None):
         return 1
     finally:
         store.release("refresh.lock")
+
+
+WLC_LOCK_WAIT_SECONDS = 180  # a switch refresh or removal holding refresh.lock is waited for this long
+
+
+def _merge_wlcs(old, new, hosts):
+    """This read's WLC records, in config order. A WLC that fails now but was read before keeps its last good
+    record (its APs stay listed, not "Not in WLC" for an hour) with readFailed {at, error}; build() reports it."""
+    prev = {w["host"]: w for w in old or []}
+    out = []
+    for h in hosts:
+        w, p = new[h], prev.get(h)
+        if not w["ok"] and p and p.get("ok"):
+            out.append(dict({k: v for k, v in p.items() if k != "readFailed"},
+                            readFailed={"at": w["readAt"], "error": w.get("error") or "read failed"}))
+        else:
+            out.append(w)
+    return out
+
+
+def wlc_run(cfg):
+    """Hourly WLC read (netmon-wlc task): read every Aruba WLC again (read-only show commands, as in a full run)
+    and rebuild the snapshot from state/last-run.json with the new AP data. No switch is logged in to.
+
+    Skipped while a full run goes (it reads the WLCs itself). The rebuild takes refresh.lock, so it never
+    overlaps a switch refresh or removal (waits up to WLC_LOCK_WAIT_SECONDS for one to finish)."""
+    col = cfg["collector"]
+    store = Store(col["data_dir"])
+    hosts = list(cfg["wlc"]["hosts"])
+    if not hosts:
+        log.info("No WLCs in the config; nothing to read")
+        return 0
+    if not store.acquire({"action": "wlc"}, "wlc.lock"):
+        log.warning("Another WLC read is in progress; exiting")
+        return 2
+    started = build.iso_now()
+    try:
+        if store.running():
+            log.info("A full discovery run is in progress; it reads the WLCs itself")
+            return 0
+        if not store.read("state", "last-run.json", default=None):
+            log.warning("The hourly WLC read needs one full discovery run first")
+            return 2
+        wuser, wpass = creds.get(cfg)
+        import netmiko  # noqa: F401  (same warm import as the full run)
+        new = {}
+        for h in hosts:
+            w = wlc.collect(h, wuser, wpass, cfg)
+            w["readAt"] = build.iso_now()
+            new[h] = w
+            log.info("WLC %s: %s", h, f"{len(w['aps'])} APs" if w["ok"] else w.get("error"))
+        deadline = time.monotonic() + WLC_LOCK_WAIT_SECONDS
+        while not store.acquire({"action": "wlc", "by": "hourly WLC read"}, "refresh.lock"):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("a switch refresh or removal kept the snapshot busy; the next hourly read tries again")
+            time.sleep(5)
+        try:
+            if store.running():  # started while the WLCs were being read
+                log.info("A full discovery run started; it reads the WLCs itself")
+                return 0
+            last = store.read("state", "last-run.json", default=None)
+            now = build.iso_now()
+            wlcs = _merge_wlcs(last.get("wlcs"), new, hosts)
+            last = dict(last, wlcs=wlcs, wlcReadAt=now)
+            _rebuild_from_last(store, cfg, last["records"], last, now, mark_refresh=False)
+        finally:
+            store.release("refresh.lock")
+        _wlc_status(store, now, "hourly", wlcs)
+        failed = [h for h in hosts if not new[h]["ok"]]
+        store.audit(f"wlc-read aps={sum(len(w.get('aps') or []) for w in wlcs)} failed={','.join(failed) or '-'}")
+        return 1 if failed else 0
+    except Exception as exc:
+        log.exception("Hourly WLC read failed")
+        prev = store.read("wlc-status.json", default={}) or {}
+        store.write(dict(prev, lastError={"at": build.iso_now(), "startedAt": started, "error": str(exc)[:300]}),
+                    "wlc-status.json")
+        store.audit(f"wlc-read-failed error={str(exc)[:200]!r}")
+        return 1
+    finally:
+        store.release("wlc.lock")
 
 
 def reach_run(cfg):

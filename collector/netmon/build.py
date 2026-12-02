@@ -412,6 +412,9 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
     for w in wlcs:
         if not w["ok"]:
             finding("warning", "wlc-failed", f"WLC {w['host']} collection failed: {w['error']}", w["host"])
+        elif w.get("readFailed"):  # hourly WLC read failed; its last good AP data is kept (run.wlc_run)
+            finding("warning", "wlc-stale", f"WLC {w['host']} could not be read on the hourly read "
+                    f"({w['readFailed'].get('error')}); its APs are shown as last read", w["host"])
 
     summary = {
         "switches": len(devices), "collected": len(ok), "failed": sum(d["status"] == "failed" for d in devices),

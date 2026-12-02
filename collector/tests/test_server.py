@@ -155,6 +155,23 @@ class ApiEndToEnd(unittest.TestCase):
             self.assertIn("run-request by=net@somaiya.edu", fh.read())
 
 
+    def test_hourly_wlc_read_is_not_a_switch_refresh(self):
+        """The hourly WLC read holds refresh.lock for its rebuild: status says not refreshing, and a Refresh
+        or Remove pressed then gets a plain 'try again' instead of '<some switch> is being refreshed'."""
+        self.store.write({"records": []}, "state", "last-run.json")
+        self.store.write({"schema": 1, "devices": [{"ip": "10.0.0.1"}]}, "latest.json")
+        self.store.write({"readAt": "2026-12-02T05:20:00Z", "trigger": "hourly", "error": None,
+                          "wlcs": [{"host": "10.0.0.5", "ok": True, "aps": 2, "error": None}]}, "wlc-status.json")
+        self.assertTrue(self.store.acquire({"action": "wlc", "by": "hourly WLC read"}, "refresh.lock"))
+        status = json.loads(self.req("GET", "/api/v1/status", "good")[1])
+        self.assertFalse(status["refreshing"])
+        self.assertEqual(status["wlc"]["readAt"], "2026-12-02T05:20:00Z")
+        resp, body = self.req("POST", "/api/v1/refresh", "good", body={"ip": "10.0.0.1"})
+        self.assertEqual(resp.status, 409)
+        self.assertIn("hourly WLC read", json.loads(body)["error"])
+        self.assertEqual(self.refreshes, [])
+        self.store.release("refresh.lock")
+
     def test_refresh_one_switch(self):
         post = lambda body, token="good": self.req("POST", "/api/v1/refresh", token, body=body)
         self.assertEqual(post({"ip": "10.0.0.1"}, "outsider")[0].status, 403)

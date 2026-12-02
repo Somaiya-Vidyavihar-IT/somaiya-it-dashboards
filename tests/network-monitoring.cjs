@@ -179,6 +179,17 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   vm.runInContext("openDevice('10.0.9.1')",n.ctx);const body=n.el('detail-body').innerHTML;
   assert.ok(body.includes('core-01 Eth1/11 (its Te1/1/1)'),'Shows where it was seen');assert.ok(body.includes('does not answer SSH (tcp/22) from the collector'));
   assert.equal(n.el('refresh-switch').textContent,'Reconnect');assert.ok(n.el('refresh-switch').title.startsWith('Check SSH'));}
+ // Hourly WLC read: a newer wlc.readAt reloads the snapshot once (generatedAt stays); the page says when the WLCs were read.
+ {const at='2026-11-05T05:20:00Z',ws={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false,wlc:{}};
+  let current=snapshot;const w=harness(API,(p,m)=>p==='/api/v1/status'?{status:200,body:{...ws}}:p==='/api/v1/snapshot'?{status:200,body:current}:team(p,m));await w.connect();
+  const snaps=()=>w.calls.filter(c=>c.url===API+'/api/v1/snapshot').length,before=snaps();
+  await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before,'No hourly WLC read yet: no reload');
+  ws.wlc={readAt:at,trigger:'hourly',wlcs:[{host:'10.0.0.5',ok:false,aps:2,error:'SSH timed out'}]};current={...snapshot,wlcReadAt:at};
+  await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before+1,'An hourly WLC read reloads the snapshot');
+  await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before+1,'...only once');
+  assert.ok(w.el('data-note').textContent.includes('WLCs read'),'The status line says when the WLCs were read');
+  vm.runInContext('renderAps()',w.ctx);const apc=w.el('ap-count').textContent;
+  assert.ok(apc.includes('WLCs read')&&apc.includes('(every hour)')&&apc.includes('not read: 10.0.0.5'),apc);}
  // Refresh / reconnect one switch from its details dialog.
  {const rs={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false};
   const at='2026-11-05T04:00:00Z',refreshed={...snapshot,refreshedAt:at,devices:snapshot.devices.map(d=>d.ip==='10.0.1.3'?{...d,hostname:'asw-03',status:'ok',error:null,flags:[],refreshedAt:at,refreshedBy:'net@somaiya.edu'}:d)};

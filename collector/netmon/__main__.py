@@ -33,6 +33,7 @@ def main(argv=None):
     r.add_argument("--by", default="")
     sub.add_parser("reach", help="15-minute TCP/22 reachability check")
     sub.add_parser("uplinks", help="10-minute uplink load check (outgoing rate of switch uplink ports)")
+    sub.add_parser("wlc", help="hourly WLC read: read the Aruba WLCs again and rebuild the snapshot's AP data")
     f = sub.add_parser("refresh", help="re-read one switch from the last full run and rebuild the snapshot")
     f.add_argument("--ip", required=True)
     f.add_argument("--by", default="")
@@ -99,6 +100,9 @@ def main(argv=None):
     if args.cmd == "uplinks":
         from .uplinks import poll
         return poll(cfg)
+    if args.cmd == "wlc":
+        from .run import wlc_run
+        return wlc_run(cfg)
     if args.cmd == "cctv-mail-test":
         return _cctv_mail_test(cfg, args.to)
     if args.cmd == "cctv":

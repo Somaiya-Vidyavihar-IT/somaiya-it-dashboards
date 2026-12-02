@@ -15,6 +15,7 @@ Nothing here writes to devices. Every command is asserted at import time to star
 | `netmon-full-run` | 08:00 and 16:30 IST | `python -m netmon run` |
 | `netmon-reach` | every 15 minutes | `python -m netmon reach` (TCP/22 to known switches and WLCs, no login) |
 | `netmon-uplinks` | every 10 minutes (stopped after 9) | `python -m netmon uplinks` (outgoing load of uplink ports; read-only `show` commands) |
+| `netmon-wlc` | every hour at :20 (stopped after 20 min) | `python -m netmon wlc` (Aruba WLCs read again; the snapshot's AP data is rebuilt, no switch logins) |
 | `netmon-api` | at startup, auto-restart | `python -m netmon serve` |
 | Run now (dashboard) | on demand, IT Network Team | same as the full run; one run at a time |
 | CCTV: SolarWinds read | every `cctv.poll_minutes` (5) inside `netmon-api`, and on demand | `python -m netmon cctv` runs one read by hand |
@@ -31,6 +32,8 @@ Nothing here writes to devices. Every command is asserted at import time to star
 **Neighbour issues.** The "Neighbour issues" tab lists switches whose CDP/LLDP command failed, was rejected, fell back from the template, or returned no neighbours, so a switch that hides the links behind it is easy to spot.
 
 **Known switches, Not answering, Down, Remove.** Every switch the collector has read is remembered in `data\state\known-switches.json` (last-known inventory and uplinks). A known switch that does not answer is shown as "Not answering", and as "Down" after 2 consecutive failed reachability checks (the 15-minute check or a run's own probe; a full run checks the known switches first, before the campus sweep, and two checks less than 5 minutes apart count as one). Down rows stay until a network team member presses **Remove** on the page (`POST /api/v1/forget`, or `C:\netmon\netmon forget --ip 10.0.0.5` by hand). Remove also works on an "SSH failed" row: the collector then stops logging in to that address unless a later run finds it again as a CDP/LLDP neighbour or as a Cisco host in the subnet scan (use it when an address now belongs to another device). Core seeds can never be removed. A known switch whose subnet is no longer in `config.toml` (or is excluded) is not checked or listed. A switch that answers again shows "Answering again (read at the next full run)".
+
+**Hourly WLC read (`netmon-wlc`).** `C:\netmon\netmon wlc` sends the same read-only `show ap database long`, `show ap active` and `show ap lldp neighbors` to every WLC as a full run does, then rebuilds the snapshot from `data\state\last-run.json` with the new AP data (like a single-switch refresh, but no switch is logged in to). The snapshot keeps its full-run time; `wlcReadAt` in the snapshot and `data\wlc-status.json` say when the WLCs were read, and the page reloads when that changes. A WLC that fails on an hourly read keeps its last good AP data (so its APs are not shown as "Not in WLC" for an hour) and gets a `wlc-stale` finding; the next good read clears it. Skipped while a full run goes (it reads the WLCs itself). The few-second rebuild takes `state\refresh.lock`, so it never overlaps a switch refresh or removal (it waits up to 3 minutes for one to finish). Needs one full run first (`last-run.json`).
 
 **Uplink load (`netmon-uplinks`).** `C:\netmon\netmon uplinks` reads the outgoing rate of every uplink port (output rate against the port's bandwidth; a port-channel is shown as the bundle plus its member ports) and writes `data\uplinks.json`. Core and distribution switches are read every 10 minutes, other switches when their last reading is 30 minutes old or more. Task Scheduler stops a round after 9 minutes, so the poller starts no switch after 7 minutes and writes its results as it goes; switches it did not reach are read first in the next round (core and distribution first, then the oldest readings). Task Scheduler history showing LastTaskResult `0x41306` for `netmon-uplinks` means a round was stopped at the time limit. Only the credential set that last worked for that switch is tried (no failed-login attempts added). An uplink at 75 % or more outgoing raises an alert at the first reading and clears when it drops below 75 %. SG / CBS / C1300 switches give byte totals, not a rate (`show interfaces counters`), so the poller reads the link speeds (`show interfaces status`) and then each uplink's counters (`show interfaces counters gi26`, port by port, because an SG300-28 garbles the full table) twice, 30 seconds apart, in one login: the rate is the bytes sent in between divided by the time (network team choice, 2026-11-27). Each such switch keeps a worker busy for about 30 seconds longer. Numbers too wide for their column (C1300) continue on the next line and are joined; a line the reader does not recognise ends the block, so numbers after it are never filed under the wrong heading; a port that is down (no speed), missing from the counters or whose counters were reset between the readings shows "Not read" with the reason. Bundles on these switches are not read yet, so their uplinks are shown as single ports. The page shows this on the "Uplink load" tab, an Overview tile and rows in the switch dialog.
 
@@ -78,7 +81,7 @@ A plain-language, step-by-step guide for the network team is kept in the network
     .\install-tasks.ps1 -ServiceAccount '<VM_NAME>\svc-netmon'
     curl.exe -k https://localhost:8443/api/v1/health
     ```
-    `install-tasks.ps1` registers `netmon-full-run`, `netmon-reach`, `netmon-uplinks` and `netmon-api`. When updating an older install, re-run it elevated so `netmon-uplinks` is created, and restart `netmon-api`.
+    `install-tasks.ps1` registers `netmon-full-run`, `netmon-reach`, `netmon-uplinks`, `netmon-wlc` and `netmon-api`. When updating an older install, re-run it elevated so `netmon-uplinks` and `netmon-wlc` are created, and restart `netmon-api`.
 11. **Hub.** Set `netmonApiBase` in `site/config.js` to `https://netmon.somaiya.edu:8443` and publish (`dev` first).
 
 ### Commands added in this release
@@ -86,6 +89,7 @@ A plain-language, step-by-step guide for the network team is kept in the network
 ```powershell
 C:\netmon\netmon fingerprint                  # read-only: SSH banner + web title of every collected switch model -> data\fingerprint.txt
 C:\netmon\netmon uplinks                      # one uplink load round (the netmon-uplinks task runs this)
+C:\netmon\netmon wlc                          # read the WLCs again now (the netmon-wlc task runs this every hour)
 C:\netmon\netmon forget --ip 10.0.0.5         # remove a Down or SSH-failed switch (example address); the page's Remove button does the same
 ```
 
