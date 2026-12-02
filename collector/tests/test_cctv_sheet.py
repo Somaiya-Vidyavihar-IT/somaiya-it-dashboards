@@ -231,8 +231,37 @@ class Collect(unittest.TestCase):
         snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=16), reader=self.reader,
                                         probe=self.probe, email_reader=lambda: rows, lister=lambda: TABS)
         self.assertEqual((snap["rules"]["sheetTabs"], snap["rules"]["tabsFrom"]), (["Hall"], "config"))
-        self.assertIn(("the Email Config tab has no Monitor column any more; using cctv.sheet_tabs from the VM config", "Hall"),
-                      [(p["issue"], p["text"]) for p in snap["sheetProblems"] if p["tab"] == "Email Config"])
+        gone = ("the Email Config tab has no Monitor column any more; using cctv.sheet_tabs from the VM config", "Hall")
+        self.assertIn(gone, [(p["issue"], p["text"]) for p in snap["sheetProblems"] if p["tab"] == "Email Config"])
+        # The warning stays on later reads, not only the first one after the column went away.
+        for minutes in (32, 48):
+            snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=minutes), reader=self.reader,
+                                            probe=self.probe, email_reader=lambda: rows, lister=lambda: TABS)
+            self.assertEqual(snap["rules"]["tabsFrom"], "config")
+            self.assertIn(gone, [(p["issue"], p["text"]) for p in snap["sheetProblems"]], f"read at +{minutes} min")
+
+        # An unreadable Email Config tab does not forget that the column existed.
+        def broken():
+            raise cctv_sheet.SheetError("Cannot reach Google")
+        cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=64), reader=self.reader,
+                                 probe=self.probe, email_reader=broken, lister=lambda: TABS)
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=80), reader=self.reader,
+                                        probe=self.probe, email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertIn(gone, [(p["issue"], p["text"]) for p in snap["sheetProblems"]])
+        # The column comes back: the warning goes away.
+        rows[1][1] = "Monitor"
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=96), reader=self.reader,
+                                        probe=self.probe, email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertEqual(snap["rules"]["tabsFrom"], "email-config")
+        self.assertNotIn(gone, [(p["issue"], p["text"]) for p in snap["sheetProblems"]])
+
+    def test_a_sheet_that_never_had_the_column_gets_no_warning(self):
+        self.cfg["cctv"]["sheet_tabs"] = ["Hall"]
+        for minutes in (0, 16):
+            snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=minutes), reader=self.reader,
+                                            probe=self.probe, email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
+            self.assertEqual(snap["rules"]["tabsFrom"], "config")
+            self.assertFalse([p for p in snap["sheetProblems"] if "Monitor column" in p["issue"]])
 
     def legacy_cache(self, read_at):
         """The cache as written before the Monitor column existed: no configTabs, tabsFrom or tabProblems."""

@@ -152,9 +152,10 @@ def list_tabs(sheet_id, token, http=_http):
     return [s.get("properties", {}).get("title", "") for s in data.get("sheets", [])]
 
 
-def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab):
+def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab, column_seen=False):
     """(tabs, tabsFrom, problems): which tabs to monitor. email_cfg None = Email Config could not be read;
-    existing None = the sheet's tab names are not known (nothing is filtered out)."""
+    existing None = the sheet's tab names are not known (nothing is filtered out); column_seen = this sheet's
+    Email Config tab had a Monitor column at some earlier read (remembered in the sheet cache)."""
     problems = []
 
     def problem(issue, text):
@@ -180,8 +181,8 @@ def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab):
         case = "no-yes"
     elif email_cfg is None:
         case = "unreadable"
-    else:  # no Monitor column; "gone" = it was in use before (a previous list exists): header renamed or column deleted
-        case = "gone" if previous else "no-column"
+    else:  # no Monitor column; "gone" = it existed before: header renamed or column deleted
+        case = "gone" if (previous or column_seen) else "no-column"
     if case in ("no-yes", "unreadable") or (case == "gone" and not config_tabs):
         candidate, src = (previous, "previous") if previous else (config_tabs, "config")
     else:
@@ -397,10 +398,15 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
                 existing = None
                 log.warning("CCTV sheet tab list failed: %s", str(exc)[:400])
             previous = cache.get("tabs") if same and cache.get("tabsFrom") in ("email-config", "previous") else None
-            tabs, tabs_from, tab_problems = resolve_tabs(email_cfg, previous, cc["sheet_tabs"], existing, email_tab)
+            # Remember that the Monitor column existed, so a renamed or deleted column stays reported on every read
+            # (an unreadable Email Config tab keeps what was known).
+            seen = bool(email_tab) and (bool(same and cache.get("monitorColumnSeen"))
+                                        or bool(email_cfg and email_cfg["monitorColumn"]))
+            tabs, tabs_from, tab_problems = resolve_tabs(email_cfg, previous, cc["sheet_tabs"], existing, email_tab,
+                                                         column_seen=seen)
             rows = (reader or default_reader(cfg))(tabs) if tabs else {}
             cache = {"sheetId": cc["sheet_id"], "configTabs": cc["sheet_tabs"], "tabs": tabs, "tabsFrom": tabs_from,
-                     "tabProblems": tab_problems, "readAt": _iso(now), "rows": rows,
+                     "tabProblems": tab_problems, "monitorColumnSeen": seen, "readAt": _iso(now), "rows": rows,
                      "emailRows": email_rows, "emailError": email_error}
             store.write(cache, *CACHE_FILE)
         except Exception as exc:  # keep monitoring with the last good copy
