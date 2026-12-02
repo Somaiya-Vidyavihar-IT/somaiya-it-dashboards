@@ -218,7 +218,7 @@ class Collect(unittest.TestCase):
         snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
                                         email_reader=lambda: rows, lister=lambda: ["Lab", "Hall"])
         self.assertEqual((snap["rules"]["tabsFrom"], snap["rules"]["sheetTabs"]), ("config", ["Lab", "Hall"]))
-        self.assertIn("no site is marked Monitor = Yes; using cctv.sheet_tabs from the VM config",
+        self.assertIn("no entity is marked Monitor = Yes; using cctv.sheet_tabs from the VM config",
                       [p["issue"] for p in snap["sheetProblems"]])
 
     def test_monitor_column_renamed_after_use_is_reported(self):
@@ -357,17 +357,17 @@ class ResolveTabs(unittest.TestCase):
     def test_no_yes_keeps_previous_then_config(self):
         tabs, src, probs = cctv_sheet.resolve_tabs(self.ec([]), ["Lab"], ["Hall"], None, "Email Config")
         self.assertEqual((tabs, src), (["Lab"], "previous"))
-        self.assertTrue(probs[0]["issue"].startswith("no site is marked Monitor = Yes"))
+        self.assertTrue(probs[0]["issue"].startswith("no entity is marked Monitor = Yes"))
         self.assertEqual((probs[0]["issue"], probs[0]["text"]),
-                         ("no site is marked Monitor = Yes; still monitoring the previous list", "Lab"))
+                         ("no entity is marked Monitor = Yes; still monitoring the previous list", "Lab"))
         probs = cctv_sheet.resolve_tabs(self.ec([]), None, ["Hall", "Lab"], None, "Email Config")[2]
         self.assertEqual((probs[0]["issue"], probs[0]["text"]),
-                         ("no site is marked Monitor = Yes; using cctv.sheet_tabs from the VM config", "Hall, Lab"))
+                         ("no entity is marked Monitor = Yes; using cctv.sheet_tabs from the VM config", "Hall, Lab"))
         self.assertEqual(cctv_sheet.resolve_tabs(self.ec([]), None, ["Hall"], None, "Email Config")[:2], (["Hall"], "config"))
         self.assertEqual(cctv_sheet.resolve_tabs(self.ec([]), None, [], None, "Email Config")[:2], ([], "none"))
 
     def test_an_empty_list_is_always_reported(self):
-        yes = "nothing is monitored: no site is marked Monitor = Yes and cctv.sheet_tabs is empty"
+        yes = "nothing is monitored: no entity is marked Monitor = Yes and cctv.sheet_tabs is empty"
         col = "nothing is monitored: the Email Config tab has no Monitor column and cctv.sheet_tabs is empty"
         unread = "nothing is monitored: the Email Config tab could not be read and cctv.sheet_tabs is empty"
         for email_cfg, previous, want in ((self.ec([]), None, yes), (self.ec([], column=False), None, col), (None, None, unread),

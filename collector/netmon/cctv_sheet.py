@@ -189,12 +189,12 @@ def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab, column_s
         candidate, src = config_tabs, "config"
     tabs = filt(candidate, False)
     if tabs and case in ("no-yes", "gone"):
-        problem(("no site is marked Monitor = Yes; " if case == "no-yes"
+        problem(("no entity is marked Monitor = Yes; " if case == "no-yes"
                  else "the Email Config tab has no Monitor column any more; ")
                 + ("still monitoring the previous list" if src == "previous"
                    else "using cctv.sheet_tabs from the VM config"), ", ".join(tabs))
     if not tabs:
-        why = {"no-yes": "no site is marked Monitor = Yes",
+        why = {"no-yes": "no entity is marked Monitor = Yes",
                "unreadable": "the Email Config tab could not be read"}.get(case, "the Email Config tab has no Monitor column")
         problem(f"nothing is monitored: {why} and cctv.sheet_tabs is empty", "")
     return tabs, (src if tabs else "none"), problems

@@ -142,7 +142,7 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
     for site in monitored:
         rec = out["sites"].get(site)
         if not rec or not rec["to"]:
-            prob(None, f"{site} is monitored but has no IT SPOC address, so it gets no site emails", site)
+            prob(None, f"{site} is monitored but has no IT SPOC address, so it gets no entity emails", site)
     return out
 
 
