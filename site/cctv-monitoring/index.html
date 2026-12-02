@@ -138,7 +138,7 @@ function renderGap(){
 function renderProblems(){
  if(!snap||!isSheet()){$('prob-rows').innerHTML=emptyRow(4,snap?'Only used when the CCTV sheet is the source.':noData());$('prob-note').textContent='';return}
  const rows=snap.sheetProblems||[];
- $('prob-note').textContent=`${rows.length} row${rows.length===1?'':'s'} in ${(snap.rules?.sheetTabs||[]).join(', ')||'no tabs'} not monitored · ${snap.sheetRowsSkipped||0} HDD rows skipped · sheet read ${fmt(snap.sheetReadAt)}`;
+ $('prob-note').textContent=`${rows.length} row${rows.length===1?'':'s'} ${(snap.rules?.sheetTabs||[]).length?'in '+(snap.rules.sheetTabs).join(', ')+' not monitored':'not monitored · no tab is monitored'} · ${snap.sheetRowsSkipped||0} HDD rows skipped · sheet read ${fmt(snap.sheetReadAt)}`;
  $('prob-rows').innerHTML=rows.map(p=>`<tr><td>${esc(p.tab)}</td><td>${p.row==null?'—':esc(p.row)}</td><td>${esc(p.issue)}</td><td>${esc(p.text||'—')}</td></tr>`).join('')||emptyRow(4,'No problems: every row in these tabs is monitored.');
 }
 function renderEmail(){
@@ -151,10 +151,10 @@ function renderEmail(){
  const r=e.recipients||{},list=a=>esc((a||[]).join(', ')||'—');
  $('email-rows').innerHTML=Object.keys(r).sort().map(s=>`<tr><td>${esc(s)}</td><td>${list(r[s].to)}</td><td>${list(r[s].cc)}</td><td>${list(r[s].escalation)}</td></tr>`).join('')||emptyRow(4,'No sites in the Email Config tab.');
 }
-const TABS_FROM={'email-config':' (from the Email Config Monitor column).','config':' (from the VM config: the Email Config tab has no Monitor column yet).','previous':' (previous list kept: see Sheet problems).','none':' (no tab is monitored: see Sheet problems).'};
+const TABS_FROM={'email-config':' (from the Email Config Monitor column)','config':' (from the VM config: the Email Config tab has no Monitor column yet)','previous':' (previous list kept: see Sheet problems)'};
 function renderRules(){
  const r=snap?.rules;if(!r){$('rules').innerHTML='<li>Shown after the first check.</li>';return}
- if(isSheet()){$('rules').innerHTML=[`Devices come from the CCTV sheet, tabs ${esc((r.sheetTabs||[]).join(', ')||'none')}${esc(TABS_FROM[r.tabsFrom]||'')}. Rows whose Device Type / Particulars says NVR are NVRs; camera / CCTV rows are cameras; HDD rows are skipped.`,
+ if(isSheet()){$('rules').innerHTML=[(r.sheetTabs||[]).length?`Devices come from the CCTV sheet, tabs ${esc(r.sheetTabs.join(', '))}${esc(TABS_FROM[r.tabsFrom]||'')}. Rows whose Device Type / Particulars says NVR are NVRs; camera / CCTV rows are cameras; HDD rows are skipped.`:`No sheet tab is monitored: see Sheet problems. Rows whose Device Type / Particulars says NVR are NVRs; camera / CCTV rows are cameras; HDD rows are skipped.`,
   `The collector checks every device by ${r.check==='tcp'?'TCP ports '+esc((r.tcpPorts||[]).join(', ')):'ping (ICMP)'} every ${esc(r.pollMinutes)} minutes, ${esc(r.checkTries)} tries. No reply → down.`,
   `The sheet is re-read every ${esc(r.sheetMinutes)} minutes. Rows with a bad or duplicate IP or an unknown type are listed under Sheet problems.`,
   `"Down since" comes from the collector's own checks. Down for more than ${esc(limitText())} → escalation list.`].map(t=>`<li>${t}</li>`).join('');return}
