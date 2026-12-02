@@ -231,8 +231,10 @@ def validate_cctv(raw):
         if not isinstance(tabs, list) or not all(isinstance(t, str) and t.strip() for t in tabs):
             raise ConfigError('cctv.sheet_tabs must be a list of tab names, e.g. ["VTI", "HPC"]')
         cc["sheet_tabs"] = [t.strip() for t in tabs]
-        if cc["enabled"] and not cc["sheet_tabs"]:
-            raise ConfigError("cctv.sheet_tabs is empty: list the finished tabs to monitor")
+        cc["email_config_tab"] = str(cc["email_config_tab"]).strip()
+        if cc["enabled"] and not cc["sheet_tabs"] and not cc["email_config_tab"]:
+            raise ConfigError("cctv.sheet_tabs is empty and there is no email_config_tab: list the tabs to monitor, "
+                              "or add a Monitor column to the Email Config tab")
         if cc["check"] not in ("ping", "tcp"):
             raise ConfigError('cctv.check must be "ping" or "tcp"')
         ports = cc["tcp_ports"]
@@ -248,7 +250,6 @@ def validate_cctv(raw):
             raise ConfigError("cctv.mass_down_fraction must be a number above 0 and up to 1, e.g. 0.5")
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cc["digest_time"])):
             raise ConfigError('cctv.digest_time must be HH:MM (24 h, IST), e.g. "09:00"')
-        cc["email_config_tab"] = str(cc["email_config_tab"]).strip()
         if cc["email_config_tab"] in cc["sheet_tabs"]:
             raise ConfigError("cctv.email_config_tab must not also be listed in cctv.sheet_tabs")
         for key in ("mail_from", "smtp_username"):

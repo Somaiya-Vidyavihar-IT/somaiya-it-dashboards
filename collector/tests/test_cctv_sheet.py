@@ -133,16 +133,17 @@ class Collect(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def reader(self):
+    def reader(self, tabs):
         self.reads += 1
-        return {"Lab": SIMPLE, "Hall": WIDE}
+        return {t: {"Lab": SIMPLE, "Hall": WIDE}[t] for t in tabs}
 
     def probe(self, ip):
         return None if ip in self.down else 3
 
     def collect(self, now):
         return cctv_sheet.collect_sheet(self.cfg, self.store, now=now, reader=self.reader, probe=self.probe,
-                                        email_reader=lambda: EMAIL_ROWS)
+                                        email_reader=lambda: EMAIL_ROWS,
+                                        lister=lambda: ["Lab", "Hall", "Email Config", "Notes"])
 
     def test_status_history_escalation(self):
         snap = self.collect(NOW)
@@ -168,7 +169,7 @@ class Collect(unittest.TestCase):
         self.assertNotIn("192.0.2.13", self.store.read(*cctv_sheet.REACH_FILE)["down"])
 
     def test_sheet_failure_keeps_last_copy_or_fails_clearly(self):
-        def broken():
+        def broken(tabs):
             raise cctv_sheet.SheetError("Cannot reach Google")
         with self.assertRaisesRegex(cctv_sheet.SheetError, "no earlier copy"):
             cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=broken, probe=self.probe)
@@ -180,10 +181,41 @@ class Collect(unittest.TestCase):
     def test_changed_tab_list_forces_a_reread(self):
         self.collect(NOW)
         self.cfg["cctv"]["sheet_tabs"] = ["Lab"]
-        self.reader = lambda: {"Lab": SIMPLE}
+        self.reader = lambda tabs: {"Lab": SIMPLE}
         snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=1), reader=self.reader,
                                         probe=self.probe)
         self.assertEqual(snap["nodesRead"], 4)
+
+    def test_monitor_column_switches_tabs_without_a_restart(self):
+        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "No", "h@somaiya.edu"]]
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
+                                        email_reader=lambda: rows, lister=lambda: ["Lab", "Hall"])
+        self.assertEqual((snap["rules"]["sheetTabs"], snap["rules"]["tabsFrom"], snap["nodesRead"]), (["Lab"], "email-config", 4))
+        rows[3][1] = "Yes"
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=16), reader=self.reader,
+                                        probe=self.probe, email_reader=lambda: rows, lister=lambda: ["Lab", "Hall"])
+        self.assertEqual(snap["rules"]["sheetTabs"], ["Lab", "Hall"], "picked up at the next sheet read")
+
+    def test_missing_tab_does_not_stop_the_others_and_lister_failure_is_harmless(self):
+        rows = [["Institute Name", "Monitor"], ["Lab", "Yes"], ["Typo", "Yes"]]
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
+                                        email_reader=lambda: rows, lister=lambda: ["Lab", "Hall"])
+        self.assertEqual(snap["rules"]["sheetTabs"], ["Lab"])
+        self.assertIn("Monitor = Yes but there is no tab named Typo", [p["issue"] for p in snap["sheetProblems"]])
+
+        def boom():
+            raise cctv_sheet.SheetError("Cannot reach Google")
+        rows[2][1] = "No"
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=16), reader=self.reader,
+                                        probe=self.probe, email_reader=lambda: rows, lister=boom)
+        self.assertEqual((snap["rules"]["sheetTabs"], snap["sheetError"]), (["Lab"], None))
+
+    def test_list_tabs(self):
+        seen = []
+        titles = cctv_sheet.list_tabs(SHEET_ID, "tok", http=lambda req: seen.append(req) or
+                                      {"sheets": [{"properties": {"title": "VTI"}}, {"properties": {"title": "Email Config"}}]})
+        self.assertEqual(titles, ["VTI", "Email Config"])
+        self.assertIn("fields=sheets.properties.title", seen[0].full_url)
 
     def test_tries_and_poll_dispatch(self):
         calls = []
@@ -191,7 +223,8 @@ class Collect(unittest.TestCase):
         res = cctv_sheet.check_all(["192.0.2.1"], cc, probe=lambda ip: calls.append(ip))
         self.assertEqual((res, len(calls)), ({"192.0.2.1": None}, 3))
         orig = cctv_sheet.collect_sheet
-        cctv_sheet.collect_sheet = lambda cfg, store, now=None: orig(cfg, store, now=now, reader=self.reader, probe=self.probe)
+        cctv_sheet.collect_sheet = lambda cfg, store, now=None: orig(cfg, store, now=now, reader=self.reader, probe=self.probe,
+                                                           lister=lambda: ["Lab", "Hall"])
         try:
             st = cctv.poll_once(self.cfg, self.store, by="guard@somaiya.edu")
         finally:
@@ -200,12 +233,40 @@ class Collect(unittest.TestCase):
         self.assertEqual(self.store.read("cctv.json")["source"], "sheet")
 
 
+class ResolveTabs(unittest.TestCase):
+    def ec(self, monitor, column=True):
+        return {"monitorColumn": column, "monitor": monitor}
+
+    def test_monitor_column_decides_and_missing_tabs_are_skipped(self):
+        tabs, src, probs = cctv_sheet.resolve_tabs(self.ec(["Lab", "vti", "Email Config"]), ["Hall"], ["Hall"],
+                                                   ["Lab", "VTI", "Email Config"], "Email Config")
+        self.assertEqual((tabs, src), (["Lab"], "email-config"))
+        self.assertEqual(sorted(p["issue"] for p in probs),
+                         ["Monitor = Yes but there is no tab named vti", "the Email Config tab cannot be monitored"])
+
+    def test_no_yes_keeps_previous_then_config(self):
+        tabs, src, probs = cctv_sheet.resolve_tabs(self.ec([]), ["Lab"], ["Hall"], None, "Email Config")
+        self.assertEqual((tabs, src), (["Lab"], "previous"))
+        self.assertTrue(probs[0]["issue"].startswith("no site is marked Monitor = Yes"))
+        self.assertEqual(cctv_sheet.resolve_tabs(self.ec([]), None, ["Hall"], None, "Email Config")[:2], (["Hall"], "config"))
+        self.assertEqual(cctv_sheet.resolve_tabs(self.ec([]), None, [], None, "Email Config")[:2], ([], "none"))
+
+    def test_all_yes_rows_missing_counts_as_no_yes(self):
+        tabs, src, _ = cctv_sheet.resolve_tabs(self.ec(["Gone"]), ["Lab"], [], ["Lab"], "Email Config")
+        self.assertEqual((tabs, src), (["Lab"], "previous"))
+
+    def test_no_column_uses_config_and_unreadable_uses_previous(self):
+        self.assertEqual(cctv_sheet.resolve_tabs(self.ec([], column=False), ["Lab"], ["Hall"], None, "Email Config")[:2],
+                         (["Hall"], "config"))
+        self.assertEqual(cctv_sheet.resolve_tabs(None, ["Lab"], ["Hall"], None, "Email Config")[:2], (["Lab"], "previous"))
+
+
 class ConfigRules(unittest.TestCase):
     def test_sheet_mode_validation(self):
         cc = config.validate_cctv({"source": "sheet", "sheet_id": SHEET_ID, "sheet_tabs": [" VTI ", "HPC"]})
         self.assertEqual((cc["enabled"], cc["sheet_tabs"], cc["check"], cc["tcp_ports"]), (True, ["VTI", "HPC"], "ping", [80, 554]))
         self.assertFalse(config.validate_cctv({"source": "sheet"})["enabled"], "off until sheet_id is set")
-        bad = [{"source": "excel"}, {"source": "sheet", "sheet_id": "short"}, {"source": "sheet", "sheet_id": SHEET_ID},
+        bad = [{"source": "excel"}, {"source": "sheet", "sheet_id": "short"}, {"source": "sheet", "sheet_id": SHEET_ID, "email_config_tab": ""},
                {"source": "sheet", "sheet_id": SHEET_ID, "sheet_tabs": ["VTI"], "check": "snmp"},
                {"source": "sheet", "sheet_id": SHEET_ID, "sheet_tabs": ["VTI"], "tcp_ports": [0]},
                {"source": "sheet", "sheet_id": SHEET_ID, "sheet_tabs": ["VTI"], "check_workers": 0}]
