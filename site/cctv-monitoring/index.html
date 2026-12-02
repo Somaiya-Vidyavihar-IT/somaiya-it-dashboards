@@ -151,7 +151,7 @@ function renderEmail(){
  const r=e.recipients||{},list=a=>esc((a||[]).join(', ')||'—');
  $('email-rows').innerHTML=Object.keys(r).sort().map(s=>`<tr><td>${esc(s)}</td><td>${list(r[s].to)}</td><td>${list(r[s].cc)}</td><td>${list(r[s].escalation)}</td></tr>`).join('')||emptyRow(4,'No sites in the Email Config tab.');
 }
-const TABS_FROM={'email-config':' (from the Email Config Monitor column)','config':' (from the VM config: the Email Config tab has no Monitor column yet)','previous':' (previous list kept: see Sheet problems)'};
+const TABS_FROM={'email-config':' (from the Email Config Monitor column)','config':' (from the VM config)','previous':' (previous list kept: see Sheet problems)'};
 function renderRules(){
  const r=snap?.rules;if(!r){$('rules').innerHTML='<li>Shown after the first check.</li>';return}
  if(isSheet()){$('rules').innerHTML=[(r.sheetTabs||[]).length?`Devices come from the CCTV sheet, tabs ${esc(r.sheetTabs.join(', '))}${esc(TABS_FROM[r.tabsFrom]||'')}. Rows whose Device Type / Particulars says NVR are NVRs; camera / CCTV rows are cameras; HDD rows are skipped.`:`No sheet tab is monitored: see Sheet problems. Rows whose Device Type / Particulars says NVR are NVRs; camera / CCTV rows are cameras; HDD rows are skipped.`,

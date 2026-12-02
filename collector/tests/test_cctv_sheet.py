@@ -221,6 +221,76 @@ class Collect(unittest.TestCase):
         self.assertIn("no site is marked Monitor = Yes; using cctv.sheet_tabs from the VM config",
                       [p["issue"] for p in snap["sheetProblems"]])
 
+    def test_monitor_column_renamed_after_use_is_reported(self):
+        self.cfg["cctv"]["sheet_tabs"] = ["Hall"]
+        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "Yes", "h@somaiya.edu"]]
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
+                                        email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertEqual((snap["rules"]["sheetTabs"], snap["rules"]["tabsFrom"]), (["Lab", "Hall"], "email-config"))
+        rows[1][1] = "Live?"
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=16), reader=self.reader,
+                                        probe=self.probe, email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertEqual((snap["rules"]["sheetTabs"], snap["rules"]["tabsFrom"]), (["Hall"], "config"))
+        self.assertIn(("the Email Config tab has no Monitor column any more; using cctv.sheet_tabs from the VM config", "Hall"),
+                      [(p["issue"], p["text"]) for p in snap["sheetProblems"] if p["tab"] == "Email Config"])
+
+    def legacy_cache(self, read_at):
+        """The cache as written before the Monitor column existed: no configTabs, tabsFrom or tabProblems."""
+        self.store.write({"sheetId": SHEET_ID, "tabs": ["Lab", "Hall"], "readAt": read_at,
+                          "rows": {"Lab": SIMPLE, "Hall": WIDE}, "emailRows": EMAIL_ROWS, "emailError": None},
+                         *cctv_sheet.CACHE_FILE)
+
+    def test_legacy_cache_is_used_when_google_is_unreachable(self):
+        def down(*a):
+            raise cctv_sheet.SheetError("Cannot reach Google")
+        self.legacy_cache("2026-11-13T05:00:00Z")  # older than sheet_minutes: a re-read is due and fails
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=down, probe=self.probe,
+                                        email_reader=down, lister=down)
+        self.assertEqual((snap["nodesRead"], snap["sheetReadAt"], snap["rules"]["tabsFrom"], snap["rules"]["sheetTabs"]),
+                         (6, "2026-11-13T05:00:00Z", "config", ["Lab", "Hall"]))
+        self.assertIn("Cannot reach Google", snap["sheetError"])
+        # An edited cctv.sheet_tabs forces a re-read; while Google is down the cached rows are still used.
+        self.cfg["cctv"]["sheet_tabs"] = ["Lab"]
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=down, probe=self.probe,
+                                        email_reader=down, lister=down)
+        self.assertEqual((snap["nodesRead"], snap["rules"]["tabsFrom"]), (6, "config"))
+        self.assertIn("Cannot reach Google", snap["sheetError"])
+        # Another sheet's cache is not an earlier copy of this one.
+        self.cfg["cctv"]["sheet_id"] = SHEET_ID[::-1]
+        with self.assertRaisesRegex(cctv_sheet.SheetError, "no earlier copy"):
+            cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=down, probe=self.probe, email_reader=down, lister=down)
+
+    def test_recent_legacy_cache_needs_no_extra_read(self):
+        self.legacy_cache("2026-11-13T05:59:00Z")
+        snap = self.collect(NOW)
+        self.assertEqual((self.reads, snap["nodesRead"], snap["rules"]["tabsFrom"], snap["sheetError"]), (0, 6, "config", None))
+
+    def test_unreadable_email_config_keeps_the_previous_list(self):
+        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "No", "h@somaiya.edu"]]
+        sheet = cctv_sheet.load_sheet(self.cfg, self.store, NOW, reader=self.reader, email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertEqual((sheet["tabs"], sheet["tabsFrom"]), (["Lab"], "email-config"))
+
+        def boom():
+            raise cctv_sheet.SheetError("Cannot reach Google")
+        sheet = cctv_sheet.load_sheet(self.cfg, self.store, NOW + timedelta(minutes=16), reader=self.reader,
+                                      email_reader=boom, lister=lambda: TABS)
+        self.assertEqual((sheet["tabs"], sheet["tabsFrom"], sheet["error"], sorted(sheet["rows"])),
+                         (["Lab"], "previous", None, ["Lab"]))
+        self.assertIn("Cannot reach Google", sheet["emailError"])
+
+    def test_failed_tab_read_keeps_the_cached_list(self):
+        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "No", "h@somaiya.edu"]]
+        cctv_sheet.load_sheet(self.cfg, self.store, NOW, reader=self.reader, email_reader=lambda: rows, lister=lambda: TABS)
+        rows[3][1] = "Yes"
+
+        def broken(tabs):
+            raise cctv_sheet.SheetError("Cannot reach Google")
+        sheet = cctv_sheet.load_sheet(self.cfg, self.store, NOW + timedelta(minutes=16), reader=broken,
+                                      email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertEqual((sheet["tabs"], sheet["tabsFrom"], sorted(sheet["rows"]), sheet["readAt"]),
+                         (["Lab"], "email-config", ["Lab"], "2026-11-13T06:00:00Z"))
+        self.assertIn("Cannot reach Google", sheet["error"])
+
     def test_list_tabs(self):
         seen = []
         titles = cctv_sheet.list_tabs(SHEET_ID, "tok", http=lambda req: seen.append(req) or
@@ -268,13 +338,29 @@ class ResolveTabs(unittest.TestCase):
         self.assertEqual(cctv_sheet.resolve_tabs(self.ec([]), None, [], None, "Email Config")[:2], ([], "none"))
 
     def test_an_empty_list_is_always_reported(self):
-        want = "nothing is monitored: no site is marked Monitor = Yes and cctv.sheet_tabs is empty"
-        for email_cfg, previous in ((self.ec([]), None), (self.ec([], column=False), None), (None, None),
-                                    (self.ec(["Gone"]), None), (self.ec(["Email Config"]), None)):
+        yes = "nothing is monitored: no site is marked Monitor = Yes and cctv.sheet_tabs is empty"
+        col = "nothing is monitored: the Email Config tab has no Monitor column and cctv.sheet_tabs is empty"
+        unread = "nothing is monitored: the Email Config tab could not be read and cctv.sheet_tabs is empty"
+        for email_cfg, previous, want in ((self.ec([]), None, yes), (self.ec([], column=False), None, col), (None, None, unread),
+                                          (self.ec(["Gone"]), None, yes), (self.ec(["Email Config"]), None, yes),
+                                          (self.ec([], column=False), ["Gone"], col), (None, ["Gone"], unread)):
             tabs, src, probs = cctv_sheet.resolve_tabs(email_cfg, previous, [], ["Lab"], "Email Config")
             self.assertEqual((tabs, src), ([], "none"))
-            self.assertEqual([p["issue"] for p in probs].count(want), 1, email_cfg)
-            self.assertEqual([p["issue"] for p in probs if p["issue"].startswith("no site")], [], "no misleading text")
+            issues = [p["issue"] for p in probs]
+            self.assertEqual(issues.count(want), 1, email_cfg)
+            self.assertEqual(sum(i.startswith("nothing is monitored") for i in issues), 1, "exactly one per call")
+            self.assertEqual([i for i in issues if i.startswith("no site") or "any more" in i], [], "no misleading text")
+
+    def test_monitor_column_removed_after_use_is_reported(self):
+        gone = "the Email Config tab has no Monitor column any more; "
+        tabs, src, probs = cctv_sheet.resolve_tabs(self.ec([], column=False), ["Lab"], ["Hall"], None, "Email Config")
+        self.assertEqual((tabs, src), (["Hall"], "config"))
+        self.assertEqual([(p["issue"], p["text"]) for p in probs], [(gone + "using cctv.sheet_tabs from the VM config", "Hall")])
+        tabs, src, probs = cctv_sheet.resolve_tabs(self.ec([], column=False), ["Lab"], [], None, "Email Config")
+        self.assertEqual((tabs, src), (["Lab"], "previous"), "sheet_tabs empty: keep monitoring the previous list")
+        self.assertEqual([(p["issue"], p["text"]) for p in probs], [(gone + "still monitoring the previous list", "Lab")])
+        self.assertEqual(cctv_sheet.resolve_tabs(self.ec([], column=False), None, ["Hall"], None, "Email Config")[2], [],
+                         "no column and never used: nothing to report")
 
     def test_all_yes_rows_missing_counts_as_no_yes(self):
         tabs, src, _ = cctv_sheet.resolve_tabs(self.ec(["Gone"]), ["Lab"], [], ["Lab"], "Email Config")

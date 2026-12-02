@@ -4,7 +4,9 @@
   collector host (cctv.service_account_file); the sheet is shared with the account's email as Viewer.
 - Which tabs are read: the Email Config tab's Monitor column decides (rows with Monitor = Yes, one tab per site name).
   1) Monitor column with Yes rows: those tabs. 2) Column but no Yes row: keep the previous list, else cctv.sheet_tabs.
-  3) No Monitor column: cctv.sheet_tabs. 4) Email Config unreadable: keep the previous list, else cctv.sheet_tabs.
+  3) No Monitor column: cctv.sheet_tabs; if the column was in use before (renamed or deleted), a Sheet problem says so
+  and, while cctv.sheet_tabs is empty, the previous list is kept. 4) Email Config unreadable: keep the previous list,
+  else cctv.sheet_tabs.
   Names are matched exactly; a name with no tab is skipped and reported as a sheet problem. In each tab the header row is the first row with
   an "IP" cell; the columns used are Location, "Device Type" or "Particulars", IP, and when present Model,
   Serial No., Warranty, Date of Expiry and Status. Rows typed NVR are NVRs; camera/CCTV rows are cameras;
@@ -175,19 +177,25 @@ def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab):
         ok = filt(email_cfg["monitor"], True)
         if ok:
             return ok, "email-config", problems
-        no_yes = True
-    else:
-        no_yes = False
-    if email_cfg is None or no_yes:
+        case = "no-yes"
+    elif email_cfg is None:
+        case = "unreadable"
+    else:  # no Monitor column; "gone" = it was in use before (a previous list exists): header renamed or column deleted
+        case = "gone" if previous else "no-column"
+    if case in ("no-yes", "unreadable") or (case == "gone" and not config_tabs):
         candidate, src = (previous, "previous") if previous else (config_tabs, "config")
     else:
         candidate, src = config_tabs, "config"
     tabs = filt(candidate, False)
-    if tabs and no_yes:
-        problem("no site is marked Monitor = Yes; " + ("still monitoring the previous list" if src == "previous"
-                else "using cctv.sheet_tabs from the VM config"), ", ".join(tabs))
+    if tabs and case in ("no-yes", "gone"):
+        problem(("no site is marked Monitor = Yes; " if case == "no-yes"
+                 else "the Email Config tab has no Monitor column any more; ")
+                + ("still monitoring the previous list" if src == "previous"
+                   else "using cctv.sheet_tabs from the VM config"), ", ".join(tabs))
     if not tabs:
-        problem("nothing is monitored: no site is marked Monitor = Yes and cctv.sheet_tabs is empty", "")
+        why = {"no-yes": "no site is marked Monitor = Yes",
+               "unreadable": "the Email Config tab could not be read"}.get(case, "the Email Config tab has no Monitor column")
+        problem(f"nothing is monitored: {why} and cctv.sheet_tabs is empty", "")
     return tabs, (src if tabs else "none"), problems
 
 
@@ -364,7 +372,11 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
     from .cctv_mail import parse_email_config
     cc = cfg["cctv"]
     cache = store.read(*CACHE_FILE, default={}) or {}
-    fresh = cache.get("configTabs") == cc["sheet_tabs"] and cache.get("sheetId") == cc["sheet_id"]
+    same = cache.get("sheetId") == cc["sheet_id"]
+    # A list from the Monitor column does not depend on cctv.sheet_tabs; a cache from before the column (no
+    # configTabs) is compared by its tabs, so the first round after the upgrade needs no extra read.
+    fresh = same and (cache.get("tabsFrom") == "email-config"
+                      or cache.get("configTabs", cache.get("tabs")) == cc["sheet_tabs"])
     last = _utc(cache.get("readAt"))
     error = None
     if not fresh or last is None or (now - last).total_seconds() >= cc["sheet_minutes"] * 60:
@@ -384,7 +396,6 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
             except Exception as exc:  # tab names unknown: nothing is filtered, the read itself reports a bad name
                 existing = None
                 log.warning("CCTV sheet tab list failed: %s", str(exc)[:400])
-            same = cache.get("sheetId") == cc["sheet_id"]
             previous = cache.get("tabs") if same and cache.get("tabsFrom") in ("email-config", "previous") else None
             tabs, tabs_from, tab_problems = resolve_tabs(email_cfg, previous, cc["sheet_tabs"], existing, email_tab)
             rows = (reader or default_reader(cfg))(tabs) if tabs else {}
@@ -395,10 +406,11 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
         except Exception as exc:  # keep monitoring with the last good copy
             error = str(exc)[:400]
             log.warning("CCTV sheet read failed: %s", error)
-            if not fresh or "rows" not in cache:
+            if not same or "rows" not in cache:  # any earlier copy of this sheet beats no monitoring at all
                 raise SheetError(f"The CCTV sheet could not be read and there is no earlier copy: {error}")
+    # A cache written before the Monitor column has no tabsFrom: its tabs came from cctv.sheet_tabs.
     return {"rows": cache["rows"], "readAt": cache["readAt"], "error": error, "emailRows": cache.get("emailRows"),
-            "emailError": cache.get("emailError"), "tabs": cache.get("tabs", []), "tabsFrom": cache.get("tabsFrom", "none"),
+            "emailError": cache.get("emailError"), "tabs": cache.get("tabs", []), "tabsFrom": cache.get("tabsFrom", "config"),
             "tabProblems": cache.get("tabProblems", [])}
 
 

@@ -69,7 +69,8 @@ def duration(hours):
 
 def _role(header):
     h = header.strip().lower()
-    if "monitor" in h:
+    # "Monitor", "Monitor?", "Monitoring": the Yes/No column; "Monitoring SPOC", "Monitor team email" stay address columns.
+    if h.startswith("monitor") and not any(w in h for w in ("spoc", "team", "email", "cc", "escalat")):
         return "monitor"
     if "escalat" in h:
         return "escalation"
@@ -392,6 +393,8 @@ def process(cfg, store, snap, now=None, send=None):
                       "Please take necessary action to resolve the issue."),
                 ("table", None, [(d, "DOWN", _since(d, "")) for d in cams], "Down Since")])
     by_ip = {d["ip"]: d for d in devs}
+    for site in [s for s in st["mass"] if s not in by_site]:  # site no longer monitored: no "back up" mail
+        del st["mass"][site]
     for site, mass in list(st["mass"].items()):
         still = [ip for ip in mass["ips"] if by_ip.get(ip, {}).get("status") == "down"]
         if len(still) <= len(mass["ips"]) * 0.2:

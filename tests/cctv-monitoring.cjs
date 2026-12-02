@@ -122,7 +122,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.el('rules').innerHTML.includes('ping (ICMP)'));
  const rulesCase=async(rules,body,want,note)=>{h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,rules:{...sheetSnap.rules,...rules}}}:viewer(p,m));await h.connect();const t=h.el('rules').innerHTML;assert.ok(t.startsWith('<li>'+want+' Rows whose'),'Rules line exact: '+t.slice(0,160));if(note!==undefined)assert.ok(h.el('prob-note').textContent.startsWith(note),'Problems note: '+h.el('prob-note').textContent)};
  await rulesCase({tabsFrom:'email-config'},0,'Devices come from the CCTV sheet, tabs Lab (from the Email Config Monitor column).','1 row in Lab not monitored · ');
- await rulesCase({tabsFrom:'config'},0,'Devices come from the CCTV sheet, tabs Lab (from the VM config: the Email Config tab has no Monitor column yet).');
+ await rulesCase({tabsFrom:'config'},0,'Devices come from the CCTV sheet, tabs Lab (from the VM config).');
  await rulesCase({tabsFrom:'previous'},0,'Devices come from the CCTV sheet, tabs Lab (previous list kept: see Sheet problems).');
  await rulesCase({tabsFrom:undefined},0,'Devices come from the CCTV sheet, tabs Lab.');
  await rulesCase({sheetTabs:[],tabsFrom:'none'},0,'No sheet tab is monitored: see Sheet problems.','1 row not monitored · no tab is monitored · 2 HDD rows skipped · ');

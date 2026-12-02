@@ -135,6 +135,18 @@ class EmailConfigTab(unittest.TestCase):
         self.assertEqual((out["monitorColumn"], out["monitor"]), (False, []))
         self.assertEqual((cctv_mail.parse_email_config(None)["monitorColumn"], cctv_mail.parse_email_config(None)["monitor"]), (False, []))
 
+    def test_monitor_header_is_narrow(self):
+        rows = [["Emails", "Off"], ["Institute Name", "Monitoring SPOC", "IT SPOC"], ["Lab", "mon@somaiya.edu", "a@somaiya.edu"]]
+        out = cctv_mail.parse_email_config(rows)
+        self.assertFalse(out["monitorColumn"], "an address column whose header starts with Monitor is not the Monitor column")
+        self.assertEqual(out["sites"]["Lab"]["to"], ["mon@somaiya.edu", "a@somaiya.edu"])
+        self.assertEqual(out["problems"], [])
+        for head in ("Monitor?", " MONITOR ", "Monitoring"):
+            out = cctv_mail.parse_email_config([["Institute Name", head, "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"]])
+            self.assertEqual((out["monitorColumn"], out["monitor"], out["sites"]["Lab"]["to"]), (True, ["Lab"], ["a@somaiya.edu"]), head)
+        for head in ("Monitor team email", "Monitor CC", "Monitor escalation"):
+            self.assertFalse(cctv_mail.parse_email_config([["Institute Name", head]])["monitorColumn"], head)
+
 
 class Rules(Base):
     def test_first_run_is_quiet_then_nvr_down_after_two_checks_and_back_up(self):
@@ -176,6 +188,22 @@ class Rules(Base):
             self.world.set_up(f"192.0.2.{i}")
         self.round(t + timedelta(minutes=40))
         self.assertEqual(self.kinds(), ["mass-down", "mass-up"])
+
+    def test_site_switched_off_during_a_mass_outage_gets_no_back_up_mail(self):
+        for i in range(3, 6):
+            self.world.devs[f"198.51.100.{i}"] = dev(f"198.51.100.{i}", tab="Hall", nvr="Hall NVR (198.51.100.1)")
+        self.round(T0)
+        t = T0 + timedelta(minutes=5)
+        for i in range(2, 6):
+            self.world.set_down(f"198.51.100.{i}", t)
+        self.round(t)
+        self.assertEqual(self.kinds(), ["mass-down"])
+        self.assertIn("Hall", self.store.read(*cctv_mail.STATE_FILE)["mass"])
+        # Hall set to Monitor = No while its cameras are still down: its devices leave the snapshot.
+        self.world.devs = {ip: d for ip, d in self.world.devs.items() if d["tab"] != "Hall"}
+        self.round(t + timedelta(minutes=15))
+        self.assertEqual(self.kinds(), ["mass-down"], "no false 'cameras back up' mail for a site no longer monitored")
+        self.assertNotIn("Hall", self.store.read(*cctv_mail.STATE_FILE)["mass"])
 
     def test_single_camera_only_in_the_daily_report(self):
         self.round(T0)  # first run at 09:30 IST: the first report is tomorrow
