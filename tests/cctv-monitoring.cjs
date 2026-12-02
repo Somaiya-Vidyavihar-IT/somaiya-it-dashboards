@@ -108,7 +108,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   sheetProblems:[{tab:'Lab',row:9,issue:'IP missing or not valid',text:'10.1. <b>1</b>.76'}],notInSolarWinds:[],
   email:{mode:'test',switch:'Test',mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',lastSentAt:'2026-11-13T05:00:00Z',sentToday:2,waiting:1,lastError:'SMTPAuthenticationError: bad <i>password</i>',
    recipients:{Lab:{to:['spoc@somaiya.edu'],cc:['partner<b>@example.com'],escalation:[]}}},
-  rules:{source:'sheet',sheetTabs:['Lab'],check:'ping',tcpPorts:[80,554],checkTries:2,escalateHours:48,pollMinutes:5,sheetMinutes:15,ipamRanges:[]}};
+  rules:{source:'sheet',sheetTabs:['Lab'],tabsFrom:'email-config',check:'ping',tcpPorts:[80,554],checkTries:2,escalateHours:48,pollMinutes:5,sheetMinutes:15,ipamRanges:[]}};
  h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  assert.equal(h.el('eyebrow').textContent,'CAMPUS CCTV · FROM THE CCTV SHEET');
  assert.equal(h.el('nav-gap').hidden,true,'No SolarWinds gap tab in sheet mode');assert.equal(h.el('nav-problems').hidden,false);
@@ -119,7 +119,11 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.el('prob-rows').innerHTML.includes('10.1. &lt;b&gt;1&lt;/b&gt;.76'),'Sheet text is escaped');
  assert.ok(h.el('stats').innerHTML.includes('SHEET PROBLEMS')&&!h.el('stats').innerHTML.includes('NOT IN SOLARWINDS'));
  assert.ok(h.el('esc-rows').innerHTML.includes('3 d 0 h')&&!h.el('esc-rows').innerHTML.includes('≥'),'Observed outages are exact');
- assert.ok(h.el('rules').innerHTML.includes('ping (ICMP)'));assert.equal(h.el('poll-now').textContent,'Check now');
+ assert.ok(h.el('rules').innerHTML.includes('ping (ICMP)'));assert.ok(h.el('rules').innerHTML.includes('tabs Lab (from the Email Config Monitor column).'),'Rules line says the tabs come from the Monitor column');
+ for(const [from,text] of [['config','from the VM config: the Email Config tab has no Monitor column yet'],['previous','previous list kept: see Sheet problems']]){h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,rules:{...sheetSnap.rules,tabsFrom:from}}}:viewer(p,m));await h.connect();assert.ok(h.el('rules').innerHTML.includes(text),'Rules line for '+from)}
+ h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,rules:{...sheetSnap.rules,sheetTabs:[],tabsFrom:'none'}}}:viewer(p,m));await h.connect();
+ assert.ok(h.el('rules').innerHTML.includes('tabs none (no tab is monitored: see Sheet problems).'),'Empty tab list still reads sensibly');assert.ok(h.el('prob-note').textContent.includes('in no tabs'),'Sheet problems note with no tabs');
+ h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();assert.equal(h.el('poll-now').textContent,'Check now');
  assert.ok(h.el('email-note').textContent.startsWith('Test: emails go only to the IT Network Team'),'Email switch state is shown');
  assert.ok(h.el('email-note').textContent.includes('1 waiting to be sent')&&h.el('email-note').textContent.includes('last error: SMTPAuthenticationError'));
  assert.ok(h.el('email-rows').innerHTML.includes('partner&lt;b&gt;@example.com')&&h.el('email-rows').innerHTML.includes('spoc@somaiya.edu'),'Recipients are listed, escaped');

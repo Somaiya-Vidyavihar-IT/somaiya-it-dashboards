@@ -150,7 +150,12 @@ def main(argv=None):
         cc = cfg["cctv"]
         if cc["enabled"] and cc["source"] == "sheet":
             sa = cc["service_account_file"]
-            print(f"  CCTV: sheet {cc['sheet_id'][:12]}..., tabs {', '.join(cc['sheet_tabs'])}, {cc['check']} check, "
+            if cc["email_config_tab"]:
+                tabs = (f"tabs from the Email Config Monitor column (VM list: "
+                        f"{', '.join(cc['sheet_tabs']) or 'none'}, used only until that column exists)")
+            else:
+                tabs = f"tabs {', '.join(cc['sheet_tabs'])}"
+            print(f"  CCTV: sheet {cc['sheet_id'][:12]}..., {tabs}, {cc['check']} check, "
                   f"{len(cc['viewers'])} viewer emails, every {cc['poll_minutes']} min")
             print(f"  {'found  ' if os.path.exists(sa) else 'MISSING'} {sa} (service account key for the CCTV sheet)")
             print(f"  CCTV emails: from {cc['mail_from']} via {cc['smtp_host']}:{cc['smtp_port']} "
@@ -212,8 +217,8 @@ def _cctv(cfg):
     s = snap.get("summary", {})
     cam, nvr = s.get("cameras", {}), s.get("nvrs", {})
     if snap.get("source") == "sheet":
-        print(f"Checked {snap.get('nodesRead')} devices from the CCTV sheet ({', '.join(cfg['cctv']['sheet_tabs'])}) "
-              f"by {cfg['cctv']['check']} in {st.get('seconds')} s.")
+        print(f"Checked {snap.get('nodesRead')} devices from the CCTV sheet ({', '.join(snap.get('rules', {}).get('sheetTabs') or []) or 'no tabs'}, "
+              f"from {snap.get('rules', {}).get('tabsFrom', 'config')}) by {cfg['cctv']['check']} in {st.get('seconds')} s.")
         if snap.get("sheetError"):
             print(f"  WARNING: sheet read failed, using the copy from {snap.get('sheetReadAt')}: {snap['sheetError']}")
         print(f"  Sheet problems (bad/duplicate IPs, unknown types): {s.get('sheetProblems')}")

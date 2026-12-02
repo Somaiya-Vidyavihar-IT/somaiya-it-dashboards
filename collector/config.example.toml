@@ -75,7 +75,8 @@ python = ""                               # interpreter for Run now; blank = the
 [cctv]
 source = "sheet"                          # "sheet" or "solarwinds"
 sheet_id = ""                             # e.g. "<SHEET_ID>" (between /d/ and /edit in its address); blank = off
-sheet_tabs = ["<FINISHED_TAB>"]           # only these tabs are monitored; add tabs as they are finished
+sheet_tabs = ["<FINISHED_TAB>"]           # optional fallback: used only while the Email Config tab has no Monitor column
+                                          # (Monitor = Yes rows there decide which tabs are monitored and override this)
 service_account_file = 'C:\netmon\secrets\cctv-sheet.json'
 sheet_minutes = 15                        # re-read the sheet at most this often
 check = "ping"                            # "ping" (ICMP echo) or "tcp" (connect to tcp_ports)
