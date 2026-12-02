@@ -175,12 +175,19 @@ def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab):
         ok = filt(email_cfg["monitor"], True)
         if ok:
             return ok, "email-config", problems
-        problem("no site is marked Monitor = Yes; still monitoring the previous list", ", ".join(previous or config_tabs))
-    if email_cfg is None or email_cfg["monitorColumn"]:
+        no_yes = True
+    else:
+        no_yes = False
+    if email_cfg is None or no_yes:
         candidate, src = (previous, "previous") if previous else (config_tabs, "config")
     else:
         candidate, src = config_tabs, "config"
     tabs = filt(candidate, False)
+    if tabs and no_yes:
+        problem("no site is marked Monitor = Yes; " + ("still monitoring the previous list" if src == "previous"
+                else "using cctv.sheet_tabs from the VM config"), ", ".join(tabs))
+    if not tabs:
+        problem("nothing is monitored: no site is marked Monitor = Yes and cctv.sheet_tabs is empty", "")
     return tabs, (src if tabs else "none"), problems
 
 
