@@ -9,6 +9,7 @@ Everything about who gets what is in the sheet's "Email Config" tab:
 Institute Name is the monitored tab's name. IT SPOC cells are To, CC cells are Cc, Escalation cells are added
 only to the 48 h / 7 day escalations. The IT Network Team (cctv.email_team) is copied on urgent emails and
 escalations. Test sends everything only to the team, marked with who would have got it.
+A Monitor column (Yes/No) decides which tabs are monitored (see cctv_sheet.resolve_tabs).
 
 Emails (each at most once per outage, remembered in state/cctv-mail.json, so restarts never resend):
   NVR down       an NVR fails cctv.nvr_down_checks rounds in a row; "back up" when it answers again
@@ -68,6 +69,8 @@ def duration(hours):
 
 def _role(header):
     h = header.strip().lower()
+    if "monitor" in h:
+        return "monitor"
     if "escalat" in h:
         return "escalation"
     if h.startswith("cc") or h == "copy" or "vendor" in h or "partner" in h:
@@ -78,8 +81,9 @@ def _role(header):
 
 
 def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
-    """{"mode", "sites": {site: {"to", "cc", "escalation"}}, "problems": [...]} from the tab's rows."""
-    out = {"mode": "off", "switch": None, "sites": {}, "problems": [], "readError": read_error}
+    """{"mode", "sites": {site: {"to", "cc", "escalation"}}, "monitorColumn", "monitor", "problems": [...]} from the tab's rows."""
+    out = {"mode": "off", "switch": None, "sites": {}, "problems": [], "readError": read_error,
+           "monitorColumn": False, "monitor": []}
     prob = lambda row, issue, text="": out["problems"].append({"tab": tab, "row": row, "issue": issue, "text": str(text)[:120]})
     if rows is None:
         prob(None, "Email Config tab could not be read, so emails are Off" + (f": {read_error}" if read_error else ""))
@@ -100,6 +104,7 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
             continue
         if heads is None and first in ("institute name", "institute", "site", "tab"):
             heads = [c.lower() for c in cells]
+            out["monitorColumn"] = any(_role(h) == "monitor" for h in heads)
             continue
         if heads is None:
             continue
@@ -114,6 +119,12 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
             if not cell:
                 continue
             role = _role(heads[j]) if j < len(heads) else None
+            if role == "monitor":
+                if cell.lower() == "yes":
+                    out["monitor"].append(site)
+                elif cell.lower() != "no":
+                    prob(i, "Monitor must be Yes or No (treated as No)", cell)
+                continue
             if role is None:
                 prob(i, "this column has no IT SPOC, CC or Escalation header", cell)
                 continue

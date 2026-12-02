@@ -118,6 +118,23 @@ class EmailConfigTab(unittest.TestCase):
                      [["Emails", ""], ["Institute Name", "IT SPOC"]]):
             self.assertEqual(cctv_mail.parse_email_config(rows)["mode"], "off", rows)
 
+    def test_monitor_column(self):
+        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"],
+                ["Lab", " YES ", "a@somaiya.edu"], ["Hall", "no", "h@somaiya.edu"], ["Gym", "", "g@somaiya.edu"],
+                ["Pool", "maybe", "p@somaiya.edu"], ["Lab", "No", "dup@somaiya.edu"]]
+        out = cctv_mail.parse_email_config(rows)
+        self.assertEqual((out["monitorColumn"], out["monitor"]), (True, ["Lab"]))
+        self.assertEqual(out["sites"]["Lab"]["to"], ["a@somaiya.edu"], "the Monitor cell is not an address")
+        issues = [(p["row"], p["issue"], p["text"]) for p in out["problems"]]
+        self.assertIn((6, "Monitor must be Yes or No (treated as No)", "maybe"), issues)
+        self.assertFalse(any("no IT SPOC, CC or Escalation header" in i for _, i, _ in issues))
+        self.assertTrue(any("listed twice" in i for _, i, _ in issues), "second Lab row (No) is ignored")
+
+    def test_no_monitor_column(self):
+        out = cctv_mail.parse_email_config([["Emails", "On"], ["Institute Name", "IT SPOC"], ["Lab", "a@somaiya.edu"]])
+        self.assertEqual((out["monitorColumn"], out["monitor"]), (False, []))
+        self.assertEqual((cctv_mail.parse_email_config(None)["monitorColumn"], cctv_mail.parse_email_config(None)["monitor"]), (False, []))
+
 
 class Rules(Base):
     def test_first_run_is_quiet_then_nvr_down_after_two_checks_and_back_up(self):
