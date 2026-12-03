@@ -114,6 +114,20 @@ def detect_platform(ip, username, password, cfg):
     return parse.classify_show_version(text) or "cisco_s300"
 
 
+# Commands asked a second time after an SSH timeout. Seen live (2026-12-03 14:00 run): 'show system' on a
+# CBS350 and a C1300 timed out once at 60 s, then answered in about 1 s. It carries the model and the
+# switch's own MAC, and 'show stack' (the MAC fallback) does not help a switch that is not stacked.
+RETRY_ON_TIMEOUT = {("cisco_s300", "system")}
+
+
+def _clear_buffer(conn):
+    """Drop late output from the attempt that timed out, so the retry reads only its own answer."""
+    try:
+        conn.clear_buffer()
+    except Exception:
+        pass
+
+
 def _run(conn, cmd, textfsm, timeout, platform, warnings):
     """Send once, keep the raw text, then try the TextFSM template. A template that meets output it
     does not expect (e.g. NX-OS status 'inactive') raises; we keep the text for fallback parsers
@@ -155,7 +169,15 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
         for key, cmd, textfsm in COMMANDS[platform]:
             started, before = time.monotonic(), len(rec["warnings"])
             try:
-                rows, text = _run(conn, cmd, textfsm, timeout, platform, rec["warnings"])
+                try:
+                    rows, text = _run(conn, cmd, textfsm, timeout, platform, rec["warnings"])
+                except Exception as exc:
+                    if (platform, key) not in RETRY_ON_TIMEOUT or "Timeout" not in exc.__class__.__name__:
+                        raise
+                    _log(rec, cmd, key, "failed", "SSH timed out; asked once more", None, started)
+                    _clear_buffer(conn)
+                    started = time.monotonic()
+                    rows, text = _run(conn, cmd, textfsm, timeout, platform, rec["warnings"])
                 results[key] = (rows, text)
                 if raw_sink is not None:
                     raw_sink[cmd] = text

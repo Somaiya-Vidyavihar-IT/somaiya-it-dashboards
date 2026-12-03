@@ -195,6 +195,43 @@ class CustomParsers(unittest.TestCase):
         self.assertEqual(rec["mac"], "00:aa:bb:00:00:02")
         self.assertNotIn("show sprom backplane", sent)
 
+    def test_show_system_is_asked_again_after_a_timeout(self):
+        """Seen live: 'show system' on a CBS350 and a C1300 timed out once, which blanked model and MAC."""
+        from unittest import mock
+        from netmon import config, devices
+        cfg = config.validate({"collector": {"switch_username": "u"}, "subnets": [{"cidr": "10.0.0.0/24"}]})
+        system = ("System Description:      CBS350-24P-4G 24-Port Gigabit PoE Managed Switch\n"
+                  "System Name:             sw-test\n"
+                  "System MAC Address:      00:aa:bb:00:00:21\n")
+
+        def run(platform, fails, texts):
+            asked = []
+
+            def answer(cmd, **kw):
+                asked.append(cmd)
+                if cmd in fails and asked.count(cmd) <= fails[cmd]:
+                    raise TimeoutError("read timed out")
+                return texts.get(cmd, "")
+            conn = mock.Mock(base_prompt="sw-test")
+            conn.send_command.side_effect = answer
+            with mock.patch.object(devices, "_connect", return_value=conn):
+                rec = devices.collect("10.0.0.9", platform, "u", "p", cfg)
+            return rec, asked, [(c["command"], c["result"]) for c in rec["commands"]]
+        # One timeout: asked again, model and MAC read, no warning left behind.
+        rec, asked, log = run("cisco_s300", {"show system": 1}, {"show system": system})
+        self.assertEqual(asked.count("show system"), 2)
+        self.assertEqual((rec["model"], rec["mac"]), ("CBS350-24P-4G", "00:aa:bb:00:00:21"))
+        self.assertIn(("show system", "failed"), log)
+        self.assertIn(("show system", "ok"), log)
+        self.assertNotIn("show system: SSH timed out", rec["warnings"])
+        # Two timeouts: asked only twice, then logged as failed with the usual warning.
+        rec, asked, log = run("cisco_s300", {"show system": 2}, {})
+        self.assertEqual(asked.count("show system"), 2)
+        self.assertIn("show system: SSH timed out", rec["warnings"])
+        # Other commands are not asked again.
+        rec, asked, _ = run("cisco_s300", {"show cpu utilization": 1}, {"show system": system})
+        self.assertEqual(asked.count("show cpu utilization"), 1)
+
     def test_collect_logs_every_command_and_how_it_was_read(self):
         """The dashboard lists the commands sent to each switch so the team can see which to change."""
         from unittest import mock
