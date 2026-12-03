@@ -133,7 +133,7 @@ Institute Name | IT SPOC | CC | CC | Escalation   <- header row; labels may repe
 VTI            | spoc@...| cc@...| partner@... | head@...
 ```
 
-`Institute Name` is the monitored tab's name. **IT SPOC** cells (any header containing "SPOC") are To, **CC**, **Vendor** or **Partner** cells Cc, **Escalation** cells are added only to escalations; `email_team` (default `server.network_team`) is copied on urgent mails and escalations. **Test** sends every mail only to `email_team`, with "[TEST]" and the would-be recipients in the text. Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
+`Institute Name` is the monitored tab's name. **IT SPOC** cells (any header containing "SPOC") are To, **CC**, **Vendor** or **Partner** cells Cc, **Escalation** cells are added only to escalations; `email_team` (its own list under `[cctv]`; it never falls back to `server.network_team`, which is only dashboard access) is copied on urgent mails and escalations and gets the daily system-problem mail; if it is empty, those go to nobody (check-config warns). **Test** sends every mail only to `email_team`, with "[TEST]" and the would-be recipients in the text. Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
 
 | Email | When | To |
 |---|---|---|

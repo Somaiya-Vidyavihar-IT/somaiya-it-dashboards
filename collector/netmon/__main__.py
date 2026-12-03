@@ -166,6 +166,9 @@ def main(argv=None):
                   f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); switch and "
                   f"recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
             missing += not os.path.exists(sa)
+            if not cc["email_team"]:
+                print("  WARNING: cctv.email_team is empty; Test mode sends nothing, and system-problem emails and "
+                      "the team copy of urgent emails go to nobody. Add email_team = [\"...\"] under [cctv].")
         elif cc["enabled"]:
             print(f"  CCTV: SolarWinds {cc['solarwinds_host']}:{cc['solarwinds_port']}, {len(cc['viewers'])} viewer emails, "
                   f"{len(cc['camera_ranges_nets'])} camera ranges, every {cc['poll_minutes']} min")

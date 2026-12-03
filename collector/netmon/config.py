@@ -160,9 +160,8 @@ def validate(raw):
     srv.setdefault("python", "")
     srv["network_team"] = sorted({e.strip().lower() for e in srv["network_team"] if e.strip()})
     srv["allowed_domains"] = [d.strip().lower() for d in srv["allowed_domains"] if d.strip()]
+    # cctv.email_team is its own list: it never falls back to server.network_team (dashboard access only).
     cctv = validate_cctv(raw.get("cctv", {}))
-    if not cctv.get("email_team"):
-        cctv["email_team"] = list(srv["network_team"])
     return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv}
 
 
@@ -196,7 +195,7 @@ def validate_cctv(raw):
     cc.setdefault("smtp_port", 587)
     cc.setdefault("smtp_starttls", True)
     cc.setdefault("smtp_username", "")        # blank = relay without login (e.g. Google SMTP relay by IP)
-    cc.setdefault("email_team", [])           # IT Network Team copy / test recipients; blank = server.network_team
+    cc.setdefault("email_team", [])           # Test recipients, urgent/escalation copy, system mails; blank = none
     cc.setdefault("dashboard_url", "https://somaiya-vidyavihar-it.github.io/somaiya-it-dashboards/#cctv-monitoring")
     cc.setdefault("nvr_down_checks", 2)       # NVR down email after this many failed rounds in a row
     cc.setdefault("mass_down_min", 5)         # "many cameras down" email: at least this many cameras ...
