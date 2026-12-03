@@ -103,6 +103,20 @@ def nxos_vdc_mac(text):
     return norm_mac(m.group(1)) if m else ""
 
 
+def sprom_mac(text):
+    """NX-OS 'show sprom backplane': the chassis base MAC ("MAC Addresses   : 00-aa-bb-00-00-01")."""
+    m = re.search(r"MAC Addresses\s*:\s*([0-9a-fA-F]{2}(?:[-:.]?[0-9a-fA-F]{2}){5})", text or "")
+    return norm_mac(m.group(1)) if m else ""
+
+
+def stack_mac_sx(text):
+    """SG/CBS 'show stack' (Unit | Model Name | MAC Address | Software | Master | Status): the master unit's
+    MAC, else the first unit's. Seen live on an SG500X in stack mode, whose 'show system' has no MAC."""
+    rows = re.findall(r"^\s*\d+\s+\S+\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+\S+\s+\S+\s+(\S+)", text or "", re.M)
+    best = next((mac for mac, status in rows if status.lower() == "master"), rows[0][0] if rows else "")
+    return norm_mac(best)
+
+
 def version_sx(version_rows, system_rows, system_id_rows, version_text="", system_text="", system_id_text=""):
     """SG/CBS/C1300 identity. Text first (real output, 2026-11-05): SG300 'SW version 1.4.11.5 (date…)',
     CBS 'Active-image… Version: 3.2.1.1', and a per-unit 'Unit  Serial number' table on CBS that the

@@ -177,6 +177,8 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
             # The CLI prompt is the hostname (SG500X stack firmware prints no System Name line).
             rec["hostname"] = prompt.strip()
             rec["warnings"] = [w for w in rec["warnings"] if w != "hostname not parsed"]
+        if not rec["mac"]:
+            mac_fallback(conn, rec, platform, timeout, raw_sink)
         if platform == "cisco_s300":
             lldp_details_sx(conn, rec, timeout, raw_sink)
     finally:
@@ -188,6 +190,39 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
     if not rec["ok"]:
         rec["error"] = "Logged in but no output could be parsed"
     return rec
+
+
+# Sent only when the usual commands gave no MAC (seen live: a Nexus 3548 rejects 'show vdc'; an SG500X in
+# stack mode has no MAC in 'show system').
+MAC_FALLBACK = {
+    "cisco_nxos": ("show sprom backplane", parse.sprom_mac),
+    "cisco_s300": ("show stack", parse.stack_mac_sx),
+}
+for _cmd, _ in MAC_FALLBACK.values():
+    assert _cmd.startswith("show "), _cmd
+
+
+def mac_fallback(conn, rec, platform, timeout, raw_sink=None):
+    """One extra read-only command for the switch's own MAC; logged like the others (purpose "mac")."""
+    if platform not in MAC_FALLBACK:
+        return
+    cmd, reader = MAC_FALLBACK[platform]
+    started = time.monotonic()
+    try:
+        text = conn.send_command(cmd, read_timeout=timeout)
+    except Exception as exc:
+        rec["warnings"].append(f"{cmd}: {_short_error(exc)}")
+        _log(rec, cmd, "mac", "failed", _short_error(exc), None, started)
+        return
+    if raw_sink is not None:
+        raw_sink[cmd] = text
+    rejected = REJECTED.search("\n".join((text or "").splitlines()[:3]))
+    rec["mac"] = "" if rejected else reader(text)
+    if rejected:
+        _log(rec, cmd, "mac", "rejected", rejected.group(0).strip(), text, started)
+    else:
+        _log(rec, cmd, "mac", "ok" if rec["mac"] else "fallback", "collector text parser" if rec["mac"]
+             else "no MAC found in the output", text, started)
 
 
 SX_PORT = re.compile(r"(gi|te|fa|xg|ge)\d+(/\d+){0,2}")
