@@ -189,7 +189,15 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before+1,'...only once');
   assert.ok(w.el('data-note').textContent.includes('WLCs read'),'The status line says when the WLCs were read');
   vm.runInContext('renderAps()',w.ctx);const apc=w.el('ap-count').textContent;
-  assert.ok(apc.includes('WLCs read')&&apc.includes('(every hour)')&&apc.includes('not read: 10.0.0.5'),apc);}
+  assert.ok(apc.includes('WLCs read')&&apc.includes('(every hour)')&&apc.includes('not read: 10.0.0.5'),apc);
+  // AP MAC, controller (+ standby) and how long a Down AP has been down; the switch MAC.
+  const down=new Date(Date.now()-(2*1440+5*60)*60000).toISOString();
+  current={...snapshot,wlcReadAt:at,aps:snapshot.aps.map((a,i)=>i?{...a,status:'Down',downSince:down,controller:'10.0.0.6',standby:'10.0.0.7'}:{...a,controller:'10.0.0.6'}),devices:snapshot.devices.map(d=>d.ip==='10.0.0.1'?{...d,mac:'00:3a:9c:00:00:01'}:d)};
+  await vm.runInContext('loadAll(true)',w.ctx);vm.runInContext('renderAps();renderSwitches()',w.ctx);const apr=w.el('ap-rows').innerHTML;
+  assert.ok(apr.includes('20:4c:03:00:00:01')&&apr.includes('10.0.0.6')&&apr.includes('standby 10.0.0.7'),'AP MAC, controller and standby are shown');
+  assert.ok(apr.includes('since ')&&apr.includes('2 d 5 h'),'A Down AP shows since when and for how long');
+  assert.ok(w.el('sw-rows').innerHTML.includes('00:3a:9c:00:00:01'),'Switch MAC column');
+  vm.runInContext("openDevice('10.0.0.1')",w.ctx);assert.ok(w.el('detail-body').innerHTML.includes('MAC address'),'Switch MAC in the details');}
  // Refresh / reconnect one switch from its details dialog.
  {const rs={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false};
   const at='2026-11-05T04:00:00Z',refreshed={...snapshot,refreshedAt:at,devices:snapshot.devices.map(d=>d.ip==='10.0.1.3'?{...d,hostname:'asw-03',status:'ok',error:null,flags:[],refreshedAt:at,refreshedBy:'net@somaiya.edu'}:d)};

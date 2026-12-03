@@ -26,6 +26,7 @@ COMMANDS = {
         ("ports", "show interface status", True),
         ("errors", "show interface counters errors", False),
         ("cpu", "show system resources", False),
+        ("vdc", "show vdc", False),  # the switch's own MAC (NX-OS show version has none)
     ],
     "cisco_s300": [
         ("version", "show version", True),
@@ -239,6 +240,8 @@ def _normalise(rec, platform, results):
         rec["lldp"] = parse.fill_missing_ips(parse.lldp_summary_sx(get("lldp")[1]), parse.lldp_textfsm(get("lldp")[0]))
     else:
         rec.update((parse.version_nxos if platform == "cisco_nxos" else parse.version_ios)(get("version")[0]))
+        if platform == "cisco_nxos":
+            rec["mac"] = parse.nxos_vdc_mac(get("vdc")[1]) or rec.get("mac", "")
         # Text parser first: on the live Nexus it read all 33 entries with names and IPs, while the
         # ntc template left names or IPs blank on 18. The template only fills gaps.
         rec["cdp"] = parse.fill_missing_ips(parse.cdp_detail_text(get("cdp")[1]), parse.cdp_textfsm(get("cdp")[0]))

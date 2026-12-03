@@ -217,6 +217,22 @@ class CustomParsers(unittest.TestCase):
                          [("ap-lib-01", "515", "10.60.0.11", "CNTEST0001", "20:4c:03:00:00:01"),
                           ("ap-hall-09", "303", "10.60.0.19", "CNTEST0009", "20:4c:03:00:00:09")])
         self.assertTrue(aps[0]["status"].startswith("Up"))
+        # Active controller from "Switch IP"; "Standby IP" 0.0.0.0 means no standby.
+        self.assertEqual([(a["controller"], a["standby"]) for a in aps], [("10.0.0.5", ""), ("10.0.0.5", "")])
+
+    def test_ap_controller_and_standby_from_template_rows(self):
+        rows = [{"AP_NAME": "ap-1", "PRIMARY": "10.0.0.6", "STANDBY": "10.0.0.7", "STATUS": "Up 1d", "MAC_ADDRESS": "20:4c:03:00:00:01"},
+                {"AP_NAME": "ap-2", "PRIMARY": "N/A", "STANDBY": "0.0.0.0", "STATUS": "Down"}]
+        self.assertEqual([(a["controller"], a["standby"]) for a in parse.ap_database(rows)], [("10.0.0.6", "10.0.0.7"), ("", "")])
+
+    def test_nxos_vdc_mac(self):
+        # Layout of NX-OS 'show vdc' (vdc_id vdc_name state mac type lc), as in the ntc template; invented values.
+        text = ("Switchwide mode is m1 f1 m1xl f2 m2xl f2e f3 m3\n\n"
+                "vdc_id  vdc_name                          state               mac                 type        lc\n"
+                "------  --------                          -----               ----------          ---------   ------\n"
+                "1       core-test-01                      active              00:3A:9C:00:00:01   Ethernet    m1 f1 m1xl m2xl\n")
+        self.assertEqual(parse.nxos_vdc_mac(text), "00:3a:9c:00:00:01")
+        self.assertEqual(parse.nxos_vdc_mac("% Invalid command at '^' marker."), "")
 
     def test_merge_neighbors_records_both_protocols(self):
         cdp = [parse._nbr("Te1/0/1", "dsw-test-01.example.local", "10.0.1.1", "Te1/1/4", caps="Router Switch")]

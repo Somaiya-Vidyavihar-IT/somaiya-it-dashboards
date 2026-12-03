@@ -71,7 +71,7 @@ def _neighbor_issues(rec):
 
 
 def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_info=None, meta=None,
-          ssh_closed=frozenset(), now=None, known=None, reach=None, web_only=None, identity=None):
+          ssh_closed=frozenset(), now=None, known=None, reach=None, web_only=None, identity=None, ap_down=None):
     """Return (snapshot, links_baseline, counters).
 
     identity: the identity map (identity.load). Records of one switch become one device on its main IP
@@ -238,6 +238,7 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
         ip = r["ip"]
         d = {"ip": ip, "hostname": r.get("hostname") or "", "institute": institute(ip), "platform": r.get("platform", ""),
              "model": r.get("model", ""), "serial": r.get("serial", ""), "version": r.get("version", ""),
+             "mac": r.get("mac", "") if r["ok"] else "",
              "uptime": r.get("uptime", ""), "role": role_of(ip), "depth": depth.get(ip),
              "status": "ok" if r["ok"] else "failed", "error": r.get("error"), "warnings": r.get("warnings", [])[:10],
              "cpu": r.get("cpu"), "poe": None, "ports": None, "errDelta": None, "flags": [], "neighbors": [],
@@ -304,7 +305,7 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
         seen_from = [{"ip": r["ip"], "hostname": r["hostname"], "port": n["localPort"], "remotePort": n["remotePort"]}
                      for r, n in seen]
         devices.append({"ip": ip, "hostname": name, "institute": institute(ip), "platform": "",
-                        "model": re.sub(r"^cisco\s+", "", platform, flags=re.I)[:60], "serial": "", "version": "",
+                        "model": re.sub(r"^cisco\s+", "", platform, flags=re.I)[:60], "serial": "", "version": "", "mac": "",
                         "uptime": "", "role": role_of(ip), "depth": depth.get(ip), "status": "no-ssh",
                         "error": "Does not answer SSH (tcp/22) from the collector", "warnings": [], "cpu": None,
                         "poe": None, "ports": None, "errDelta": None, "flags": ["no-ssh"], "neighbors": [],
@@ -340,6 +341,7 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
         name = k.get("hostname") or ""
         devices.append({"ip": ip, "hostname": name, "institute": institute(ip), "platform": k.get("platform", ""),
                         "model": k.get("model", ""), "serial": k.get("serial", ""), "version": k.get("version", ""),
+                        "mac": k.get("mac", ""),
                         "uptime": "", "role": k.get("role") or "unknown", "depth": None,
                         "status": status,
                         "error": f"Main IP {ip} not answering; answers on {', '.join(elsewhere)}" if elsewhere
@@ -373,6 +375,7 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
         n_down += 1
         devices.append({"ip": "", "hostname": name, "institute": institute(old_ip), "platform": last.get("platform", ""),
                         "model": last.get("model", ""), "serial": last.get("serial", ""), "version": last.get("version", ""),
+                        "mac": last.get("mac", ""),
                         "uptime": "", "role": "unknown", "depth": None, "status": "down", "error": error,
                         "warnings": [], "cpu": None, "poe": None, "ports": None, "errDelta": None, "flags": ["down"],
                         "neighbors": [], "commands": [], "neighborIssues": [], "credentialSet": "", "loginUser": "",
@@ -407,7 +410,7 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
             msg = f"at {n['ip']} was not collected"
         finding("info", "neighbor-not-collected", f"Neighbour {n['name']} on {n['localPort']} {msg}", r["ip"], r["hostname"])
 
-    aps = _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis)
+    aps = _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis, ap_down or {})
 
     for w in wlcs:
         if not w["ok"]:
@@ -498,7 +501,7 @@ def _age_days(then, now):
         return 0
 
 
-def _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis):
+def _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis, ap_down):
     wlc_aps, clients, ap_lldp = {}, {}, {}
     for w in wlcs:
         if not w["ok"]:
@@ -534,7 +537,8 @@ def _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis)
             out[key]["seenBy"] = sorted(set(out[key]["seenBy"]) | set(s["via"]))
             continue
         rec = _ap_rec(ap) if ap else {"name": s["name"], "model": s["model"], "serial": "", "mac": s["mac"], "ip": s["ip"],
-                                     "group": "", "status": "Not in WLC", "clients": None, "wlc": "", "seenBy": []}
+                                     "group": "", "status": "Not in WLC", "clients": None, "wlc": "", "seenBy": [],
+                                     "controller": "", "standby": ""}
         rec.update(switch=s["switch"], switchIp=s["switchIp"], port=s["port"], poeW=s["poeW"], poeClass=s["poeClass"])
         rec["seenBy"] = sorted(set(rec["seenBy"]) | set(s["via"]))
         if ap:
@@ -562,6 +566,9 @@ def _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis)
                 rec["switchIp"] = name_idx.get(base_name(side["switch"])) or side["switchIp"]
                 rec["port"] = side["port"]
         rec["institute"] = institute(rec["switchIp"]) if rec["switchIp"] else institute(rec["ip"]) if rec["ip"] else "Unassigned"
+        down = ap_down.get(rec["name"]) if rec["wlc"] and not rec["status"].lower().startswith("up") else None
+        if down:  # when the collector first saw it down (run.track_ap_down); atLeast: down in the oldest data
+            rec.update(downSince=down.get("since"), downSinceAtLeast=bool(down.get("atLeast")))
         if rec["wlc"] and not rec["status"].lower().startswith("up"):
             finding("warning", "ap-down", f"AP {rec['name']} is {rec['status']} on the WLC", rec["switchIp"], rec["switch"])
         elif rec["wlc"] and not rec["switchIp"]:
@@ -571,4 +578,6 @@ def _build_aps(cfg, ok, wlcs, name_idx, host_of, institute, finding, extra_ouis)
 
 def _ap_rec(ap):
     return {"name": ap["name"], "model": ap["model"], "serial": ap["serial"], "mac": ap["mac"], "ip": ap["ip"],
-            "group": ap["group"], "status": ap["status"], "clients": None, "wlc": ap["wlc"], "seenBy": ["wlc"]}
+            "group": ap["group"], "status": ap["status"], "clients": None, "wlc": ap["wlc"], "seenBy": ["wlc"],
+            # The AP's active controller ("Switch IP" on the WLC); the WLC it was read from when that is blank.
+            "controller": ap.get("controller") or ap["wlc"], "standby": ap.get("standby", "")}

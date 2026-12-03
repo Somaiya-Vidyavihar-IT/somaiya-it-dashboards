@@ -358,6 +358,55 @@ class FullRunOrchestration(unittest.TestCase):
         self.assertEqual(self._wlc_read(WLC[0])[0], 0)
         self.assertFalse([f for f in store.read("latest.json")["findings"] if f["type"].startswith("wlc-")])
 
+    def test_ap_down_since_controller_and_switch_mac(self):
+        self.records["10.0.0.1"]["mac"] = "00:3a:9c:00:00:01"
+        store = self._full_run()
+        latest = store.read("latest.json")
+        ap = lambda snap, name: next(a for a in snap["aps"] if a["name"] == name)
+        dev = next(d for d in latest["devices"] if d["ip"] == "10.0.0.1")
+        self.assertEqual(dev["mac"], "00:3a:9c:00:00:01")
+        self.assertEqual(known.load(store)["10.0.0.1"]["mac"], "00:3a:9c:00:00:01", "kept for a Down row later")
+        self.assertEqual(ap(latest, "ap-hall-09")["controller"], "10.0.0.5", "no Switch IP read: the WLC it came from")
+        first = ap(latest, "ap-hall-09")["downSince"]
+        self.assertEqual(first, latest["wlcReadAt"], "first seen down on this read")
+        self.assertNotIn("downSince", ap(latest, "ap-lib-01"), "up APs have none")
+        # Still down an hour later: the time does not move.
+        self.assertEqual(self._wlc_read(WLC[0])[0], 0)
+        self.assertEqual(ap(store.read("latest.json"), "ap-hall-09")["downSince"], first)
+        # A failed read of its WLC keeps it.
+        failed = {"host": "10.0.0.5", "ok": False, "error": "SSH timed out", "warnings": [], "aps": [], "clients": {}, "apLldp": {}}
+        self.assertEqual(self._wlc_read(failed)[0], 1)
+        self.assertEqual(ap(store.read("latest.json"), "ap-hall-09")["downSince"], first)
+        # Up again: gone; down again later: a new time.
+        up = copy.deepcopy(WLC[0])
+        up["aps"][1]["status"] = "Up 5m"
+        self.assertEqual(self._wlc_read(up)[0], 0)
+        self.assertNotIn("downSince", ap(store.read("latest.json"), "ap-hall-09"))
+        self.assertNotIn("ap-hall-09", store.read("state", "ap-down.json"))
+        self.assertEqual(self._wlc_read(WLC[0])[0], 0)
+        again = store.read("latest.json")
+        self.assertEqual(ap(again, "ap-hall-09")["downSince"], again["wlcReadAt"])
+        self.assertGreaterEqual(again["wlcReadAt"], first)
+
+    def test_ap_down_since_starts_from_saved_snapshots(self):
+        store = Store(self.tmp.name)
+        snap = lambda at, aps: {"generatedAt": at, "aps": [dict(name=n, status=s, wlc="10.0.0.5") for n, s in aps]}
+        store.write(snap("2026-11-01T02:30:00Z", [("ap-x", "Down"), ("ap-y", "Up 1d")]), "snapshots", "snapshot-20261101-0800.json")
+        store.write(snap("2026-11-01T11:00:00Z", [("ap-x", "Down"), ("ap-y", "Down")]), "snapshots", "snapshot-20261101-1630.json")
+        store.write(snap("2026-11-02T02:30:00Z", [("ap-x", "Down"), ("ap-y", "Up 1h"), ("ap-w", "Down")]),
+                    "snapshots", "snapshot-20261102-0800.json")
+        now = "2026-11-02T05:20:00Z"
+        wlcs = [{"host": "10.0.0.5", "ok": True, "aps": [{"name": n, "status": "Down"} for n in ("ap-x", "ap-y", "ap-z")]}]
+        out = run.track_ap_down(store, wlcs, now)
+        self.assertEqual(out["ap-x"], {"since": "2026-11-01T02:30:00Z", "wlc": "10.0.0.5", "atLeast": True},
+                         "down in the oldest snapshot: at least since then")
+        self.assertEqual(out["ap-y"], {"since": now, "wlc": "10.0.0.5"}, "it was up in the newest snapshot")
+        self.assertEqual(out["ap-z"], {"since": now, "wlc": "10.0.0.5"})
+        self.assertNotIn("ap-w", out, "no longer in the WLC's list")
+        # Later reads use the file, never the snapshots again.
+        os.remove(store.path("snapshots", "snapshot-20261101-0800.json"))
+        self.assertEqual(run.track_ap_down(store, wlcs, "2026-11-02T06:20:00Z")["ap-x"]["since"], "2026-11-01T02:30:00Z")
+
     def test_hourly_wlc_read_skips_without_data_or_during_a_full_run(self):
         store = Store(self.tmp.name)
         self.assertEqual(self._wlc_read(), (2, 0), "needs one full run first")

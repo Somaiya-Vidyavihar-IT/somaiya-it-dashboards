@@ -307,6 +307,7 @@ def _discover(cfg, store, trigger, by, started):
                           hostname=f"{len(w.get('aps', []))} APs" if w["ok"] else "")
             wlcs.append(w)
         wlc_at = build.iso_now()
+    ap_down = track_ap_down(store, wlcs, wlc_at) if wlcs else {}
 
     # 6. Report generation.
     store.status(phase="report")
@@ -328,7 +329,7 @@ def _discover(cfg, store, trigger, by, started):
         cfg, records, wlcs, store.read("state", "links-baseline.json", default={}),
         prev_counters, scan_info,
         {"trigger": trigger, "triggeredBy": by, "startedAt": started}, ssh_closed=frozenset(closed),
-        known=remembered, reach=reach, web_only=web_only, identity=ident)
+        known=remembered, reach=reach, web_only=web_only, identity=ident, ap_down=ap_down)
     snapshot["finishedAt"] = build.iso_now()
     if wlc_at:
         snapshot["wlcReadAt"] = wlc_at
@@ -501,7 +502,7 @@ def _rebuild_from_last(store, cfg, records, last, now, refreshed=None, mark_refr
         cfg, records, last["wlcs"], store.read("state", "links-baseline.json", default={}), base,
         last["scan"], last["meta"], ssh_closed=frozenset(last.get("closed", [])), now=now,
         known=known_mod.load(store), reach=_reach_results(store), web_only=last.get("webOnly"),
-        identity=identity_mod.load(store))
+        identity=identity_mod.load(store), ap_down=store.read("state", "ap-down.json", default={}) or {})
     snapshot.update(generatedAt=last["generatedAt"], finishedAt=last.get("finishedAt"))
     if mark_refresh:
         snapshot["refreshedAt"] = now
@@ -718,6 +719,61 @@ def forget_switch(cfg, ip=None, by="", locked=False, key=None):
         store.release("refresh.lock")
 
 
+AP_DOWN_SEED_SNAPSHOTS = 60  # about a month of twice-daily full runs
+
+
+def _ap_up(status):
+    return (status or "").lower().startswith("up")
+
+
+def track_ap_down(store, wlcs, now):
+    """Keep state/ap-down.json, {AP name: {since, wlc, atLeast}}: when the collector first saw each AP not up on
+    its WLC (the WLC reports only "Down", with no time). Called after every WLC read (full run and hourly), so
+    "since" is right to within an hour. An AP up again is dropped. Only WLCs read now change their APs; the
+    entries of a WLC that was not read this time are kept. The first time (no file yet) each AP's current down
+    streak is filled in from the saved full-run snapshots; atLeast: it was already down in the oldest one."""
+    cur = store.read("state", "ap-down.json", default=None)
+    if cur is None:
+        cur = _seed_ap_down(store)
+    read_now = {w["host"] for w in wlcs if w.get("ok") and not w.get("readFailed")}
+    seen = {}  # AP name -> (up on any WLC read now, the WLC that lists it)
+    for w in wlcs:
+        if w["host"] not in read_now:
+            continue
+        for ap in w.get("aps") or []:
+            was_up = seen.get(ap["name"], (False, None))[0]
+            seen[ap["name"]] = (was_up or _ap_up(ap.get("status")), w["host"])
+    out = {name: e for name, e in cur.items() if name not in seen and e.get("wlc") not in read_now}
+    for name, (up, host) in seen.items():
+        if not up:
+            out[name] = dict(cur.get(name) or {"since": now}, wlc=host)
+    store.write(out, "state", "ap-down.json")
+    return out
+
+
+def _seed_ap_down(store):
+    """Each AP's current down streak from the saved snapshots (oldest first): {name: {since, wlc, atLeast}}."""
+    folder = store.path("snapshots")
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.startswith("snapshot-") and n.endswith(".json"))
+    except FileNotFoundError:
+        return {}
+    names = names[-AP_DOWN_SEED_SNAPSHOTS:]
+    streak = {}
+    for i, name in enumerate(names):
+        snap = store.read("snapshots", name, default=None) or {}
+        at = snap.get("wlcReadAt") or snap.get("generatedAt")
+        for ap in snap.get("aps") or []:
+            if not ap.get("wlc"):
+                continue  # seen only by a switch ("Not in WLC")
+            if _ap_up(ap.get("status")):
+                streak.pop(ap["name"], None)
+            elif ap["name"] not in streak and at:
+                streak[ap["name"]] = {"since": at, "wlc": ap["wlc"], "atLeast": i == 0}
+    log.info("AP down times started from %d saved snapshots: %d APs down", len(names), len(streak))
+    return streak
+
+
 WLC_LOCK_WAIT_SECONDS = 180  # a switch refresh or removal holding refresh.lock is waited for this long
 
 
@@ -779,6 +835,7 @@ def wlc_run(cfg):
             last = store.read("state", "last-run.json", default=None)
             now = build.iso_now()
             wlcs = _merge_wlcs(last.get("wlcs"), new, hosts)
+            track_ap_down(store, wlcs, now)
             last = dict(last, wlcs=wlcs, wlcReadAt=now)
             _rebuild_from_last(store, cfg, last["records"], last, now, mark_refresh=False)
         finally:

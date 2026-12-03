@@ -3,6 +3,7 @@
   "aps": [
    {
     "clients": 12,
+    "controller": "10.0.0.5",
     "group": "campus",
     "institute": "Engineering",
     "ip": "10.60.0.11",
@@ -18,6 +19,7 @@
      "wlc"
     ],
     "serial": "CNTEST0001",
+    "standby": "",
     "status": "Up 3d:1h",
     "switch": "asw-02",
     "switchIp": "10.0.1.2",
@@ -25,6 +27,7 @@
    },
    {
     "clients": null,
+    "controller": "",
     "group": "",
     "institute": "Engineering",
     "ip": "",
@@ -38,6 +41,7 @@
      "lldp"
     ],
     "serial": "",
+    "standby": "",
     "status": "Not in WLC",
     "switch": "asw-02",
     "switchIp": "10.0.1.2",
@@ -45,6 +49,7 @@
    },
    {
     "clients": null,
+    "controller": "10.0.0.5",
     "group": "campus",
     "institute": "Unassigned",
     "ip": "10.60.0.19",
@@ -58,6 +63,7 @@
      "wlc"
     ],
     "serial": "CNTEST0009",
+    "standby": "",
     "status": "Down",
     "switch": "",
     "switchIp": "",
@@ -108,6 +114,7 @@
     "institute": "DC",
     "ip": "10.0.0.1",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [
@@ -155,6 +162,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.1",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [
@@ -214,6 +222,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.2",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [
@@ -295,6 +304,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.50",
     "loginUser": "",
+    "mac": "",
     "model": "",
     "neighbors": [],
     "platform": "",
@@ -329,6 +339,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.3",
     "loginUser": "",
+    "mac": "",
     "model": "",
     "neighborIssues": [],
     "neighbors": [],
@@ -504,6 +515,7 @@
   "aps": [
    {
     "clients": 12,
+    "controller": "10.0.0.5",
     "group": "campus",
     "institute": "Engineering",
     "ip": "10.60.0.11",
@@ -518,6 +530,7 @@
      "wlc"
     ],
     "serial": "CNTEST0001",
+    "standby": "",
     "status": "Up 3d:1h",
     "switch": "asw-02",
     "switchIp": "10.0.1.2",
@@ -525,6 +538,7 @@
    },
    {
     "clients": null,
+    "controller": "10.0.0.5",
     "group": "campus",
     "institute": "Unassigned",
     "ip": "10.60.0.19",
@@ -538,6 +552,7 @@
      "wlc"
     ],
     "serial": "CNTEST0009",
+    "standby": "",
     "status": "Down",
     "switch": "",
     "switchIp": "",
@@ -588,6 +603,7 @@
     "institute": "DC",
     "ip": "10.0.0.1",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [],
@@ -619,6 +635,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.3",
     "loginUser": "",
+    "mac": "",
     "model": "",
     "neighborIssues": [],
     "neighbors": [],
@@ -663,6 +680,7 @@
      }
     ],
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [],
@@ -693,6 +711,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.1",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [],
@@ -884,6 +903,7 @@
   "aps": [
    {
     "clients": 12,
+    "controller": "10.0.0.5",
     "group": "campus",
     "institute": "Engineering",
     "ip": "10.60.0.11",
@@ -898,6 +918,7 @@
      "wlc"
     ],
     "serial": "CNTEST0001",
+    "standby": "",
     "status": "Up 3d:1h",
     "switch": "asw-02",
     "switchIp": "10.0.1.2",
@@ -905,6 +926,7 @@
    },
    {
     "clients": null,
+    "controller": "10.0.0.5",
     "group": "campus",
     "institute": "Unassigned",
     "ip": "10.60.0.19",
@@ -918,6 +940,7 @@
      "wlc"
     ],
     "serial": "CNTEST0009",
+    "standby": "",
     "status": "Down",
     "switch": "",
     "switchIp": "",
@@ -968,6 +991,7 @@
     "institute": "DC",
     "ip": "10.0.0.1",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [],
@@ -999,6 +1023,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.3",
     "loginUser": "",
+    "mac": "",
     "model": "",
     "neighborIssues": [],
     "neighbors": [],
@@ -1043,6 +1068,7 @@
      }
     ],
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [],
@@ -1073,6 +1099,7 @@
     "institute": "Engineering",
     "ip": "10.0.1.1",
     "loginUser": "",
+    "mac": "",
     "model": "X",
     "neighborIssues": [],
     "neighbors": [],

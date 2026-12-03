@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 FILE = ("state", "known-switches.json")
-INVENTORY = ("hostname", "model", "serial", "version", "institute", "role", "platform")
+INVENTORY = ("hostname", "model", "serial", "version", "institute", "role", "platform", "mac")
 # A check this soon after the last one does not add a second miss: "2 misses in a row" must be two
 # checks minutes apart, not e.g. the 08:00 full run and the 08:00 15-minute check seconds apart.
 MIN_CHECK_GAP_SECONDS = 5 * 60
