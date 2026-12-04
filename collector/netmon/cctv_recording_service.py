@@ -65,7 +65,12 @@ def merge_recording(snap, rec, cc, now, status=None):
         problems.insert(0, {"tab": "", "nvr": "", "issue": _stale_issue(generated)})
     if status and status.get("ok") is False and status.get("error"):
         problems.append({"tab": "", "nvr": "", "issue": status["error"]})
+    nvr_status = {}                        # NVR check status -> count, for the Connection tab
+    for n in nvrs.values():
+        if isinstance(n, dict) and n.get("status"):
+            nvr_status[n["status"]] = nvr_status.get(n["status"], 0) + 1
     snap["recording"] = {"enabled": True, "retentionMinDays": cc["retention_min_days"], "generatedAt": rec.get("generatedAt") if rec else None, "stale": stale,
+                         "seconds": rec.get("seconds"), "nvrStatus": nvr_status,
                          "notOnNvr": rec.get("notOnNvr") or [], "notInSheet": rec.get("notInSheet") or [],
                          "recordedTwice": rec.get("recordedTwice") or [], "problems": problems}
     snap.setdefault("summary", {})["recording"] = counts

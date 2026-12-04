@@ -56,6 +56,18 @@ class Merge(unittest.TestCase):
         self.assertFalse(s["recording"]["stale"])
         self.assertEqual(s["summary"]["recording"], {"notRecording": 0, "gaps": 0, "nvrsShortRetention": 0, "nvrsProblem": 0})
 
+    def test_merge_carries_round_seconds_and_nvr_status_counts(self):
+        s = snap()
+        nvrs = {NVR_IP: nvr_entry(), "192.0.2.12": nvr_entry(ip="192.0.2.12"),
+                "192.0.2.13": nvr_entry(ip="192.0.2.13", status="partial"),
+                "192.0.2.14": nvr_entry(ip="192.0.2.14", status="unreachable")}
+        svc.merge_recording(s, rec(seconds=412.3, nvrs=nvrs), CC, NOW)
+        self.assertEqual(s["recording"]["seconds"], 412.3)
+        self.assertEqual(s["recording"]["nvrStatus"], {"ok": 2, "partial": 1, "unreachable": 1})
+        s = snap()
+        svc.merge_recording(s, rec(at=NOW - timedelta(hours=4), seconds=9.0), CC, NOW)     # stale: nothing from it
+        self.assertEqual((s["recording"]["seconds"], s["recording"]["nvrStatus"]), (None, {}))
+
     def test_merge_keeps_sheet_nvr_when_not_found(self):
         s = snap()
         svc.merge_recording(s, rec(), CC, NOW)

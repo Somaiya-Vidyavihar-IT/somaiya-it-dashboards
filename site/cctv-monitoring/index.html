@@ -178,12 +178,13 @@ function renderProblems(){
  $('prob-note').textContent=`${rows.length} row${rows.length===1?'':'s'} ${(snap.rules?.sheetTabs||[]).length?'in '+(snap.rules.sheetTabs).join(', ')+' not monitored':'not monitored · no tab is monitored'} · ${snap.sheetRowsSkipped||0} HDD rows skipped · sheet read ${fmt(snap.sheetReadAt)}`;
  $('prob-rows').innerHTML=rows.map(p=>`<tr><td>${esc(p.tab)}</td><td>${p.row==null?'—':esc(p.row)}</td><td>${esc(p.issue)}</td><td>${esc(p.text||'—')}</td></tr>`).join('')||emptyRow(4,'No problems: every row in these tabs is monitored.');
 }
+function recRound(r){const order=['ok','partial','unreachable','login-refused','paused','ping-down','stopped'],n=r.nvrStatus||{};const keys=[...order.filter(k=>n[k]),...Object.keys(n).filter(k=>!order.includes(k)&&n[k])];return fmt(r.generatedAt)+(r.seconds!=null?`, took ${Math.round(r.seconds)} s`:'')+(keys.length?', NVRs: '+keys.map(k=>`${n[k]} ${k}`).join(', '):'')}
 function renderRecording(){
  $('nav-recording').hidden=!recOn();
  if(!recOn()&&view==='recording')setView('overview');
  const r=snap?.recording,probs=(r?.problems||[]);
  $('rec-status').textContent=!snap?'—':recOn()?(recStale()?'On · results out of date':'On'):'Off';
- $('rec-last').textContent=recOn()?fmt(r.generatedAt):'—';
+ $('rec-last').textContent=recOn()?recRound(r):'—';
  $('rec-problems').innerHTML=recOn()?probs.map(p=>`<li>${esc([p.tab,p.nvr].filter(Boolean).join(' · '))}${p.tab||p.nvr?': ':''}${esc(p.issue)}</li>`).join(''):'';
  if(!recOn()){$('rec-rows').innerHTML=emptyRow(5,snap?'The recording check is off on the collector.':noData());$('rec-note').textContent='';return}
  if(recStale()){$('rec-note').textContent='';$('rec-rows').innerHTML=emptyRow(5,'Recording results are out of date: '+(probs.map(p=>p.issue).join(' · ')||'the check has not finished recently')+'.');return}
@@ -200,7 +201,7 @@ function renderRecording(){
  for(const p of r.problems||[])if(p.nvr)rows.push([2,'NVR problems',p.tab,'',p.nvr,p.issue]);
  for(const x of r.notOnNvr||[])rows.push([3,"Sheet and NVR don't match",x.tab,x.name,x.ip,'In the sheet, not found on any NVR'+(x.row?' (row '+x.row+')':'')]);
  for(const x of r.notInSheet||[])rows.push([3,"Sheet and NVR don't match",x.tab,x.name,x.ip,`On ${x.nvrName||x.nvr} channel ${x.channel}, not in the sheet`]);
- for(const x of r.recordedTwice||[])rows.push([4,'Recorded twice',x.tab,x.name,x.ip,x.places+' places']);
+ for(const x of r.recordedTwice||[])rows.push([4,'Recorded twice',x.tab,x.name,x.ip,(Array.isArray(x.places)?x.places:[]).map(p=>Array.isArray(p)?p[0]+' · ch '+p[1]:String(p)).join(', ')||'—']);
  rows.sort((a,b)=>a[0]-b[0]||String(a[2]).localeCompare(String(b[2]))||String(a[3]).localeCompare(String(b[3])));
  $('rec-note').textContent=`${rows.length} item${rows.length===1?'':'s'} · checked ${fmt(r.generatedAt)}`;
  $('rec-rows').innerHTML=rows.map(x=>`<tr><td>${esc(x[1])}</td><td>${esc(x[2]||'—')}</td><td>${esc(x[3]||'—')}</td><td class="nowrap">${esc(x[4]||'—')}</td><td>${esc(x[5])}</td></tr>`).join('')||emptyRow(5,'No recording problems.');

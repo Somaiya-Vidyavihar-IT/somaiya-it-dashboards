@@ -138,15 +138,16 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   r.devices.find(d=>d.id===1).recordingCheck={status:'ok',error:null,checkedAt:'2026-11-10T05:30:00Z',retentionDays:12,retentionPlus:false,disksOk:true,clockOffsetMin:5.13,shortRetention:true,clockOff:true};
   r.devices.find(d=>d.id===2).recordingCheck={status:'login-refused',error:'NVR refused the login <b>x</b>',checkedAt:'2026-11-10T05:30:00Z',retentionDays:30,retentionPlus:true,disksOk:false,clockOffsetMin:-1,shortRetention:false,clockOff:false};
   const cam=(id,o)=>Object.assign(r.devices.find(d=>d.id===id),o);
-  cam(3,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:4,recording:{verdict:'gaps',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:4,places:1,coveragePct:63,longestGapMin:180,since:null,faultDays:1,stale:false}});
-  cam(4,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:7,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:7,places:1,coveragePct:0,longestGapMin:1440,since:null,faultDays:2,stale:true}});
+  cam(3,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:4,recording:{verdict:'gaps',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:4,places:[['192.0.2.1',4]],coveragePct:63,longestGapMin:180,since:null,faultDays:1,stale:false}});
+  cam(4,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:7,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:7,places:[['192.0.2.1',7]],coveragePct:0,longestGapMin:1440,since:null,faultDays:2,stale:true}});
   cam(5,{recording:{verdict:'not-checked'}});
-  r.devices.push(dev({id:6,name:'Dock cam',ip:'192.0.2.13',institute:'Engineering',nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:8,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:8,places:1,coveragePct:0,longestGapMin:1440,since:null,faultDays:3,stale:false}}));
+  r.devices.push(dev({id:6,name:'Dock cam',ip:'192.0.2.13',institute:'Engineering',nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:8,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:8,places:[['192.0.2.1',8]],coveragePct:0,longestGapMin:1440,since:null,faultDays:3,stale:false}}));
   r.summary.recording={notRecording:1,gaps:1,nvrsShortRetention:1,nvrsProblem:1};
   r.recording={enabled:true,retentionMinDays:20,generatedAt:'2026-11-10T05:30:00Z',stale:false,
    notOnNvr:[{tab:'Engineering',ip:'192.0.2.12',name:'Camera <img src=x>',row:9}],
    notInSheet:[{tab:'Engineering',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:9,name:'Chan <img src=y onerror=alert(1)>',ip:'192.0.2.99'}],
-   recordedTwice:[{tab:'Engineering',ip:'192.0.2.10',name:'Lift cam',places:2}],
+   recordedTwice:[{tab:'Engineering',ip:'192.0.2.10',name:'Lift cam',places:[['192.0.2.1',3],['192.0.2.2',5]]}],
+   seconds:412.3,nvrStatus:{ok:9,partial:1,unreachable:1},
    problems:[{tab:'Engineering',nvr:'192.0.2.2',issue:'Login refused <i>z</i>'}]};
   return r};
  const withSnap=(body)=>(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body}:viewer(p,m);
@@ -164,6 +165,8 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(!rr.includes('<img')&&!rr.includes('<i>')&&rr.includes('Chan &lt;img src=y'),'Channel names from the NVR and the sheet are escaped');
  assert.ok(h.el('rec-problems').innerHTML.includes('Login refused &lt;i&gt;z&lt;/i&gt;'),'Connection lists problems escaped');
  assert.ok(h.el('rec-status').textContent.includes('On'),'Connection shows recording check on');
+ assert.ok(rr.includes('192.0.2.1 · ch 3, 192.0.2.2 · ch 5')&&!rr.includes('places'),'Recorded twice lists the NVR channels');
+ assert.ok(h.el('rec-last').textContent.endsWith(', took 412 s, NVRs: 9 ok, 1 partial, 1 unreachable'),'Connection shows the round duration and NVR counts: '+h.el('rec-last').textContent);
  h.el('cam-state').value='recording';vm.runInContext('renderCameras()',h.ctx);assert.equal(h.el('cam-count').textContent,'2 of 4 cameras','Recording filter keeps problem cameras, not the ping-down one');
  h.el('cam-state').value='';vm.runInContext('renderCameras()',h.ctx);
  assert.ok(h.el('nvr-rows').innerHTML.includes('&lt; 20 d')&&h.el('rec-rows').innerHTML.includes('minimum 20 d'),'Short-retention text uses the snapshot minimum');
