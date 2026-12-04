@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import creds
 from .cctv_mail import IST
-from .cctv_nvr import NvrClient, NvrError, NvrLoginRefused, NvrTimeout
+from .cctv_nvr import NvrClient, NvrError, NvrLoginRefused, NvrTimeout, NvrUnreachable
 
 log = logging.getLogger("netmon.cctv.recording")
 
@@ -228,6 +228,9 @@ class _Round:
                "checkedAt": None, "model": prev.get("model"), "firmware": prev.get("firmware"), "clockOffsetMin": None,
                "disks": [], "disksOk": None, "retentionDays": prev.get("retentionDays"),
                "retentionPlus": bool(prev.get("retentionPlus")), "retentionAt": prev.get("retentionAt"), "channels": []}
+        if self.retention_due(ip):          # until this NVR finishes retention today, the day is not done
+            with self.lock:                 # (a round where it was down or refused must not end the day)
+                self.retention_missing.add(ip)
         if dev.get("status") == "down":
             out.update(status="ping-down", error="NVR did not answer ping this round; no login")
             return out
@@ -280,6 +283,8 @@ class _Round:
         listed = [c for c in listed if c.get("enabled") and c.get("ip")]
         if not listed:                      # never "ok" with zero usable channels
             out.update(status="partial", error=NO_CHANNELS)
+            with self.lock:                 # nothing to search there: it does not hold the retention day open
+                self.retention_missing.discard(out["ip"])
             return
         with self.lock:
             self.listed[out["ip"]] = [c["ip"] for c in listed]
@@ -307,7 +312,9 @@ class _Round:
                 with self.lock:
                     self.retention_missing.add(out["ip"])   # retention not finished: this NVR goes on next round
         if run["stop"] or run["missed"]:
-            out.update(status="partial", error=run["stop"] or "%d recording search(es) timed out" % run["missed"])
+            out.update(status="partial", error=run["stop"] or (
+                "%d recording search(es) failed or timed out; last error: %s" % (run["missed"], run["lastError"])
+                if run.get("lastError") else "%d recording search(es) timed out" % run["missed"]))
             return
         out["status"] = "ok"
 
@@ -344,23 +351,30 @@ class _Round:
                        retentionPlus=any(v.get("plus") for v in mine if v.get("days") is not None and v.get("days") == days))
             with self.lock:
                 self.retention_done[ip] = self.today
+                self.retention_missing.discard(ip)
 
     def _search(self, run, c, fn):
         """Run one NVR search; None when it failed (and the NVR's round may now be stopped)."""
         try:
             got = fn()
         except NvrTimeout:
-            run["timeouts"] += 1
-            run["missed"] += 1
-            if run["timeouts"] >= TIMEOUTS_IN_A_ROW:
-                run["stop"] = "%d recording searches in a row timed out (last: channel %s)" % (run["timeouts"],
-                                                                                              c["channel"])
-            return None
-        except NvrError as e:
+            kind = "timeout"
+        except NvrUnreachable as e:             # the session itself is gone: no point trying more channels
             run["stop"] = "channel %s: %s" % (c["channel"], e)
             return None
-        run["timeouts"] = 0
-        return got
+        except NvrError as e:                   # one channel's search failed; the session is still fine
+            kind = "channel %s: %s" % (c["channel"], e)
+            run["lastError"] = kind
+        else:
+            run["timeouts"], run["kinds"] = 0, set()
+            return got
+        run["timeouts"] += 1                    # failures (timeouts or errors) in a row
+        run["missed"] += 1
+        run["kinds"] = run.get("kinds", set()) | {"timeout" if kind == "timeout" else "error"}
+        if run["timeouts"] >= TIMEOUTS_IN_A_ROW:
+            what = "timed out" if run["kinds"] == {"timeout"} else "failed or timed out"
+            run["stop"] = "%d recording searches in a row %s (last: channel %s)" % (run["timeouts"], what, c["channel"])
+        return None
 
     def _judge(self, client, c, nvr_tab):
         hours = self.hours.get(self.cam_tab.get(c["ip"], nvr_tab))

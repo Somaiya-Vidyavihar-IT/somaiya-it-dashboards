@@ -373,8 +373,13 @@ class NvrClient:
 
     def _search(self, obj, cond, limit):
         r = self._call("mediaFileFind.findFile", {"condition": cond}, obj, search=True)
-        if r.get("error"):
-            raise NvrError("mediaFileFind.findFile: %s" % (r.get("error") or {}).get("message"))
+        err = r.get("error")
+        if err:
+            # Seen live (2026-12-04, Dahua firmware 2021): a channel with no recordings answers result false and an
+            # error whose message is empty. Any error with a message is a real fault.
+            if not str((err if isinstance(err, dict) else {}).get("message") or "").strip() and r.get("result") is not True:
+                return []
+            raise NvrError("mediaFileFind.findFile: %s" % (err if isinstance(err, dict) else {}).get("message"))
         if r.get("result") is not True:
             return []                     # result false with no error object: nothing matches
         files = []

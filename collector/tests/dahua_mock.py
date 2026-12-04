@@ -29,7 +29,7 @@ class DahuaMock:
 
     def __init__(self, channels, password, basic_only=False, slow_channels=(), refuse=("getCameraAll",),
                  storage_needs_instance=False, user=USER, error_channels=(), page_error_channels=(),
-                 slow_methods=(), garbage_methods=None):
+                 slow_methods=(), garbage_methods=None, empty_error_channels=()):
         self.channels = channels
         self.password = password
         self.basic_only = basic_only
@@ -39,6 +39,7 @@ class DahuaMock:
         self.user = user
         self.error_channels = set(error_channels)            # findFile answers an error object (not Authority)
         self.page_error_channels = set(page_error_channels)  # findNextFile errors after the first page
+        self.empty_error_channels = set(empty_error_channels)  # findFile: error with an empty message (no files)
         self.slow_methods = set(slow_methods)                # answered only after SLOW_S (or stop)
         self.garbage_methods = dict(garbage_methods or {})   # method -> raw bytes written instead of HTTP
         self.logins = 0            # second-stage login requests (the ones that carry a password hash)
@@ -268,6 +269,8 @@ class DahuaMock:
             self._stop.wait(self.SLOW_S)
         if ch in self.error_channels:
             return {"result": False, "error": {"code": 268959743, "message": "Unknown error"}}
+        if ch in self.empty_error_channels:     # how the 2021 Dahua firmware answers a channel with no recordings
+            return {"result": False, "error": {"code": 268959743, "message": ""}}
         files = [f for f in (self.channels.get(ch) or {}).get("files", [])
                  if f["end"] > cond.get("StartTime", "") and f["start"] < cond.get("EndTime", "")]
         self._finders[obj] = [ch, sorted(files, key=lambda f: f["start"]), 0]

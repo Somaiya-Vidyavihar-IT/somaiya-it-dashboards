@@ -6,7 +6,7 @@ from unittest import mock
 
 from netmon import cctv_mail, cctv_recording, cctv_recording_service, config, creds
 from netmon.cctv_mail import IST
-from netmon.cctv_nvr import NvrLoginRefused, NvrTimeout, NvrUnreachable
+from netmon.cctv_nvr import NvrError, NvrLoginRefused, NvrTimeout, NvrUnreachable
 from netmon.store import Store
 
 NOW = datetime(2026, 1, 7, 6, 30, tzinfo=timezone.utc)          # Wed 12:00 IST
@@ -488,6 +488,39 @@ class Round(RoundBase):
         self.assertEqual(n["status"], "partial")
         self.assertEqual([(c["verdict"], c["stale"]) for c in n["channels"]],
                          [("ok", False), ("not-checked", True), ("ok", False), ("ok", False), ("ok", False)])
+
+    def test_channel_error_continues_with_the_next_channel(self):
+        """Seen live (2026-12-04): one channel's search error stopped the whole NVR, leaving later cameras unchecked."""
+        self.five_channels()
+        self.nvrs[NVR_A].files[2] = NvrError("mediaFileFind.findFile: Unknown error")
+        n = self.run_round()["nvrs"][NVR_A]
+        self.assertEqual(n["status"], "partial")
+        self.assertIn("channel 2: mediaFileFind.findFile: Unknown error", n["error"])
+        self.assertEqual([(c["verdict"], c["stale"]) for c in n["channels"]],
+                         [("ok", False), ("not-checked", True), ("ok", False), ("ok", False), ("ok", False)])
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] > 1], [1, 2, 3, 4, 5])
+
+    def test_three_failed_searches_in_a_row_stop_the_nvr(self):
+        self.five_channels()
+        self.nvrs[NVR_A].files.update({2: NvrError("e"), 3: NvrTimeout("t"), 4: NvrError("e")})
+        n = self.run_round()["nvrs"][NVR_A]
+        self.assertEqual(n["status"], "partial")
+        self.assertIn("3 recording searches in a row failed or timed out", n["error"])
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] > 1], [1, 2, 3, 4])
+        self.assertEqual(self.calls[-1], ("logout", NVR_A))
+
+    def test_refused_round_does_not_end_the_retention_day(self):
+        """Seen live (2026-12-04): a first round whose logins were all refused marked retention done for the day."""
+        self.nvrs[NVR_A].login = refuse()
+        self.run_round(ist(7, 7, 10))
+        self.assertNotIn("retentionLast", self.store.read(*cctv_recording.STATE_FILE))
+        self.nvrs[NVR_A].login = None
+        self.password = PW + "-new"                     # the corrected password un-pauses the NVR
+        self.calls.clear()
+        n = self.run_round(ist(7, 7, 30))["nvrs"][NVR_A]
+        self.assertEqual(n["status"], "ok")
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] == 1], [1, 2])
+        self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionLast"], "2026-01-07")
 
     def test_time_budget(self):
         self.five_channels()

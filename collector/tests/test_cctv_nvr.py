@@ -269,6 +269,18 @@ class SearchErrors(Base):
             self.assertEqual(c.find_files(4, START, END, 500), [])
 
 
+class EmptyErrorIsNoFiles(Base):
+    """Seen live (2026-12-04, DH-NVR firmware 2021): a channel with no recordings answers findFile with
+    result false and an error whose message is empty; those were exactly the cameras the probe found empty."""
+    mock_kwargs = {"empty_error_channels": (1,)}
+
+    def test_empty_error_message_means_no_files(self):
+        with self.client() as c:
+            self.assertEqual(c.find_files(2, START, END, 500), [])
+            self.assertEqual(self.mock.finders_open, set())
+        self.assertNotIn("mediaFileFind.findNextFile", self.mock.calls)
+
+
 class BadHttpBeforeLogin(Base):
     mock_kwargs = {"garbage_methods": {"global.login": b"garbage\r\n\r\n"}}
 
