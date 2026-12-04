@@ -28,7 +28,8 @@ class DahuaMock:
     SLOW_S = 3.0
 
     def __init__(self, channels, password, basic_only=False, slow_channels=(), refuse=("getCameraAll",),
-                 storage_needs_instance=False, user=USER):
+                 storage_needs_instance=False, user=USER, error_channels=(), page_error_channels=(),
+                 slow_methods=(), garbage_methods=None):
         self.channels = channels
         self.password = password
         self.basic_only = basic_only
@@ -36,6 +37,10 @@ class DahuaMock:
         self.refuse = set(refuse)
         self.storage_needs_instance = storage_needs_instance
         self.user = user
+        self.error_channels = set(error_channels)            # findFile answers an error object (not Authority)
+        self.page_error_channels = set(page_error_channels)  # findNextFile errors after the first page
+        self.slow_methods = set(slow_methods)                # answered only after SLOW_S (or stop)
+        self.garbage_methods = dict(garbage_methods or {})   # method -> raw bytes written instead of HTTP
         self.logins = 0            # second-stage login requests (the ones that carry a password hash)
         self.calls = []            # every method name received, in order
         self.login_params = []     # second-stage login params as sent (hash only, never a password)
@@ -44,7 +49,8 @@ class DahuaMock:
         self._stop = threading.Event()
         self._challenges = {}      # session -> random
         self._sessions = set()     # logged-in sessions
-        self._finders = {}         # finder object -> None | [wire channel, files not yet returned]
+        self._finders = {}         # finder object -> None | [wire channel, files not yet returned, pages served]
+        self._finder_session = {}  # finder object -> session; logout frees them, as the NVR does
         self._next = 1000
         self._server = None
         self._thread = None
@@ -61,6 +67,16 @@ class DahuaMock:
                 except ValueError:
                     req = None
                 cookie = self.headers.get("Cookie") or ""
+                garbage = mock.garbage_methods.get(req.get("method")) if isinstance(req, dict) else None
+                if garbage is not None:
+                    with mock._lock:
+                        mock.calls.append(req.get("method"))
+                    self.close_connection = True
+                    try:
+                        self.wfile.write(garbage)
+                    except OSError:
+                        pass
+                    return
                 if not isinstance(req, dict):
                     body = b"not json"
                 elif self.path == "/RPC2_Login":
@@ -164,6 +180,8 @@ class DahuaMock:
         if handler is None:
             return {"id": rid, "result": False, "error": {"code": 268894209, "message": "Method not found"}}
         out = handler(p, obj, session)
+        if method in self.slow_methods:
+            self._stop.wait(self.SLOW_S)
         out["id"] = rid
         out["session"] = session
         return out
@@ -174,6 +192,10 @@ class DahuaMock:
     def _m_global_logout(self, p, obj, session):
         with self._lock:
             self._sessions.discard(session)
+            for fid in [f for f, s in self._finder_session.items() if s == session]:
+                self.finders_open.discard(fid)
+                self._finders.pop(fid, None)
+                self._finder_session.pop(fid, None)
         return {"result": True}
 
     def _m_global_getCurrentTime(self, p, obj, session):
@@ -234,6 +256,7 @@ class DahuaMock:
             fid = self._next
             self.finders_open.add(fid)
             self._finders[fid] = None
+            self._finder_session[fid] = session
         return {"result": fid}
 
     def _m_mediaFileFind_findFile(self, p, obj, session):
@@ -243,16 +266,21 @@ class DahuaMock:
         ch = cond.get("Channel")
         if ch in self.slow_channels:
             self._stop.wait(self.SLOW_S)
+        if ch in self.error_channels:
+            return {"result": False, "error": {"code": 268959743, "message": "Unknown error"}}
         files = [f for f in (self.channels.get(ch) or {}).get("files", [])
                  if f["end"] > cond.get("StartTime", "") and f["start"] < cond.get("EndTime", "")]
-        self._finders[obj] = [ch, sorted(files, key=lambda f: f["start"])]
+        self._finders[obj] = [ch, sorted(files, key=lambda f: f["start"]), 0]
         return {"result": True}
 
     def _m_mediaFileFind_findNextFile(self, p, obj, session):
         state = self._finders.get(obj)
         if not state:
             return {"result": False, "error": {"code": 268894210, "message": "Request object not found"}}
-        ch, files = state
+        ch, files, served = state
+        if served and ch in self.page_error_channels:
+            return {"result": False, "error": {"code": 268959743, "message": "Unknown error"}}
+        state[2] = served + 1
         count = int(p.get("count") or 0)
         batch, state[1] = files[:count], files[count:]
         infos = [{"Channel": ch, "StartTime": f["start"], "EndTime": f["end"], "Type": "dav",
@@ -270,4 +298,5 @@ class DahuaMock:
         with self._lock:
             self.finders_open.discard(obj)
             self._finders.pop(obj, None)
+            self._finder_session.pop(obj, None)
         return {"result": True}

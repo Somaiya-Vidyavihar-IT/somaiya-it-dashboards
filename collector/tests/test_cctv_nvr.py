@@ -172,6 +172,7 @@ class Reads(Base):
         with self.client() as c:
             c.find_files(1, START, END, 500)
             c.find_files(2, START, END, 500)
+            self.assertEqual(self.mock.finders_open, set())      # destroyed by the client, not by logout
         calls = [m for m in self.mock.calls if m.startswith("mediaFileFind")]
         self.assertEqual(calls[-2:], ["mediaFileFind.close", "mediaFileFind.destroy"])
         self.assertEqual(calls.count("mediaFileFind.factory.create"), 2)
@@ -230,6 +231,72 @@ class StorageInstance(Base):
         with self.client() as c:
             self.assertEqual([d["name"] for d in c.disks()], ["/dev/sda", "/dev/sdb"])
         self.assertIn("storage.factory.instance", self.mock.calls)
+
+
+class SearchErrors(Base):
+    mock_kwargs = {"error_channels": (0,), "page_error_channels": (4,)}
+
+    def test_find_file_error_is_an_error_not_no_files(self):
+        with self.client() as c:
+            with self.assertRaises(cctv_nvr.NvrError):
+                c.find_files(1, START, END, 500)
+            self.assertEqual(self.mock.finders_open, set())
+        self.assertNotIn("mediaFileFind.findNextFile", self.mock.calls)
+
+    def test_find_next_file_error_mid_paging(self):
+        with self.client() as c:
+            with self.assertRaises(cctv_nvr.NvrError):
+                c.find_files(5, START, END, 500)
+            self.assertEqual(self.mock.finders_open, set())
+        self.assertEqual(self.mock.calls.count("mediaFileFind.findNextFile"), 2)
+
+    def test_no_files_is_empty(self):
+        with self.client() as c:
+            self.assertEqual(c.find_files(4, START, END, 500), [])
+
+
+class BadHttpBeforeLogin(Base):
+    mock_kwargs = {"garbage_methods": {"global.login": b"garbage\r\n\r\n"}}
+
+    def test_bad_status_line_is_unreachable(self):
+        with self.assertRaises(cctv_nvr.NvrUnreachable):
+            self.client().login()
+        self.assertEqual(self.mock.logins, 0)
+
+
+class BadHttpAfterLogin(Base):
+    mock_kwargs = {"garbage_methods": {
+        "global.getCurrentTime": b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"res",
+        "magicBox.getSerialNo": b"HTTP/1.1 200 OK\r\nX: " + b"x" * 70000 + b"\r\n\r\n"}}
+
+    def test_truncated_or_oversized_answer_is_nvr_error(self):
+        with self.client() as c:
+            for read in (c.clock, c.device):
+                with self.assertRaises(cctv_nvr.NvrError) as cm:
+                    read()
+                self.assertIs(type(cm.exception), cctv_nvr.NvrError)
+        self.assertEqual(self.mock.calls[-1], "global.logout")
+
+
+class SlowCreate(Base):
+    mock_kwargs = {"slow_methods": ("mediaFileFind.factory.create",)}
+
+    def test_timeout_on_create_is_search_timeout(self):
+        t0 = time.monotonic()
+        with self.client(timeout=0.5, search_timeout=2) as c, self.assertRaises(cctv_nvr.NvrTimeout):
+            c.find_files(1, START, END, 500)
+        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertNotIn("mediaFileFind.findFile", self.mock.calls)
+        self.assertEqual(self.mock.calls[-1], "global.logout")
+        self.assertEqual(self.mock.finders_open, set())          # freed with the session at logout
+
+    def test_timeout_outside_find_files_stays_unreachable(self):
+        with self.client(timeout=0.5) as c:
+            with self.assertRaises(cctv_nvr.NvrTimeout):
+                c.find_files(1, START, END, 500)
+            self.mock.slow_methods = {"global.getCurrentTime"}
+            with self.assertRaises(cctv_nvr.NvrUnreachable):
+                c.clock()
 
 
 class Slow(Base):

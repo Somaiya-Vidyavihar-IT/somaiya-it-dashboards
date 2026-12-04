@@ -14,6 +14,7 @@ Safety rules:
 - NVR times are NVR local time (IST); everything returned is UTC-aware.
 """
 import hashlib
+import http.client
 import json
 import logging
 import time
@@ -123,6 +124,7 @@ class NvrClient:
         self._attempted = False
         self._proven = False
         self._last_alive = 0.0
+        self._in_search = False
 
     def __repr__(self):
         return "NvrClient(%s, user=%s)" % (self.base, self.username)
@@ -154,11 +156,14 @@ class NvrClient:
             status = e.code
             try:
                 body = e.read()
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 body = b""
         except (urllib.error.URLError, OSError) as e:
             raise (NvrTimeout if _is_timeout(e) else NvrUnreachable)(
                 "%s: %s" % (payload.get("method"), getattr(e, "reason", e))) from None
+        except http.client.HTTPException as e:      # BadStatusLine, IncompleteRead, LineTooLong: not OSError
+            raise (NvrError if self._proven else NvrUnreachable)(
+                "%s: bad HTTP answer (%s)" % (payload.get("method"), type(e).__name__)) from None
         try:
             data = json.loads(body.decode("utf-8", "replace")) if body else None
         except ValueError:
@@ -168,7 +173,8 @@ class NvrClient:
     def _call(self, method, params=None, obj=None, search=False):
         """One RPC after login. Refuses, before sending, anything not in ALLOWED_METHODS.
 
-        A timeout is NvrTimeout for search calls (search_timeout) and NvrUnreachable for the rest (timeout)."""
+        Search calls use search_timeout, the rest timeout. A timeout is NvrTimeout anywhere inside find_files
+        and NvrUnreachable elsewhere."""
         if method not in ALLOWED_METHODS or method == "global.login":
             raise NvrError("method %r is not on the read-only list; not sent" % method)
         if not self._proven:
@@ -181,7 +187,7 @@ class NvrClient:
         try:
             status, data = self._post("/RPC2", payload, self.search_timeout if search else self.timeout)
         except NvrTimeout as e:
-            if search:
+            if search or self._in_search:
                 raise
             raise NvrUnreachable(str(e)) from None
         if data is None:
@@ -340,32 +346,41 @@ class NvrClient:
 
     def find_files(self, channel, start, end, limit):
         """Recording files of a 1-based channel overlapping [start, end] (aware datetimes), at most `limit`,
-        as {"start", "end" (UTC-aware), "stream", "flags"}. The finder is always closed and destroyed."""
+        as {"start", "end" (UTC-aware), "stream", "flags"}. The finder is always closed and destroyed.
+
+        Any NVR error raises (never a short or empty list, which would read as a recording fault); any
+        timeout in here (create, keepAlive, search) is NvrTimeout."""
         cond = {"Channel": int(channel) - 1, "StartTime": _fmt_ist(start), "EndTime": _fmt_ist(end),
                 "Types": ["dav"]}
-        r = self._call("mediaFileFind.factory.create")
-        obj = r.get("result")
-        if not obj or obj is True:
-            raise NvrError("mediaFileFind.factory.create failed: %s" % (r.get("error") or r.get("result")))
+        self._in_search = True
         try:
-            return self._search(obj, cond, limit)
+            r = self._call("mediaFileFind.factory.create")
+            obj = r.get("result")
+            if not obj or obj is True:
+                raise NvrError("mediaFileFind.factory.create failed: %s" % (r.get("error") or r.get("result")))
+            try:
+                return self._search(obj, cond, limit)
+            finally:
+                for method in ("mediaFileFind.close", "mediaFileFind.destroy"):
+                    try:
+                        self._call(method, None, obj)
+                    except NvrError as e:
+                        log.debug("%s %s: %s", self.base, method, e)
         finally:
-            for method in ("mediaFileFind.close", "mediaFileFind.destroy"):
-                try:
-                    self._call(method, None, obj)
-                except NvrError as e:
-                    log.debug("%s %s: %s", self.base, method, e)
+            self._in_search = False
 
     def _search(self, obj, cond, limit):
         r = self._call("mediaFileFind.findFile", {"condition": cond}, obj, search=True)
+        if r.get("error"):
+            raise NvrError("mediaFileFind.findFile: %s" % (r.get("error") or {}).get("message"))
         if r.get("result") is not True:
-            if _refused(r):
-                raise NvrError("mediaFileFind.findFile refused: %s" % (r.get("error") or {}).get("message"))
-            return []                     # some firmwares answer false when nothing matches
+            return []                     # result false with no error object: nothing matches
         files = []
         while len(files) < limit:
             count = min(PAGE, limit - len(files))
             r = self._call("mediaFileFind.findNextFile", {"count": count}, obj, search=True)
+            if r.get("error"):
+                raise NvrError("mediaFileFind.findNextFile: %s" % (r.get("error") or {}).get("message"))
             p = r.get("params") or {}
             batch = [i for i in (p.get("infos") or p.get("items") or []) if isinstance(i, dict)]
             files.extend(f for f in map(_file, batch[:count]) if f)
