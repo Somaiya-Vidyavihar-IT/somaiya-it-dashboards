@@ -90,6 +90,15 @@ class Rules(unittest.TestCase):
     def test_hour_windows_whole_window_without_hours(self):
         self.assertEqual(cctv_recording.hour_windows(NOW, 24, None), [(NOW - timedelta(hours=24), NOW)])
 
+    def test_adjacent_windows_do_not_hide_a_gap(self):
+        hours = {"days": list(range(7)), "start": "00:00", "end": "23:59"}
+        w = cctv_recording.hour_windows(NOW, 24, hours)
+        self.assertEqual(w, [(NOW - timedelta(hours=24), NOW)])
+        files = [fa(ist(6, 12, 0), ist(6, 22, 30)), fa(ist(7, 1, 30), NOW)]
+        r = judge(files, hours=hours)
+        self.assertEqual(r["verdict"], "gaps")
+        self.assertGreaterEqual(r["longestGapMin"], 180)
+
     def test_retention_is_longest_channel(self):
         self.assertEqual(cctv_recording.nvr_retention([5.2, None, 12.0, 3.1]), 12.0)
         self.assertIsNone(cctv_recording.nvr_retention([None]))

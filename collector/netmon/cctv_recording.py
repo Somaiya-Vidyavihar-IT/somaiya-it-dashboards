@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from .cctv_mail import IST
 
 TOUCH = timedelta(seconds=5)
+TOUCH_WINDOWS = timedelta(minutes=5)
 HEALTHY_DISK = ("success", "normal")
 
 
@@ -41,7 +42,13 @@ def hour_windows(now, window_hours, hours):
             if e > s:
                 out.append((s, e))
         day += timedelta(days=1)
-    return sorted(out)
+    merged = []
+    for s, e in sorted(out):
+        if merged and s - merged[-1][1] <= TOUCH_WINDOWS:   # 00:00-23:59 style hours: continuous
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
 
 
 def _is_main(file):
