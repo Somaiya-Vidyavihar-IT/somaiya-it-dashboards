@@ -342,6 +342,23 @@ class Round(RoundBase):
         self.run_round(ist(7, 8, 10))           # NVR B still lists no channels: nothing to search there
         self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionLast"], "2026-01-07")
 
+    def test_retention_retried_only_for_unfinished_nvr(self):
+        self.nvrs[NVR_A].files[2] = NvrTimeout("timed out")             # A ends partial
+        self.nvrs[NVR_B] = Nvr([(1, "192.0.2.31")])
+        self.devices.append(nvr(NVR_B, "Lab", 2))
+        self.run_round(ist(7, 7, 10))
+        st = self.store.read(*cctv_recording.STATE_FILE)
+        self.assertEqual((st.get("retentionLast"), st["retentionDone"]), (None, {NVR_B: "2026-01-07"}))
+        self.calls.clear()
+        del self.nvrs[NVR_A].files[2]
+        r = self.run_round(ist(7, 8, 10))
+        ret = [(c[1], c[2]) for c in self.calls if c[0] == "find" and c[3] == 1]
+        self.assertEqual(ret, [(NVR_A, 1), (NVR_A, 2)])                 # B: done today, no retention search
+        self.assertIsNotNone(r["nvrs"][NVR_B]["retentionAt"])          # B keeps its 07:10 retention
+        st = self.store.read(*cctv_recording.STATE_FILE)
+        self.assertEqual((st["retentionLast"], st["retentionDone"]),
+                         ("2026-01-07", {NVR_A: "2026-01-07", NVR_B: "2026-01-07"}))
+
     def test_retention_plus(self):
         now = ist(7, 9, 0)
         self.nvrs[NVR_A].oldest = {1: [fa(now - timedelta(days=30, minutes=10), now - timedelta(days=29))],
@@ -548,6 +565,28 @@ class Join(RoundBase):
         self.nvrs[NVR_B].login = NvrUnreachable("down")
         r = self.run_round(ist(7, 13, 0))
         self.assertEqual(r["notOnNvr"], [])
+        r = self.run_round(ist(7, 14, 0))                 # unchecked two rounds in a row: still not "not on NVR"
+        self.assertEqual(r["notOnNvr"], [])
+        self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["nvrChannels"],
+                         {NVR_A: ["192.0.2.21"], NVR_B: ["192.0.2.22"]})
+        self.nvrs[NVR_B] = Nvr([(1, "192.0.2.23")])       # back, the camera has moved off it
+        self.run_round(ist(7, 15, 0))
+        self.nvrs[NVR_B].login = NvrUnreachable("down")
+        r = self.run_round(ist(7, 16, 0))
+        self.assertEqual([x["ip"] for x in r["notOnNvr"]], ["192.0.2.22"])
+
+    def test_only_disabled_or_addressless_channels_is_partial(self):
+        self.nvrs[NVR_A].channels = []
+
+        def channels(client):
+            return [{"channel": 1, "ip": "192.0.2.21", "name": "off", "enabled": False},
+                    {"channel": 2, "ip": None, "name": "empty", "enabled": False}]
+        with mock.patch.object(FakeClient, "channels", channels):
+            r = self.run_round()
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["status"], n["error"], n["channels"]),
+                         ("partial", "NVR returned no channels (check svvmonitor rights)", []))
+        self.assertEqual((r["notOnNvr"], r["notInSheet"]), ([], []))
 
     def test_disabled_or_addressless_channels_ignored(self):
         self.nvrs[NVR_A].channels = [(1, "192.0.2.21")]
