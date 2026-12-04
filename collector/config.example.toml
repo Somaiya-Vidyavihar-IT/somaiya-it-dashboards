@@ -118,3 +118,15 @@ institute_property = "InstituteName"      # else the institute of the matching [
 camera_ranges = []                        # untagged nodes in these CIDRs are cameras, e.g. ["<CAMERA_CIDR>"]
 ipam_ranges = []                          # CCTV subnets in SolarWinds IPAM: live IPs here that SolarWinds
                                           # does not poll are listed as "Not in SolarWinds"
+
+# AP power-saving pilot, LOG-ONLY (`netmon apsaver`, task netmon-apsaver every 10 minutes). From start to end
+# (IST) it reads the client count of the APs whose IP is in ap_subnets ('show ap active' on their WLC only) and
+# records which AP ports it WOULD turn off (0 clients on zero_checks checks in a row) and back on at end.
+# It never logs in to a switch. `netmon apsaver --report` prints the nightly summary.
+[ap_saver]
+enabled = false
+mode = "log"                              # the only mode; nothing is ever changed on a switch
+ap_subnets = []                           # e.g. ["<PILOT_AP_SUBNET>/24"]
+start = "19:30"
+end = "06:00"
+zero_checks = 3

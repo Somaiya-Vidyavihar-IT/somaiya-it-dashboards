@@ -162,7 +162,44 @@ def validate(raw):
     srv["allowed_domains"] = [d.strip().lower() for d in srv["allowed_domains"] if d.strip()]
     # cctv.email_team is its own list: it never falls back to server.network_team (dashboard access only).
     cctv = validate_cctv(raw.get("cctv", {}))
-    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv}
+    ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
+    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver}
+
+
+HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+
+
+def validate_ap_saver(raw):
+    """[ap_saver]: the AP power-saving pilot. Off unless enabled = true. Only mode = "log" exists: the collector
+    records which AP ports it WOULD turn off at night and on in the morning, and never changes a switch."""
+    sv = dict(raw or {})
+    sv.setdefault("enabled", False)
+    sv.setdefault("mode", "log")
+    sv.setdefault("ap_subnets", [])
+    sv.setdefault("start", "19:30")      # IST: first check of the evening
+    sv.setdefault("end", "06:00")        # IST: everything back on
+    sv.setdefault("zero_checks", 3)      # this many 0-client checks in a row (10 minutes apart) -> off
+    if not isinstance(sv["enabled"], bool):
+        raise ConfigError("ap_saver.enabled must be true or false")
+    if sv["mode"] != "log":
+        raise ConfigError('ap_saver.mode must be "log": only the log-only pilot exists; nothing is ever '
+                          "changed on a switch")
+    for key in ("start", "end"):
+        if not isinstance(sv[key], str) or not HHMM.fullmatch(sv[key]):
+            raise ConfigError(f'ap_saver.{key} must be a 24-hour time such as "19:30"')
+    if sv["start"] == sv["end"]:
+        raise ConfigError("ap_saver.start and ap_saver.end must differ")
+    if not isinstance(sv["zero_checks"], int) or isinstance(sv["zero_checks"], bool) or not 1 <= sv["zero_checks"] <= 12:
+        raise ConfigError("ap_saver.zero_checks must be a whole number from 1 to 12")
+    try:
+        if not isinstance(sv["ap_subnets"], list):
+            raise ValueError('expected a list such as ["10.20.30.0/24"]')
+        sv["ap_nets"] = [ipaddress.IPv4Network(x, strict=False) for x in sv["ap_subnets"]]
+    except (ValueError, TypeError) as exc:
+        raise ConfigError(f"ap_saver.ap_subnets has an invalid IPv4 subnet: {exc}")
+    if sv["enabled"] and not sv["ap_nets"]:
+        raise ConfigError("ap_saver.ap_subnets must list the pilot APs' subnet(s) when ap_saver is enabled")
+    return sv
 
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

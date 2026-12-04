@@ -8,6 +8,7 @@
   python -m netmon [--config PATH] serve [--dev-http]
   python -m netmon [--config PATH] capture --ip 10.0.0.1 [--platform auto|cisco_ios|cisco_nxos|cisco_s300] | --wlc 10.0.0.5
   python -m netmon [--config PATH] cctv
+  python -m netmon [--config PATH] apsaver [--report [--nights N]]
   python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] check-config
@@ -34,6 +35,10 @@ def main(argv=None):
     sub.add_parser("reach", help="15-minute TCP/22 reachability check")
     sub.add_parser("uplinks", help="10-minute uplink load check (outgoing rate of switch uplink ports)")
     sub.add_parser("wlc", help="hourly WLC read: read the Aruba WLCs again and rebuild the snapshot's AP data")
+    sv = sub.add_parser("apsaver", help="AP power-saving pilot, log-only: check the pilot APs' clients (every 10 min "
+                                        "at night) and record which ports would be turned off / on; never changes a switch")
+    sv.add_argument("--report", action="store_true", help="print the summary of the last nights instead of checking")
+    sv.add_argument("--nights", type=int, default=14)
     f = sub.add_parser("refresh", help="re-read one switch from the last full run and rebuild the snapshot")
     f.add_argument("--ip", required=True)
     f.add_argument("--by", default="")
@@ -103,6 +108,12 @@ def main(argv=None):
     if args.cmd == "wlc":
         from .run import wlc_run
         return wlc_run(cfg)
+    if args.cmd == "apsaver":
+        from . import apsaver
+        if args.report:
+            print(apsaver.report(cfg, args.nights))
+            return 0
+        return apsaver.run(cfg)
     if args.cmd == "cctv-mail-test":
         return _cctv_mail_test(cfg, args.to)
     if args.cmd == "cctv":
@@ -176,6 +187,12 @@ def main(argv=None):
             print("  CCTV: off (set cctv.sheet_id with source = \"sheet\", or cctv.solarwinds_host)")
         if cc["enabled"] and not cc["viewers"]:
             print("  WARNING: cctv.viewers is empty; nobody can open the CCTV dashboard.")
+        sv = cfg["ap_saver"]
+        if sv["enabled"]:
+            print(f"  AP saver: LOG-ONLY, APs in {', '.join(sv['ap_subnets'])}, checks {sv['start']}-{sv['end']} IST, "
+                  f"off after {sv['zero_checks']} checks with 0 clients (no switch is ever changed)")
+        else:
+            print("  AP saver: off")
         return 1 if missing else 0
 
 
