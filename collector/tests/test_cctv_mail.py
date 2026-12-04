@@ -147,6 +147,36 @@ class EmailConfigTab(unittest.TestCase):
         for head in ("Monitor team email", "Monitor CC", "Monitor escalation"):
             self.assertFalse(cctv_mail.parse_email_config([["Institute Name", head]])["monitorColumn"], head)
 
+    def test_recording_hours_column(self):
+        rows = [["Emails", "Test"], ["Institute Name", "IT SPOC", "Recording hours"],
+                ["Lab", "a@somaiya.edu", "Mon-Sat 10:30-17:10"], ["Hall", "h@somaiya.edu", "24x7"],
+                ["Gym", "g@somaiya.edu", ""], ["Pool", "p@somaiya.edu", "office time"], ["Yard", "y@somaiya.edu", "22:00-06:00"]]
+        out = cctv_mail.parse_email_config(rows)
+        self.assertEqual(out["recordingHours"]["Lab"], {"days": [0, 1, 2, 3, 4, 5], "start": "10:30", "end": "17:10"})
+        self.assertEqual(out["recordingHours"]["Yard"], {"days": [0, 1, 2, 3, 4, 5, 6], "start": "22:00", "end": "06:00"})
+        self.assertNotIn("Hall", out["recordingHours"]); self.assertNotIn("Gym", out["recordingHours"])
+        self.assertNotIn("Pool", out["recordingHours"])
+        self.assertIn((6, "Recording hours not understood (treated as all day)", "office time"),
+                      [(p["row"], p["issue"], p["text"]) for p in out["problems"]])
+        self.assertEqual(out["sites"]["Lab"]["to"], ["a@somaiya.edu"], "the hours cell is not an address")
+
+    def test_parse_hours_days(self):
+        self.assertEqual(cctv_mail.parse_hours("Mon-Fri,Sat 09:00-13:00")["days"], [0, 1, 2, 3, 4, 5])
+        self.assertEqual(cctv_mail.parse_hours("sun 08:00-12:00")["days"], [6])
+        self.assertIsNone(cctv_mail.parse_hours(" 24X7 "))
+
+    def test_parse_hours_wrap_and_invalid(self):
+        self.assertEqual(cctv_mail.parse_hours("Sat-Mon 09:00-13:00")["days"], [0, 5, 6])
+        for bad in ("10:00-10:00", "25:00-26:00", "Foo 09:00-10:00", "09:00", "Mon-Fri", "10:00-24:00"):
+            with self.assertRaises(ValueError, msg=bad):
+                cctv_mail.parse_hours(bad)
+
+    def test_recording_hours_of_an_ignored_row_and_no_column(self):
+        rows = [["Institute Name", "IT SPOC", "Recording hours"], ["Lab", "a@somaiya.edu", "09:00-13:00"],
+                ["Lab", "b@somaiya.edu", "10:00-14:00"]]
+        self.assertEqual(cctv_mail.parse_email_config(rows)["recordingHours"], {"Lab": {"days": [0, 1, 2, 3, 4, 5, 6], "start": "09:00", "end": "13:00"}})
+        self.assertEqual(cctv_mail.parse_email_config(None)["recordingHours"], {})
+
 
 class Rules(Base):
     def test_first_run_is_quiet_then_nvr_down_after_two_checks_and_back_up(self):

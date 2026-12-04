@@ -10,6 +10,8 @@ Institute Name is the monitored tab's name. IT SPOC cells are To, CC cells are C
 only to the 48 h / 7 day escalations. The IT Network Team (cctv.email_team) is copied on urgent emails and
 escalations. Test sends everything only to the team, marked with who would have got it.
 A Monitor column (Yes/No) decides which tabs are monitored (see cctv_sheet.resolve_tabs).
+An optional "Recording hours" column says when an entity's NVR records, in IST: "24x7" or empty = all day, else
+"Mon-Sat 10:30-17:10" (days optional = every day; "22:00-06:00" may cross midnight); see parse_hours.
 
 Emails (each at most once per outage, remembered in state/cctv-mail.json, so restarts never resend):
   NVR down       an NVR fails cctv.nvr_down_checks rounds in a row; "back up" when it answers again
@@ -23,6 +25,7 @@ they appear in the next daily report. Messages that cannot be sent wait in an ou
 import html
 import logging
 import math
+import re
 import smtplib
 import ssl
 from collections import defaultdict
@@ -67,8 +70,46 @@ def duration(hours):
 
 # ---------------------------------------------------------------- the Email Config tab
 
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_DAYSPEC = r"[a-z]+(?:\s*-\s*[a-z]+)?"
+_HOURS_RE = re.compile(rf"(?:(?P<days>{_DAYSPEC}(?:\s*,\s*{_DAYSPEC})*)\s+)?(\d{{1,2}}):(\d{{2}})\s*-\s*(\d{{1,2}}):(\d{{2}})")
+
+
+def _day(word):
+    if len(word) < 3 or word[:3] not in DAYS:
+        raise ValueError(f"unknown day {word!r}")
+    return DAYS.index(word[:3])
+
+
+def parse_hours(text):
+    """"Mon-Sat 10:30-17:10" -> {"days": [0..6] (Mon=0), "start": "10:30", "end": "17:10"}; "24x7" -> None (all day).
+    Days are optional (every day), ranges wrap (Sat-Mon), the end may be before the start (crosses midnight).
+    Raises ValueError on anything else, and when start == end."""
+    t = " ".join(str(text).strip().lower().split())
+    if t == "24x7":
+        return None
+    m = _HOURS_RE.fullmatch(t)
+    if not m:
+        raise ValueError(f"cannot read recording hours {text!r}")
+    days = set()
+    for part in (m.group("days") or "mon-sun").split(","):
+        ends = [_day(w.strip()) for w in part.split("-")]
+        a, b = ends[0], ends[-1]
+        days.update((a + k) % 7 for k in range((b - a) % 7 + 1))
+    times = []
+    for hh, mm in ((m.group(2), m.group(3)), (m.group(4), m.group(5))):
+        if int(hh) > 23 or int(mm) > 59:
+            raise ValueError(f"time out of range in {text!r}")
+        times.append(f"{int(hh):02d}:{mm}")
+    if times[0] == times[1]:
+        raise ValueError("start and end are the same")
+    return {"days": sorted(days), "start": times[0], "end": times[1]}
+
+
 def _role(header):
     h = header.strip().lower()
+    if "recording hours" in h:
+        return "hours"
     # "Monitor", "Monitor?", "Monitoring": the Yes/No column; "Monitoring SPOC", "Monitor team email" stay address columns.
     if h.startswith("monitor") and not any(w in h for w in ("spoc", "team", "email", "cc", "escalat")):
         return "monitor"
@@ -82,9 +123,9 @@ def _role(header):
 
 
 def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
-    """{"mode", "sites": {site: {"to", "cc", "escalation"}}, "monitorColumn", "monitor", "problems": [...]} from the tab's rows."""
+    """{"mode", "sites": {site: {"to", "cc", "escalation"}}, "monitorColumn", "monitor", "recordingHours": {site: parse_hours result}, "problems": [...]} from the tab's rows."""
     out = {"mode": "off", "switch": None, "sites": {}, "problems": [], "readError": read_error,
-           "monitorColumn": False, "monitor": []}
+           "monitorColumn": False, "monitor": [], "recordingHours": {}}
     prob = lambda row, issue, text="": out["problems"].append({"tab": tab, "row": row, "issue": issue, "text": str(text)[:120]})
     if rows is None:
         prob(None, "Email Config tab could not be read, so emails are Off" + (f": {read_error}" if read_error else ""))
@@ -125,6 +166,15 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
                     out["monitor"].append(site)
                 elif cell.lower() != "no":
                     prob(i, "Monitor must be Yes or No (treated as No)", cell)
+                continue
+            if role == "hours":
+                try:
+                    hours = parse_hours(cell)
+                except ValueError:
+                    prob(i, "Recording hours not understood (treated as all day)", cell)
+                    continue
+                if hours:
+                    out["recordingHours"][site] = hours
                 continue
             if role is None:
                 prob(i, "this column has no IT SPOC, CC or Escalation header", cell)
