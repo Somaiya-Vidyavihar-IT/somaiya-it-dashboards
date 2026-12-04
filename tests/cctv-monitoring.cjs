@@ -141,8 +141,9 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   cam(3,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:4,recording:{verdict:'gaps',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:4,places:1,coveragePct:63,longestGapMin:180,since:null,faultDays:1,stale:false}});
   cam(4,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:7,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:7,places:1,coveragePct:0,longestGapMin:1440,since:null,faultDays:2,stale:true}});
   cam(5,{recording:{verdict:'not-checked'}});
+  r.devices.push(dev({id:6,name:'Dock cam',ip:'192.0.2.13',institute:'Engineering',nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:8,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:8,places:1,coveragePct:0,longestGapMin:1440,since:null,faultDays:3,stale:false}}));
   r.summary.recording={notRecording:1,gaps:1,nvrsShortRetention:1,nvrsProblem:1};
-  r.recording={enabled:true,generatedAt:'2026-11-10T05:30:00Z',stale:false,
+  r.recording={enabled:true,retentionMinDays:20,generatedAt:'2026-11-10T05:30:00Z',stale:false,
    notOnNvr:[{tab:'Engineering',ip:'192.0.2.12',name:'Camera <img src=x>',row:9}],
    notInSheet:[{tab:'Engineering',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:9,name:'Chan <img src=y onerror=alert(1)>',ip:'192.0.2.99'}],
    recordedTwice:[{tab:'Engineering',ip:'192.0.2.10',name:'Lift cam',places:2}],
@@ -150,7 +151,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   return r};
  const withSnap=(body)=>(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body}:viewer(p,m);
  h=harness(API,withSnap(recSnap()));await h.connect();
- assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('RECORDING GAPS')&&h.el('stats').innerHTML.includes('NVRS UNDER 15 DAYS'));
+ assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('RECORDING GAPS')&&h.el('stats').innerHTML.includes('NVRS UNDER 20 DAYS'),'Retention minimum comes from the snapshot');
  assert.ok(h.el('cam-rows').innerHTML.includes('Gaps 3 h')&&h.el('cam-rows').innerHTML.includes('(63%)')&&h.el('cam-rows').innerHTML.includes('Not recording'));
  assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Stale verdicts are marked');
  assert.ok(h.el('cam-rows').innerHTML.includes('Not on NVR'),'A camera missing on the NVR says so');
@@ -163,15 +164,19 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(!rr.includes('<img')&&!rr.includes('<i>')&&rr.includes('Chan &lt;img src=y'),'Channel names from the NVR and the sheet are escaped');
  assert.ok(h.el('rec-problems').innerHTML.includes('Login refused &lt;i&gt;z&lt;/i&gt;'),'Connection lists problems escaped');
  assert.ok(h.el('rec-status').textContent.includes('On'),'Connection shows recording check on');
- h.el('cam-state').value='recording';vm.runInContext('renderCameras()',h.ctx);assert.equal(h.el('cam-count').textContent,'3 of 3 cameras','Recording filter keeps problem cameras');
+ h.el('cam-state').value='recording';vm.runInContext('renderCameras()',h.ctx);assert.equal(h.el('cam-count').textContent,'2 of 4 cameras','Recording filter keeps problem cameras, not the ping-down one');
  h.el('cam-state').value='';vm.runInContext('renderCameras()',h.ctx);
+ assert.ok(h.el('nvr-rows').innerHTML.includes('&lt; 20 d')&&h.el('rec-rows').innerHTML.includes('minimum 20 d'),'Short-retention text uses the snapshot minimum');
+ assert.ok(!h.el('rec-rows').innerHTML.includes('192.0.2.11'),'A ping-down camera is not in the Recording tab');
+ assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Cameras tab still shows the true verdict');
  // Stale: a notice replaces the lists.
  const stale=recSnap();stale.recording.stale=true;stale.recording.problems=[{tab:'',nvr:'',issue:'The recording check has not finished since 09 Nov 10:00 IST'}];
  h=harness(API,withSnap(stale));await h.connect();
  assert.ok(h.el('rec-rows').innerHTML.includes('Recording results are out of date')&&h.el('rec-rows').innerHTML.includes('has not finished since 09 Nov')&&!h.el('rec-rows').innerHTML.includes('Recorded twice'));
- // Summary missing: no crash, values computed from the devices.
- const nosum=recSnap();delete nosum.summary.recording;
- h=harness(API,withSnap(nosum));await h.connect();assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING'));
+ // Summary and retention minimum missing: no crash, counts from the devices (ping-down camera left out), minimum 15.
+ const nosum=recSnap();delete nosum.summary.recording;delete nosum.recording.retentionMinDays;
+ h=harness(API,withSnap(nosum));await h.connect();assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('NVRS UNDER 15 DAYS'));
+ assert.ok(h.el('stats').innerHTML.includes('<strong>1</strong><small>Cameras with no video'),'Fallback count skips the ping-down camera');
  // Recording off: nothing recording-related is shown.
  const off=recSnap();off.recording={enabled:false};delete off.summary.recording;
  h=harness(API,withSnap(off));await h.connect();

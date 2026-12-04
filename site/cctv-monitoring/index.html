@@ -9,7 +9,7 @@
 <section id="escalations-view" class="panel hidden"><h2 id="esc-title">Down more than 48 hours</h2><p class="muted" id="esc-note"></p><div class="table-wrap"><table><thead><tr><th>Device</th><th>Type</th><th>Institute</th><th>IP</th><th>Down since</th><th>Down for</th></tr></thead><tbody id="esc-rows"></tbody></table></div></section>
 <section id="gap-view" class="panel hidden"><h2>Live in IPAM CCTV ranges, not monitored by SolarWinds</h2><p class="muted" id="gap-note"></p><div class="table-wrap"><table><thead><tr><th>IP</th><th>Name in IPAM</th><th>MAC vendor</th><th>MAC</th><th>Last seen by IPAM</th></tr></thead><tbody id="gap-rows"></tbody></table></div><p class="notice">These addresses answer in the CCTV subnets SolarWinds IPAM scans, but SolarWinds does not poll them as nodes, so their up/down is not on this dashboard. The SolarWinds administrator adds them (ICMP is enough) and tags them <code>Device_Type</code> = CCTV or NVR.</p></section>
 <section id="problems-view" class="panel hidden"><h2>Sheet problems</h2><p class="muted" id="prob-note"></p><div class="table-wrap"><table><thead><tr><th>Tab</th><th>Row</th><th>Problem</th><th>Cell text</th></tr></thead><tbody id="prob-rows"></tbody></table></div><p class="notice">These rows are not monitored until they are fixed in the CCTV sheet. The collector re-reads the sheet every few minutes, so a fix shows up by itself.</p></section>
-<section id="recording-view" class="panel hidden"><h2>Recording check</h2><p class="muted" id="rec-note"></p><div class="table-wrap"><table><thead><tr><th>Problem</th><th>Entity</th><th>Camera or NVR</th><th>IP</th><th>Detail</th></tr></thead><tbody id="rec-rows"></tbody></table></div><p class="notice">The collector logs in to each NVR read-only and compares what it recorded with the CCTV sheet. A camera that is down is also listed here when it is not recording.</p></section>
+<section id="recording-view" class="panel hidden"><h2>Recording check</h2><p class="muted" id="rec-note"></p><div class="table-wrap"><table><thead><tr><th>Problem</th><th>Entity</th><th>Camera or NVR</th><th>IP</th><th>Detail</th></tr></thead><tbody id="rec-rows"></tbody></table></div><p class="notice">The collector logs in to each NVR read-only and compares what it recorded with the CCTV sheet. A camera that is down is shown only as down, not here.</p></section>
 <section id="settings-view" class="hidden"><div class="panel"><h2>Campus CCTV API connection</h2><div class="connection-info"><b>API address</b><span id="api-base"></span><b>Account</b><span id="settings-email"></span><b>Access</b><span id="access-note"></span><b>Last check</b><span id="last-read"></span><b>Checked</b><span id="poll-every"></span><b>Last successful load</b><span id="last-sync"></span><b>Refresh</b><span>Every 60 seconds while visible, every 5 seconds while a check is running</span></div><h3>Recording check</h3><div class="connection-info"><b>Check</b><span id="rec-status"></span><b>Last round</b><span id="rec-last"></span></div><ul id="rec-problems"></ul><h3>Emails</h3><p id="email-note" class="muted"></p><div class="table-wrap"><table><thead><tr><th>Entity</th><th>IT SPOC (To)</th><th>CC</th><th>Escalation</th></tr></thead><tbody id="email-rows"></tbody></table></div><h3>How cameras and NVRs are found</h3><ul id="rules"></ul><p>This page holds no camera data. After Google sign-in it calls the collector API on the campus server, which confirms your Google account and checks the CCTV dashboard list (separate from the network dashboard list) before returning anything. It works only on the campus network or VPN.</p><p id="readonly-note">The collector only reads. It never changes the sheet, SolarWinds, cameras or NVRs.</p><p class="muted">Hub origin for the API's CORS list: <span id="required-origin"></span></p></div></section>
 </main><div id="toast" class="hidden" role="status"></div>
 <script src="../config.js"></script><script src="../shared/session.js?v=2026-12-04-1"></script><script src="../shared/table-sort.js?v=2026-12-04-1"></script><script>
@@ -83,7 +83,7 @@ const ipKey=ip=>String(ip||'').split('.').map(n=>n.padStart(3,'0')).join('.');
 const recOn=()=>snap?.recording?.enabled===true;
 const recStale=()=>recOn()&&snap.recording.stale===true;
 const notOnNvrIps=()=>new Set((snap?.recording?.notOnNvr||[]).map(x=>x.ip));
-const recMinDays=()=>Number(snap?.rules?.retentionMinDays)||15;
+const recMinDays=()=>Number(snap?.recording?.retentionMinDays)||15;
 function recCell(d){
  const r=d.recording||{verdict:'not-checked'},old=r.stale?' (old)':'';
  if(notOnNvrIps().has(d.ip))return ['Not on NVR','warn'];
@@ -98,10 +98,10 @@ function recCell(d){
  }
 }
 const nvrChText=d=>d.nvrChannel!=null&&d.nvrChannel!==''?`${d.recording?.nvr||String(d.nvr||'').replace(/^.*\((.*)\)$/,'$1')} · ch ${d.nvrChannel}`:'–';
-const recCounts=()=>{const s=snap?.summary?.recording;if(s)return s;const cams=snap.devices.filter(d=>d.kind==='camera'),nvrs=snap.devices.filter(d=>d.kind==='nvr');return {notRecording:cams.filter(d=>d.recording?.verdict==='not-recording').length,gaps:cams.filter(d=>d.recording?.verdict==='gaps').length,nvrsShortRetention:nvrs.filter(d=>d.recordingCheck?.shortRetention).length,nvrsProblem:nvrs.filter(d=>d.recordingCheck&&d.recordingCheck.status!=='ok').length}};
+const recCounts=()=>{const s=snap?.summary?.recording;if(s)return s;const cams=snap.devices.filter(d=>d.kind==='camera'),nvrs=snap.devices.filter(d=>d.kind==='nvr');return {notRecording:cams.filter(d=>d.status!=='down'&&d.recording?.verdict==='not-recording').length,gaps:cams.filter(d=>d.status!=='down'&&d.recording?.verdict==='gaps').length,nvrsShortRetention:nvrs.filter(d=>d.recordingCheck?.shortRetention).length,nvrsProblem:nvrs.filter(d=>d.recordingCheck&&d.recordingCheck.status!=='ok').length}};
 const retText=c=>c?.retentionDays==null?'–':Math.floor(c.retentionDays)+(c.retentionPlus?'+':'')+' d';
 const clockText=c=>c?.clockOff&&c.clockOffsetMin!=null?`clock ${Math.abs(c.clockOffsetMin).toFixed(1)} min ${c.clockOffsetMin>0?'fast':'slow'}`:c?.clockOffsetMin==null?'–':'OK';
-const recProblemCam=d=>d.kind==='camera'&&(['gaps','not-recording'].includes(d.recording?.verdict)||notOnNvrIps().has(d.ip));
+const recProblemCam=d=>d.kind==='camera'&&d.status!=='down'&&(['gaps','not-recording'].includes(d.recording?.verdict)||notOnNvrIps().has(d.ip));
 
 // ---------- rendering ----------
 function renderSync(){
@@ -187,10 +187,10 @@ function renderRecording(){
  $('rec-problems').innerHTML=recOn()?probs.map(p=>`<li>${esc([p.tab,p.nvr].filter(Boolean).join(' · '))}${p.tab||p.nvr?': ':''}${esc(p.issue)}</li>`).join(''):'';
  if(!recOn()){$('rec-rows').innerHTML=emptyRow(5,snap?'The recording check is off on the collector.':noData());$('rec-note').textContent='';return}
  if(recStale()){$('rec-note').textContent='';$('rec-rows').innerHTML=emptyRow(5,'Recording results are out of date: '+(probs.map(p=>p.issue).join(' · ')||'the check has not finished recently')+'.');return}
- const rows=[],cams=snap.devices.filter(d=>d.kind==='camera'),onNvr=notOnNvrIps(),tail=d=>d.status==='down'?'Camera is also down (ping)':'';
+ const rows=[],cams=snap.devices.filter(d=>d.kind==='camera'&&d.status!=='down'),onNvr=notOnNvrIps();
  for(const d of cams){const v=d.recording?.verdict;if(onNvr.has(d.ip))continue;
-  if(v==='not-recording')rows.push([0,'Not recording',d.institute,d.name,d.ip,[d.nvr?'on '+d.nvr:'',d.recording.faultDays?d.recording.faultDays+' day(s) in a row':'',tail(d)].filter(Boolean).join(' · ')||'—']);
-  else if(v==='gaps')rows.push([1,'Recording gaps',d.institute,d.name,d.ip,[`longest gap ${Math.max(1,Math.round((d.recording.longestGapMin||0)/60))} h`,d.recording.coveragePct!=null?Math.round(d.recording.coveragePct)+'% recorded':'',tail(d)].filter(Boolean).join(' · ')])}
+  if(v==='not-recording')rows.push([0,'Not recording',d.institute,d.name,d.ip,[d.nvr?'on '+d.nvr:'',d.recording.faultDays?d.recording.faultDays+' day(s) in a row':''].filter(Boolean).join(' · ')||'—']);
+  else if(v==='gaps')rows.push([1,'Recording gaps',d.institute,d.name,d.ip,[`longest gap ${Math.max(1,Math.round((d.recording.longestGapMin||0)/60))} h`,d.recording.coveragePct!=null?Math.round(d.recording.coveragePct)+'% recorded':''].filter(Boolean).join(' · ')])}
  for(const d of snap.devices.filter(d=>d.kind==='nvr')){const c=d.recordingCheck;if(!c)continue;const bits=[];
   if(c.status&&c.status!=='ok'&&c.status!=='not-checked')bits.push('check '+c.status+(c.error?' ('+c.error+')':''));
   if(c.shortRetention)bits.push('keeps '+retText(c)+', minimum '+recMinDays()+' d');

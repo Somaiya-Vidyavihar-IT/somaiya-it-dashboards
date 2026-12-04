@@ -117,6 +117,23 @@ class Merge(unittest.TestCase):
         self.assertTrue(dev(s, NVR_IP)["recordingCheck"]["clockOff"])
         self.assertEqual(s["summary"]["recording"], {"notRecording": 1, "gaps": 1, "nvrsShortRetention": 0, "nvrsProblem": 1})
 
+    def test_ping_down_camera_is_not_counted(self):
+        s = snap()
+        dev(s, CAM_OK)["status"] = "down"
+        r = rec()
+        r["cameras"][CAM_OK]["verdict"] = "not-recording"
+        r["cameras"][CAM_LOOSE] = dict(r["cameras"][CAM_OK], verdict="gaps", channel=5)
+        svc.merge_recording(s, r, CC, NOW)
+        self.assertEqual(dev(s, CAM_OK)["recording"]["verdict"], "not-recording", "the verdict itself is kept")
+        self.assertEqual(s["summary"]["recording"]["notRecording"], 0)
+        self.assertEqual(s["summary"]["recording"]["gaps"], 1)
+
+    def test_retention_minimum_in_snapshot(self):
+        for cc, at in ((dict(CC, retention_min_days=20), NOW), (dict(CC, retention_min_days=20), NOW - timedelta(hours=4))):
+            s = snap()
+            svc.merge_recording(s, rec(at=at), cc, NOW)
+            self.assertEqual(s["recording"]["retentionMinDays"], 20)
+
     def test_status_error_becomes_problem(self):
         s = snap()
         status = {"at": iso(NOW), "ok": False, "error": "NVR password not stored: run netmon set-password nvr"}

@@ -44,8 +44,9 @@ def merge_recording(snap, rec, cc, now, status=None):
             if c and c.get("nvr"):
                 d["nvr"] = "%s (%s)" % (c.get("nvrName") or c["nvr"], c["nvr"])
                 d["nvrChannel"] = c.get("channel")
-            counts["notRecording"] += d["recording"]["verdict"] == "not-recording"
-            counts["gaps"] += d["recording"]["verdict"] == "gaps"
+            if d.get("status") != "down":      # a ping-down camera is reported only as down, never as a recording fault
+                counts["notRecording"] += d["recording"]["verdict"] == "not-recording"
+                counts["gaps"] += d["recording"]["verdict"] == "gaps"
         elif d.get("kind") == "nvr":
             n = nvrs.get(d["ip"])
             days = (n or {}).get("retentionDays")
@@ -64,7 +65,7 @@ def merge_recording(snap, rec, cc, now, status=None):
         problems.insert(0, {"tab": "", "nvr": "", "issue": _stale_issue(generated)})
     if status and status.get("ok") is False and status.get("error"):
         problems.append({"tab": "", "nvr": "", "issue": status["error"]})
-    snap["recording"] = {"enabled": True, "generatedAt": rec.get("generatedAt") if rec else None, "stale": stale,
+    snap["recording"] = {"enabled": True, "retentionMinDays": cc["retention_min_days"], "generatedAt": rec.get("generatedAt") if rec else None, "stale": stale,
                          "notOnNvr": rec.get("notOnNvr") or [], "notInSheet": rec.get("notInSheet") or [],
                          "recordedTwice": rec.get("recordedTwice") or [], "problems": problems}
     snap.setdefault("summary", {})["recording"] = counts
