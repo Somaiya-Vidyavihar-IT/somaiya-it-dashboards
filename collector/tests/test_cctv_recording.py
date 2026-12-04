@@ -1,8 +1,13 @@
+import hashlib
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
-from netmon import cctv_recording
+from netmon import cctv_recording, config, creds
 from netmon.cctv_mail import IST
+from netmon.cctv_nvr import NvrLoginRefused, NvrTimeout, NvrUnreachable
+from netmon.store import Store
 
 NOW = datetime(2026, 1, 7, 6, 30, tzinfo=timezone.utc)          # Wed 12:00 IST
 SUNDAY = datetime(2026, 1, 11, 17, 30, tzinfo=timezone.utc)     # Sun 23:00 IST
@@ -111,3 +116,448 @@ class Rules(unittest.TestCase):
         self.assertFalse(cctv_recording.disk_ok([{"state": "Success"}, {"state": "Error"}]))
         self.assertTrue(cctv_recording.disk_ok([{"state": "success"}, {"state": "Normal"}]))
         self.assertIsNone(cctv_recording.disk_ok([]))
+
+
+# ---------------------------------------------------------------- one recording round (fake NVRs, no network)
+
+PW = "pw-one"
+NVR_A, NVR_A2, NVR_B, NVR_C, NVR_D = "192.0.2.10", "192.0.2.12", "192.0.2.11", "192.0.2.13", "192.0.2.14"
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def ok_files(now):
+    return [fa(now - timedelta(hours=24), now)]
+
+
+def gap_files(now):
+    return [fa(now - timedelta(hours=24), now - timedelta(hours=10)), fa(now - timedelta(hours=7), now)]
+
+
+class Nvr:
+    """Script for one fake NVR. files: channel -> list | callable(now) | exception instance (default ok_files)."""
+
+    def __init__(self, channels=(), files=None, login=None, oldest=None, on_find=None):
+        self.channels = list(channels)
+        self.files = files or {}
+        self.login = login
+        self.oldest = oldest or {}
+        self.on_find = on_find
+
+
+class FakeClient:
+    def __init__(self, host, spec, calls, now):
+        self.host, self.spec, self.calls, self.now = host, spec, calls, now
+
+    def login(self):
+        self.calls.append(("login", self.host))
+        if self.spec.login:
+            raise self.spec.login
+
+    def logout(self):
+        self.calls.append(("logout", self.host))
+
+    def device(self):
+        return {"model": "NVR-X", "serial": "S1", "firmware": "4.0"}
+
+    def clock(self):
+        return self.now + timedelta(minutes=1)
+
+    def disks(self):
+        return [{"name": "d1", "state": "Success"}]
+
+    def channels(self):
+        return [{"channel": n, "ip": ip, "name": "Ch %d" % n, "enabled": True} for n, ip in self.spec.channels]
+
+    def find_files(self, channel, start, end, limit):
+        self.calls.append(("find", self.host, channel, limit))
+        if self.spec.on_find:
+            self.spec.on_find(channel, limit)
+        if limit == 1:
+            return self.spec.oldest.get(channel, [])
+        got = self.spec.files.get(channel, ok_files)
+        if isinstance(got, Exception):
+            raise got
+        return got(self.now) if callable(got) else list(got)
+
+
+def cam(ip, tab, row, name=None):
+    return {"kind": "camera", "ip": ip, "name": name or "Cam %s" % ip, "tab": tab, "row": row, "status": "up",
+            "nvr": None}
+
+
+def nvr(ip, tab, row, status="up"):
+    return {"kind": "nvr", "ip": ip, "name": "NVR %s" % ip, "tab": tab, "row": row, "status": status, "nvr": None}
+
+
+def refuse():
+    return NvrLoginRefused("NVR refused the login (bad password)")
+
+
+class RoundBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = Store(self.tmp.name)
+        self.cfg = config.validate({"collector": {"switch_username": "u", "data_dir": self.tmp.name},
+                                    "subnets": [{"cidr": "192.0.2.0/24", "institute": "Engineering"}],
+                                    "cctv": {"source": "sheet", "sheet_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789", "sheet_tabs": ["Hall", "Lab"],
+                                             "recording_workers": 1}})
+        self.password = PW
+        patcher = mock.patch.object(creds, "get", side_effect=lambda cfg, kind: ("svvmonitor", self.password))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        log_patcher = mock.patch.object(cctv_recording, "log")      # keep test output quiet; lets tests read logs
+        self.log = log_patcher.start()
+        self.addCleanup(log_patcher.stop)
+        self.calls = []
+        self.paused = {}
+        self.t = [0.0]
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21"), (2, "192.0.2.29")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), cam("192.0.2.21", "Hall", 3), cam("192.0.2.22", "Hall", 4)]
+        self.hours = {}
+
+    def factory(self, now):
+        def make(host):
+            self.calls.append(("factory", host))
+            return FakeClient(host, self.nvrs[host], self.calls, now)
+        return make
+
+    def run_round(self, now=NOW):
+        self.store.write({"devices": self.devices, "emailConfig": {"recordingHours": self.hours}}, "cctv.json")
+        return cctv_recording.run_round(self.cfg, self.store, now, client_factory=self.factory(now),
+                                        paused=self.paused, monotonic=lambda: self.t[0])
+
+    def logins(self, host=None):
+        return [c for c in self.calls if c[0] == "login" and (host is None or c[1] == host)]
+
+
+class Round(RoundBase):
+    def test_round_writes_verdicts_and_join(self):
+        r = self.run_round()
+        self.assertEqual(r["cameras"]["192.0.2.21"]["verdict"], "ok")
+        self.assertEqual([x["ip"] for x in r["notInSheet"]], ["192.0.2.29"])
+        self.assertEqual([x["ip"] for x in r["notOnNvr"]], ["192.0.2.22"])
+        self.assertEqual(r["notOnNvr"][0], {"tab": "Hall", "ip": "192.0.2.22", "name": "Cam 192.0.2.22", "row": 4})
+        self.assertEqual(r["notInSheet"][0], {"tab": "Hall", "nvr": NVR_A, "nvrName": "NVR 192.0.2.10", "channel": 2,
+                                              "name": "Ch 2", "ip": "192.0.2.29"})
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["status"], n["error"], n["model"], n["firmware"], n["clockOffsetMin"], n["disksOk"]),
+                         ("ok", None, "NVR-X", "4.0", 1.0, True))
+        self.assertEqual(n["disks"], [{"name": "d1", "state": "Success"}])
+        c = r["cameras"]["192.0.2.21"]
+        self.assertEqual((c["nvr"], c["nvrName"], c["channel"], c["places"], c["stale"], c["coveragePct"]),
+                         (NVR_A, "NVR 192.0.2.10", 1, [[NVR_A, 1]], False, 100.0))
+        self.assertEqual(r["cameras"]["192.0.2.22"]["verdict"], "not-checked")
+        self.assertEqual((r["schema"], r["stopped"], r["problems"], r["recordedTwice"]), (1, None, [], []))
+        self.assertEqual(r["generatedAt"], cctv_recording._iso(NOW))
+        self.assertEqual(self.store.read(cctv_recording.RESULT_FILE), r)
+        self.assertEqual(self.calls[-1], ("logout", NVR_A))
+
+    def test_audit_line_and_no_password_on_disk(self):
+        self.run_round()
+        with open(self.store.path("audit.log"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r" cctv-recording nvrs=1 ok=1 refused=0 seconds=[0-9.]+$")
+        for parts in ((cctv_recording.RESULT_FILE,), cctv_recording.STATE_FILE):
+            with open(self.store.path(*parts), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertNotIn(PW, text)
+            self.assertNotIn(sha(PW), text)
+        self.assertNotIn(PW, str(self.log.mock_calls))
+
+    def test_ping_down_nvr_skipped(self):
+        self.devices[0]["status"] = "down"
+        r = self.run_round()
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "ping-down")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r["cameras"]["192.0.2.21"]["verdict"], "not-checked")
+        self.assertEqual((r["notOnNvr"], r["problems"]), ([], []))
+
+    def test_since_and_fault_days(self):
+        self.nvrs[NVR_A].files[1] = []
+        first = ist(7, 12, 0)
+        self.run_round(first)
+        self.run_round(ist(7, 13, 0))                   # same IST date: no extra day
+        self.run_round(ist(8, 12, 0))
+        r = self.run_round(ist(9, 2, 0))
+        c = r["cameras"]["192.0.2.21"]
+        self.assertEqual((c["verdict"], c["faultDays"], c["since"]), ("not-recording", 3, cctv_recording._iso(first)))
+        self.nvrs[NVR_A].files[1] = ok_files
+        c = self.run_round(ist(9, 3, 0))["cameras"]["192.0.2.21"]
+        self.assertEqual((c["verdict"], c["faultDays"], c["since"]), ("ok", 0, None))
+
+    def test_gaps_since_kept_and_resets_fault_days(self):
+        self.nvrs[NVR_A].files[1] = []
+        self.run_round(ist(7, 12, 0))
+        self.nvrs[NVR_A].files[1] = gap_files
+        c1 = self.run_round(ist(8, 12, 0))["cameras"]["192.0.2.21"]
+        c2 = self.run_round(ist(8, 13, 0))["cameras"]["192.0.2.21"]
+        self.assertEqual((c1["verdict"], c1["faultDays"], c1["since"]), ("gaps", 0, cctv_recording._iso(ist(8, 12, 0))))
+        self.assertEqual(c2["since"], cctv_recording._iso(ist(8, 12, 0)))
+
+    def test_no_hours_keeps_previous(self):
+        self.hours = {"Hall": MON_SAT}
+        self.store.write({"cameras": {"192.0.2.21": {"verdict": "not-recording", "since": "2026-01-05T06:00:00Z",
+                                                     "faultDays": 2, "lastFaultDay": "2026-01-10"}}},
+                         *cctv_recording.STATE_FILE)
+        r = self.run_round(SUNDAY)
+        c = r["cameras"]["192.0.2.21"]
+        self.assertEqual((c["verdict"], c["faultDays"], c["since"]), ("not-recording", 2, "2026-01-05T06:00:00Z"))
+        self.assertEqual([x for x in self.calls if x[0] == "find" and x[3] > 1], [])   # no window search on a Sunday
+        st = self.store.read(*cctv_recording.STATE_FILE)["cameras"]["192.0.2.21"]
+        self.assertEqual((st["verdict"], st["faultDays"], st["lastFaultDay"]), ("not-recording", 2, "2026-01-10"))
+
+    def test_retention_once_a_day(self):
+        retention = lambda: [c for c in self.calls if c[0] == "find" and c[3] == 1]
+        r = self.run_round(ist(7, 6, 30))
+        self.assertEqual(retention(), [])
+        self.assertIsNone(r["nvrs"][NVR_A]["retentionAt"])
+        t1 = ist(7, 7, 10)
+        self.nvrs[NVR_A].oldest = {1: [fa(t1 - timedelta(days=12, hours=12), t1 - timedelta(days=12))]}
+        r = self.run_round(t1)
+        self.assertEqual(len(retention()), 2)                                 # both channels
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["retentionDays"], n["retentionPlus"], n["retentionAt"]), (12.5, False, cctv_recording._iso(t1)))
+        self.assertEqual([c["retentionDays"] for c in n["channels"]], [12.5, None])
+        self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionLast"], "2026-01-07")
+        r = self.run_round(ist(7, 8, 10))
+        self.assertEqual(len(retention()), 2)                                 # not again today
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["retentionDays"], n["retentionAt"], n["channels"][0]["retentionDays"]),
+                         (12.5, cctv_recording._iso(t1), 12.5))
+        self.run_round(ist(8, 7, 5))
+        self.assertEqual(len(retention()), 4)                                 # next day
+
+    def test_retention_retried_after_partial_not_after_no_channels(self):
+        self.nvrs[NVR_A].files[2] = NvrTimeout("timed out")
+        self.nvrs[NVR_B] = Nvr([])
+        self.devices.append(nvr(NVR_B, "Lab", 2))
+        self.run_round(ist(7, 7, 10))
+        self.assertNotIn("retentionLast", self.store.read(*cctv_recording.STATE_FILE))
+        del self.nvrs[NVR_A].files[2]
+        self.run_round(ist(7, 8, 10))           # NVR B still lists no channels: nothing to search there
+        self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionLast"], "2026-01-07")
+
+    def test_retention_plus(self):
+        now = ist(7, 9, 0)
+        self.nvrs[NVR_A].oldest = {1: [fa(now - timedelta(days=30, minutes=10), now - timedelta(days=29))],
+                                   2: [fa(now - timedelta(days=3), now)]}
+        n = self.run_round(now)["nvrs"][NVR_A]
+        self.assertEqual((n["retentionDays"], n["retentionPlus"]), (30, True))
+        self.assertEqual([c["retentionDays"] for c in n["channels"]], [30, 3.0])
+
+    def five_channels(self):
+        self.nvrs[NVR_A] = Nvr([(n, "192.0.2.2%d" % n) for n in range(1, 6)])
+        self.devices = [nvr(NVR_A, "Hall", 2)] + [cam("192.0.2.2%d" % n, "Hall", 2 + n) for n in range(1, 6)]
+
+    def test_partial_after_three_timeouts(self):
+        self.five_channels()
+        self.run_round(ist(7, 12, 0))
+        for ch in (2, 3, 4):
+            self.nvrs[NVR_A].files[ch] = NvrTimeout("mediaFileFind.findFile: timed out")
+        self.nvrs[NVR_A].files[5] = []
+        self.calls.clear()
+        r = self.run_round(ist(7, 13, 0))
+        n = r["nvrs"][NVR_A]
+        self.assertEqual(n["status"], "partial")
+        self.assertIn("3 recording searches in a row timed out", n["error"])
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find"], [1, 2, 3, 4])
+        self.assertEqual([(c["channel"], c["verdict"], c["stale"]) for c in n["channels"]],
+                         [(1, "ok", False), (2, "ok", True), (3, "ok", True), (4, "ok", True), (5, "ok", True)])
+        self.assertEqual(n["channels"][4]["checkedAt"], cctv_recording._iso(ist(7, 12, 0)))
+        c = r["cameras"]["192.0.2.25"]
+        self.assertEqual((c["verdict"], c["stale"]), ("ok", True))
+        self.assertEqual(self.calls[-1], ("logout", NVR_A))
+
+    def test_single_timeout_continues_but_is_partial(self):
+        self.five_channels()
+        self.nvrs[NVR_A].files[2] = NvrTimeout("timed out")
+        n = self.run_round()["nvrs"][NVR_A]
+        self.assertEqual(n["status"], "partial")
+        self.assertEqual([(c["verdict"], c["stale"]) for c in n["channels"]],
+                         [("ok", False), ("not-checked", True), ("ok", False), ("ok", False), ("ok", False)])
+
+    def test_time_budget(self):
+        self.five_channels()
+
+        def tick(channel, limit):
+            if channel == 3:
+                self.t[0] += 16 * 60
+        self.nvrs[NVR_A].on_find = tick
+        n = self.run_round()["nvrs"][NVR_A]
+        self.assertEqual(n["status"], "partial")
+        self.assertIn("15-minute", n["error"])
+        self.assertEqual([c["stale"] for c in n["channels"]], [False, False, False, True, True])
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] > 1], [1, 2, 3])
+        self.assertEqual(self.calls[-1], ("logout", NVR_A))
+
+    def test_error_after_login_keeps_previous_channels_stale(self):
+        self.run_round(ist(7, 12, 0))
+        self.calls.clear()
+        with mock.patch.object(FakeClient, "disks", side_effect=NvrUnreachable("storage.getDeviceAllInfo: reset")):
+            r = self.run_round(ist(7, 13, 0))
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["status"], n["error"]), ("partial", "storage.getDeviceAllInfo: reset"))
+        self.assertEqual([(c["channel"], c["verdict"], c["stale"]) for c in n["channels"]], [(1, "ok", True), (2, "ok", True)])
+        self.assertEqual((r["cameras"]["192.0.2.21"]["verdict"], r["cameras"]["192.0.2.21"]["stale"]), ("ok", True))
+        self.assertEqual((r["notOnNvr"], r["notInSheet"]), ([], []))
+        self.assertEqual(self.calls[-1], ("logout", NVR_A))
+
+    def test_no_channels_is_partial(self):
+        self.nvrs[NVR_A] = Nvr([])
+        r = self.run_round()
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["status"], n["error"]), ("partial", "NVR returned no channels (check svvmonitor rights)"))
+        self.assertEqual((r["cameras"]["192.0.2.21"]["verdict"], r["notOnNvr"]), ("not-checked", []))
+
+    def test_problems_for_team(self):
+        self.cfg["cctv"]["recording_workers"] = 4
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")]),
+                     NVR_B: Nvr(login=NvrUnreachable("global.login: timed out")),
+                     NVR_C: Nvr(login=refuse()),
+                     NVR_D: Nvr([(1, "192.0.2.41"), (2, "192.0.2.42"), (3, "192.0.2.43")],
+                                files={1: NvrTimeout("t"), 2: NvrTimeout("t"), 3: NvrTimeout("t")})}
+        self.devices = [nvr(NVR_A, "Hall", 2), nvr(NVR_B, "Hall", 3), nvr(NVR_C, "Lab", 2), nvr(NVR_D, "Lab", 3),
+                        cam("192.0.2.21", "Hall", 4)]
+        r = self.run_round()
+        self.assertEqual({n["ip"]: n["status"] for n in r["nvrs"].values()},
+                         {NVR_A: "ok", NVR_B: "unreachable", NVR_C: "login-refused", NVR_D: "partial"})
+        self.assertEqual([(p["tab"], p["nvr"]) for p in r["problems"]],
+                         [("Hall", NVR_B), ("Lab", NVR_C), ("Lab", NVR_D)])
+        self.assertTrue(all(p["issue"] for p in r["problems"]))
+        self.assertIn("svvmonitor", r["problems"][1]["issue"])
+        self.assertNotIn(NVR_B, self.paused)                                  # unreachable is not paused
+
+
+class LoginSafety(RoundBase):
+    def setUp(self):
+        super().setUp()
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")], login=refuse()), NVR_B: Nvr([(1, "192.0.2.31")], login=refuse()),
+                     NVR_C: Nvr([(1, "192.0.2.41")]), NVR_D: Nvr([(1, "192.0.2.51")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), nvr(NVR_B, "Lab", 2), nvr(NVR_C, "Lab", 3)]
+
+    def test_login_refused_pauses_nvr(self):
+        self.devices = [nvr(NVR_A, "Hall", 2)]
+        r = self.run_round()
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "login-refused")
+        self.assertEqual(self.paused, {NVR_A: sha(PW)})
+        self.assertEqual(r["problems"][0]["nvr"], NVR_A)
+        self.calls.clear()
+        r = self.run_round()
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "paused")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r["problems"][0]["nvr"], NVR_A)
+        self.assertIsNone(r["stopped"])
+
+    def test_new_password_unpauses(self):
+        self.devices = [nvr(NVR_A, "Hall", 2)]
+        self.run_round()
+        self.password = "pw-two"
+        self.nvrs[NVR_A].login = None
+        r = self.run_round()
+        self.assertEqual(len(self.logins(NVR_A)), 2)
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "ok")
+        self.assertEqual(self.paused, {})
+
+    def test_two_refusals_stop_round(self):
+        r = self.run_round()
+        self.assertEqual(r["stopped"], "two-login-refusals")
+        self.assertEqual([r["nvrs"][ip]["status"] for ip in (NVR_A, NVR_B, NVR_C)],
+                         ["login-refused", "login-refused", "stopped"])
+        self.assertNotIn(("factory", NVR_C), self.calls)
+        self.assertEqual([p["nvr"] for p in r["problems"]], [NVR_A, NVR_B, NVR_C])
+        self.assertNotIn(NVR_C, self.paused)
+
+    def test_two_refusals_in_parallel_touch_at_most_two(self):
+        self.cfg["cctv"]["recording_workers"] = 4
+        for ip in (NVR_C, NVR_D):
+            self.nvrs[ip].login = refuse()
+        self.devices = [nvr(ip, "Hall", i) for i, ip in enumerate((NVR_A, NVR_B, NVR_C, NVR_D), start=2)]
+        r = self.run_round()
+        self.assertEqual(len(self.logins()), 2)
+        self.assertEqual(sorted(n["status"] for n in r["nvrs"].values()),
+                         ["login-refused", "login-refused", "stopped", "stopped"])
+        self.assertEqual(r["stopped"], "two-login-refusals")
+
+    def test_refusal_after_success_does_not_stop(self):
+        self.nvrs[NVR_A].login = None
+        self.nvrs[NVR_C].login = refuse()
+        r = self.run_round()
+        self.assertEqual(len(self.logins(NVR_C)), 1)
+        self.assertEqual([r["nvrs"][ip]["status"] for ip in (NVR_A, NVR_B, NVR_C)],
+                         ["ok", "login-refused", "login-refused"])
+        self.assertIsNone(r["stopped"])
+
+    def test_paused_and_basic_only_do_not_count(self):
+        self.paused[NVR_A] = sha(PW)
+        self.nvrs[NVR_B].login = NvrLoginRefused("NVR offers only Basic login", password_sent=False)
+        self.nvrs[NVR_C].login = refuse()
+        self.devices.append(nvr(NVR_D, "Lab", 4))
+        r = self.run_round()
+        self.assertEqual([r["nvrs"][ip]["status"] for ip in (NVR_A, NVR_B, NVR_C, NVR_D)],
+                         ["paused", "login-refused", "login-refused", "ok"])
+        self.assertEqual(r["nvrs"][NVR_B]["error"], "NVR offers only Basic login")
+        self.assertIsNone(r["stopped"])
+        self.assertEqual(self.paused, {NVR_A: sha(PW), NVR_B: sha(PW), NVR_C: sha(PW)})
+
+    def test_unreachable_login_is_not_a_refusal(self):
+        self.nvrs[NVR_A].login = NvrUnreachable("global.login: connection refused")
+        self.nvrs[NVR_B].login = NvrUnreachable("global.login: timed out")
+        r = self.run_round()
+        self.assertEqual([r["nvrs"][ip]["status"] for ip in (NVR_A, NVR_B, NVR_C)], ["unreachable", "unreachable", "ok"])
+        self.assertEqual(self.paused, {})
+
+
+class Join(RoundBase):
+    def test_camera_on_other_entitys_nvr_is_found(self):
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21"), (2, "192.0.2.32")]), NVR_B: Nvr([(1, "192.0.2.31")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), cam("192.0.2.21", "Hall", 3),
+                        nvr(NVR_B, "Lab", 2), cam("192.0.2.31", "Lab", 3), cam("192.0.2.32", "Lab", 4)]
+        r = self.run_round()
+        self.assertEqual((r["notOnNvr"], r["notInSheet"]), ([], []))
+        c = r["cameras"]["192.0.2.32"]
+        self.assertEqual((c["verdict"], c["nvr"], c["channel"]), ("ok", NVR_A, 2))
+
+    def test_recorded_twice_best_verdict(self):
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")], files={1: gap_files}), NVR_B: Nvr([(4, "192.0.2.21")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), cam("192.0.2.21", "Hall", 3), nvr(NVR_B, "Hall", 4)]
+        r = self.run_round()
+        c = r["cameras"]["192.0.2.21"]
+        self.assertEqual((c["verdict"], c["nvr"], c["channel"], c["places"]),
+                         ("ok", NVR_B, 4, [[NVR_A, 1], [NVR_B, 4]]))
+        self.assertEqual(r["recordedTwice"], [{"tab": "Hall", "ip": "192.0.2.21", "name": "Cam 192.0.2.21",
+                                               "places": [[NVR_A, 1], [NVR_B, 4]]}])
+
+    def test_mismatch_only_when_all_entity_nvrs_ok(self):
+        self.nvrs[NVR_A2] = Nvr(login=NvrUnreachable("global.login: timed out"))
+        self.devices.append(nvr(NVR_A2, "Hall", 5))
+        r = self.run_round()
+        self.assertEqual((r["notOnNvr"], r["notInSheet"]), ([], []))
+        self.assertEqual(r["cameras"]["192.0.2.22"]["verdict"], "not-checked")
+        self.assertEqual(r["cameras"]["192.0.2.21"]["verdict"], "ok")
+
+    def test_camera_last_seen_on_unchecked_nvr_is_not_missing(self):
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")]), NVR_B: Nvr([(1, "192.0.2.22")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), cam("192.0.2.21", "Hall", 3), cam("192.0.2.22", "Hall", 4),
+                        nvr(NVR_B, "Lab", 2)]
+        self.run_round(ist(7, 12, 0))
+        self.nvrs[NVR_B].login = NvrUnreachable("down")
+        r = self.run_round(ist(7, 13, 0))
+        self.assertEqual(r["notOnNvr"], [])
+
+    def test_disabled_or_addressless_channels_ignored(self):
+        self.nvrs[NVR_A].channels = [(1, "192.0.2.21")]
+        listed = FakeClient.channels
+
+        def channels(client):
+            return listed(client) + [{"channel": 2, "ip": "192.0.2.22", "name": "off", "enabled": False},
+                                     {"channel": 3, "ip": None, "name": "empty", "enabled": False}]
+        with mock.patch.object(FakeClient, "channels", channels):
+            r = self.run_round()
+        self.assertEqual([x["ip"] for x in r["notOnNvr"]], ["192.0.2.22"])
+        self.assertEqual(r["notInSheet"], [])
+        self.assertEqual([c["channel"] for c in r["nvrs"][NVR_A]["channels"]], [1])

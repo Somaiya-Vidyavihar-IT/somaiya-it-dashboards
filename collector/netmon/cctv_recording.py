@@ -1,15 +1,37 @@
-"""CCTV recording check: pure rules that turn NVR file lists into camera and NVR verdicts.
+"""CCTV recording check: pure rules that turn NVR file lists into camera and NVR verdicts, and one recording
+round (run_round) that logs into the NVRs read-only, applies the rules and joins NVR channels to the sheet.
 
-No network access here. Files are dicts {"start", "end" (UTC-aware datetimes), "stream", "flags"}.
+Rules: no network access. Files are dicts {"start", "end" (UTC-aware datetimes), "stream", "flags"}.
 Recording hours are the parse_hours shape (IST); a midnight-crossing range belongs to its start day.
 """
+import hashlib
+import logging
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
+from . import creds
 from .cctv_mail import IST
+from .cctv_nvr import NvrClient, NvrError, NvrLoginRefused, NvrTimeout
+
+log = logging.getLogger("netmon.cctv.recording")
 
 TOUCH = timedelta(seconds=5)
 TOUCH_WINDOWS = timedelta(minutes=5)
 HEALTHY_DISK = ("success", "normal")
+
+RESULT_FILE = "cctv-recording.json"
+STATE_FILE = ("state", "cctv-recording.json")
+NVR_BUDGET_S = 15 * 60                # per NVR, login to logout
+TIMEOUTS_IN_A_ROW = 3                 # search timeouts in a row that end an NVR's round as partial
+FILE_LIMIT = 5000                     # files per channel and window (hourly files: ~24 a day)
+RANK = ("ok", "motion", "gaps", "not-recording", "no-hours", "not-checked")     # best first
+JUDGED = ("ok", "motion", "gaps", "not-recording")
+PROBLEM_STATUSES = ("unreachable", "login-refused", "paused", "partial", "stopped")
+STOP_TWO_REFUSALS = "two-login-refusals"
+NO_CHANNELS = "NVR returned no channels (check svvmonitor rights)"
 
 
 def _iso(dt):
@@ -110,3 +132,328 @@ def disk_ok(disks):
     if not disks:
         return None
     return all(str(d.get("state") or "").strip().lower() in HEALTHY_DISK for d in disks)
+
+
+# ---------------------------------------------------------------- one recording round
+
+def _sha(text):
+    return hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+
+
+def _rank(verdict):
+    return RANK.index(verdict) if verdict in RANK else len(RANK) - 1
+
+
+def _stale_channel(listed, prev):
+    """A channel not judged this round: its previous result (same camera IP), marked stale."""
+    p = prev if prev and prev.get("ip") == listed.get("ip") else {}
+    return {"channel": listed["channel"], "ip": listed.get("ip"), "name": listed.get("name") or p.get("name") or "",
+            "verdict": p.get("verdict") or "not-checked", "coveragePct": p.get("coveragePct"),
+            "longestGapMin": p.get("longestGapMin"), "lastFileEnd": p.get("lastFileEnd"),
+            "retentionDays": p.get("retentionDays"), "checkedAt": p.get("checkedAt"), "stale": True}
+
+
+class _Round:
+    """Shared state of one round. Worker threads touch only the login gate and `paused`, under self.lock."""
+
+    def __init__(self, cfg, store, now, client_factory, paused, monotonic):
+        self.cc = cc = cfg["cctv"]
+        self.now, self.mono, self.t0 = now, monotonic, monotonic()
+        self.today = now.astimezone(IST).date().isoformat()
+        snap = store.read("cctv.json", default={}) or {}
+        self.devices = [d for d in snap.get("devices") or [] if d.get("ip")]
+        self.hours = (snap.get("emailConfig") or {}).get("recordingHours") or {}
+        self.prev = store.read(RESULT_FILE, default={}) or {}
+        self.state = store.read(*STATE_FILE, default={}) or {}
+        self.cam_tab = {d["ip"]: d.get("tab") for d in self.devices if d.get("kind") == "camera"}
+        username, password = creds.get(cfg, "nvr")
+        self.pw_hash = _sha(password)          # in memory only: compared with paused[ip], never written
+        self.factory = client_factory or (lambda host: NvrClient(host, cc["nvr_port"], username, password,
+                                                                 cc["nvr_timeout_s"], cc["nvr_search_timeout_s"]))
+        self.paused = paused
+        due_time = now.astimezone(IST).strftime("%H:%M") >= cc["retention_time"]
+        self.retention_due = due_time and self.state.get("retentionLast") != self.today
+        self.lock, self.login_lock = threading.Lock(), threading.Lock()
+        self.accepted, self.refusals, self.stopped = False, 0, False
+        self.retention_missing = set()      # NVRs whose channel loop ended early while retention was due
+
+    def stamp(self):
+        return _iso(self.now + timedelta(seconds=self.mono() - self.t0))
+
+    # ------------------------------------------------------------ login gate
+    def login(self, ip):
+        """(client, None) after an accepted login, else (None, (status, error)).
+
+        Until some NVR accepts a login in this round, logins happen one at a time, so a wrong stored password
+        reaches at most two NVRs before the round stops, whatever the number of workers."""
+        with nullcontext() if self.accepted else self.login_lock:
+            if self.stopped:
+                return None, ("stopped", "not checked: the round stopped after two NVRs refused the login")
+            try:
+                client = self.factory(ip)
+                client.login()
+            except NvrLoginRefused as e:
+                with self.lock:
+                    self.paused[ip] = self.pw_hash
+                    if e.password_sent:
+                        self.refusals += 1
+                        if self.refusals >= 2 and not self.accepted:
+                            self.stopped = True
+                return None, ("login-refused", str(e))
+            except Exception as e:      # noqa: BLE001 - NvrUnreachable, no RPC2, anything else: not a refusal
+                return None, ("unreachable", str(e) or type(e).__name__)
+            with self.lock:
+                self.accepted = True
+                self.paused.pop(ip, None)
+            return client, None
+
+    # ------------------------------------------------------------ one NVR
+    def check_nvr(self, dev):
+        ip = dev["ip"]
+        prev = (self.prev.get("nvrs") or {}).get(ip) or {}
+        out = {"ip": ip, "tab": dev.get("tab"), "name": dev.get("name") or ip, "status": None, "error": None,
+               "checkedAt": None, "model": prev.get("model"), "firmware": prev.get("firmware"), "clockOffsetMin": None,
+               "disks": [], "disksOk": None, "retentionDays": prev.get("retentionDays"),
+               "retentionPlus": bool(prev.get("retentionPlus")), "retentionAt": prev.get("retentionAt"), "channels": []}
+        if dev.get("status") == "down":
+            out.update(status="ping-down", error="NVR did not answer ping this round; no login")
+            return out
+        with self.lock:
+            if self.paused.get(ip) == self.pw_hash:
+                out.update(status="paused", error="login refused earlier; paused until the NVR password changes")
+                return out
+            self.paused.pop(ip, None)       # paused with another password: the password changed, try again
+        client, fail = self.login(ip)
+        if fail:
+            out.update(status=fail[0], error=fail[1])
+            return out
+        try:
+            self._read_nvr(client, out, prev)
+        except Exception as e:      # noqa: BLE001 - a bug or odd answer must not end the round or skip logout
+            log.exception("recording check of %s failed", ip)
+            out.update(status="partial", error="check failed: %s" % (str(e) or type(e).__name__))
+            if self.retention_due:
+                self.retention_missing.add(ip)
+            done = {c["channel"] for c in out["channels"]}
+            out["channels"] += [_stale_channel(c, c) for c in prev.get("channels") or [] if c.get("channel") not in done]
+        finally:
+            client.logout()
+        return out
+
+    def _read_nvr(self, client, out, prev):
+        started = self.mono()
+        out["checkedAt"] = self.stamp()
+        prev_ch = {c.get("channel"): c for c in prev.get("channels") or []}
+        try:
+            info = client.device()
+            out["model"], out["firmware"] = info.get("model"), info.get("firmware")
+            try:
+                out["clockOffsetMin"] = clock_offset_min(client.clock(),
+                                                         self.now + timedelta(seconds=self.mono() - self.t0))
+            except NvrError as e:
+                if type(e) is not NvrError:     # timeout / unreachable: the session is in trouble
+                    raise
+                log.info("%s: %s", out["ip"], e)
+            out["disks"] = client.disks()
+            out["disksOk"] = disk_ok(out["disks"])
+            listed = client.channels()
+        except NvrError as e:
+            out.update(status="partial", error=str(e),
+                       channels=[_stale_channel(c, c) for c in prev.get("channels") or []])
+            return
+        if not listed:
+            out.update(status="partial", error=NO_CHANNELS)
+            return
+        listed = [c for c in listed if c.get("enabled") and c.get("ip")]
+        run = {"timeouts": 0, "missed": 0, "stop": None}
+        retention = []                      # (days, plus) per channel that got a retention answer this round
+
+        def may_search(done):
+            if run["stop"] is None and self.mono() - started > NVR_BUDGET_S:
+                run["stop"] = "the 15-minute time budget ran out after %d of %d channels" % (done, len(listed))
+            return run["stop"] is None
+
+        for i, c in enumerate(listed):
+            old = _stale_channel(c, prev_ch.get(c["channel"]))       # previous result of this camera, if any
+            res = self._search(run, c, lambda: self._judge(client, c, out["tab"])) if may_search(i) else None
+            if res is None:
+                out["channels"].append(old)
+                continue
+            entry = {"channel": c["channel"], "ip": c["ip"], "name": c.get("name") or "", "verdict": res["verdict"],
+                     "coveragePct": res["coveragePct"], "longestGapMin": res["longestGapMin"],
+                     "lastFileEnd": res["lastFileEnd"], "retentionDays": old["retentionDays"],
+                     "checkedAt": self.stamp(), "stale": False}
+            if self.retention_due:
+                got = self._search(run, c, lambda: self._retention(client, c)) if may_search(i + 1) else None
+                if got is not None:
+                    entry["retentionDays"] = got[0]
+                    retention.append(got)
+            out["channels"].append(entry)
+        if run["stop"] or run["missed"]:
+            out.update(status="partial", error=run["stop"] or "%d recording search(es) timed out" % run["missed"])
+            if self.retention_due:
+                self.retention_missing.add(out["ip"])       # retention not finished: try again next round
+            return
+        out["status"] = "ok"
+        if self.retention_due:
+            days = nvr_retention([d for d, _ in retention])
+            out.update(retentionDays=days, retentionAt=out["checkedAt"],
+                       retentionPlus=any(p for d, p in retention if d is not None and d == days))
+
+    def _search(self, run, c, fn):
+        """Run one NVR search; None when it failed (and the NVR's round may now be stopped)."""
+        try:
+            got = fn()
+        except NvrTimeout:
+            run["timeouts"] += 1
+            run["missed"] += 1
+            if run["timeouts"] >= TIMEOUTS_IN_A_ROW:
+                run["stop"] = "%d recording searches in a row timed out (last: channel %s)" % (run["timeouts"],
+                                                                                              c["channel"])
+            return None
+        except NvrError as e:
+            run["stop"] = "channel %s: %s" % (c["channel"], e)
+            return None
+        run["timeouts"] = 0
+        return got
+
+    def _judge(self, client, c, nvr_tab):
+        hours = self.hours.get(self.cam_tab.get(c["ip"], nvr_tab))
+        windows = hour_windows(self.now, self.cc["recording_window_hours"], hours)
+        files = client.find_files(c["channel"], windows[0][0], self.now, FILE_LIMIT) if windows else []
+        if len(files) >= FILE_LIMIT:
+            log.warning("channel %s: %d files or more in the window; newer files may be missing", c["channel"],
+                        FILE_LIMIT)
+        return judge_channel(files, self.now, self.cc, hours)
+
+    def _retention(self, client, c):
+        days = self.cc["retention_search_days"]
+        files = client.find_files(c["channel"], self.now - timedelta(days=days), self.now, 1)
+        if not files:
+            return None, False
+        age = (self.now - files[0]["start"]).total_seconds() / 86400.0
+        return round(min(age, days), 1), age >= days - 1 / 24.0    # oldest file at the search start: "30+ d"
+
+    # ------------------------------------------------------------ join and state
+    def cameras(self, places):
+        cams = {}
+        prev_cams = self.prev.get("cameras") or {}
+        old = self.state.get("cameras") or {}
+        states = {}
+        now_iso = _iso(self.now)
+        for d in self.devices:
+            if d.get("kind") != "camera":
+                continue
+            ip = d["ip"]
+            st = dict(old.get(ip) or {})
+            here = places.get(ip) or []
+            fresh = [p for p in here if not p[1].get("stale")]
+            stale = bool(here) and not fresh
+            if here:
+                n, ch = min(fresh or here, key=lambda p: _rank(p[1]["verdict"]))
+                cam = {"verdict": ch["verdict"], "nvr": n["ip"], "nvrName": n["name"], "channel": ch["channel"],
+                       "places": [[x["ip"], y["channel"]] for x, y in here], "coveragePct": ch.get("coveragePct"),
+                       "longestGapMin": ch.get("longestGapMin")}
+            else:
+                cam = {"verdict": "not-checked", "nvr": None, "nvrName": None, "channel": None, "places": [],
+                       "coveragePct": None, "longestGapMin": None}
+            v = cam["verdict"]
+            if v == "no-hours" and st.get("verdict") in JUDGED:     # nothing to judge now: keep the last verdict
+                pc = prev_cams.get(ip) or {}
+                cam.update(verdict=st["verdict"], coveragePct=pc.get("coveragePct"),
+                           longestGapMin=pc.get("longestGapMin"))
+            elif v in JUDGED and not stale:
+                st = _fault_state(st, v, now_iso, self.today)
+            cam.update(since=st.get("since"), faultDays=int(st.get("faultDays") or 0), stale=stale)
+            cams[ip] = cam
+            if st:
+                states[ip] = st
+        return cams, states
+
+
+def _fault_state(st, verdict, now_iso, today):
+    """since = first round that saw the current fault verdict; faultDays +1 once per IST date while not recording."""
+    st = dict(st)
+    if verdict == "not-recording":
+        if st.get("verdict") != verdict or not st.get("since"):
+            st["since"] = now_iso
+        if st.get("lastFaultDay") != today:
+            st["faultDays"] = int(st.get("faultDays") or 0) + 1
+            st["lastFaultDay"] = today
+    else:
+        st["faultDays"], st["lastFaultDay"] = 0, None
+        if verdict != "gaps":
+            st["since"] = None
+        elif st.get("verdict") != verdict or not st.get("since"):
+            st["since"] = now_iso
+    st["verdict"] = verdict
+    return st
+
+
+def _issue(n, username):
+    name = n["name"]
+    return {"unreachable": "%s: could not be checked for recordings (%s)" % (name, n["error"]),
+            "login-refused": "%s: login refused (%s) - check %s on this NVR, then run: netmon set-password nvr"
+                             % (name, n["error"], username),
+            "paused": "%s: recording check paused after a refused login - check %s on this NVR, then run: "
+                      "netmon set-password nvr" % (name, username),
+            "partial": "%s: recording check incomplete (%s); unchecked channels keep their last result"
+                       % (name, n["error"]),
+            "stopped": "%s: not checked - the round stopped after two NVRs refused the login "
+                       "(the stored NVR password is probably wrong)" % name}[n["status"]]
+
+
+def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.monotonic):
+    """One recording round over the NVRs in cctv.json; writes RESULT_FILE and STATE_FILE and returns the result.
+
+    client_factory(host) -> NvrClient (default: from config and the stored NVR password). paused maps NVR ip ->
+    sha256 of the password it refused; it is updated in place and never written to disk."""
+    r = _Round(cfg, store, now, client_factory, {} if paused is None else paused, monotonic)
+    nvr_devs = [d for d in r.devices if d.get("kind") == "nvr"]
+    with ThreadPoolExecutor(max_workers=r.cc["recording_workers"]) as pool:
+        nvrs = list(pool.map(r.check_nvr, nvr_devs))
+
+    places = {}
+    for n in nvrs:
+        for ch in n["channels"]:
+            places.setdefault(ch["ip"], []).append((n, ch))
+    cameras, cam_states = r.cameras(places)
+
+    by_tab = {}
+    for n in nvrs:
+        by_tab.setdefault(n["tab"], []).append(n["status"])
+    entity_ok = {tab for tab, statuses in by_tab.items() if all(s == "ok" for s in statuses)}
+    sheet_ips = {d["ip"] for d in r.devices}
+    unchecked = {n["ip"] for n in nvrs if n["status"] != "ok"}
+    last_seen = {c.get("ip") for ip, p in (r.prev.get("nvrs") or {}).items() if ip in unchecked
+                 for c in p.get("channels") or []}
+    not_on_nvr = [{"tab": d.get("tab"), "ip": d["ip"], "name": d.get("name"), "row": d.get("row")}
+                  for d in r.devices if d.get("kind") == "camera" and d.get("tab") in entity_ok
+                  and d["ip"] not in places and d["ip"] not in last_seen]
+    not_in_sheet = [{"tab": n["tab"], "nvr": n["ip"], "nvrName": n["name"], "channel": ch["channel"],
+                     "name": ch["name"], "ip": ch["ip"]}
+                    for n in nvrs if n["tab"] in entity_ok for ch in n["channels"] if ch["ip"] not in sheet_ips]
+    names = {d["ip"]: d for d in r.devices if d.get("kind") == "camera"}
+    twice = [{"tab": (names.get(ip) or here[0][0]).get("tab"),
+              "ip": ip, "name": (names[ip].get("name") if ip in names else here[0][1].get("name")),
+              "places": [[n["ip"], ch["channel"]] for n, ch in here]}
+             for ip, here in places.items() if len(here) > 1]
+    problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, r.cc["nvr_username"])}
+                for n in nvrs if n["status"] in PROBLEM_STATUSES]
+
+    seconds = round(r.mono() - r.t0, 1)
+    result = {"schema": 1, "generatedAt": _iso(now), "seconds": seconds,
+              "stopped": STOP_TWO_REFUSALS if r.stopped else None, "nvrs": {n["ip"]: n for n in nvrs},
+              "cameras": cameras, "notOnNvr": not_on_nvr, "notInSheet": not_in_sheet, "recordedTwice": twice,
+              "problems": problems}
+    state = dict(r.state, cameras=cam_states)
+    if r.retention_due and not r.retention_missing:      # every NVR that listed channels finished retention
+        state["retentionLast"] = r.today
+    store.write(result, RESULT_FILE)
+    store.write(state, *STATE_FILE)
+    count = lambda s: sum(1 for n in nvrs if n["status"] == s)
+    store.audit("cctv-recording nvrs=%d ok=%d refused=%d seconds=%s"
+                % (len(nvrs), count("ok"), count("login-refused"), seconds))
+    for p in problems:
+        log.warning("cctv recording: %s", p["issue"])
+    return result
