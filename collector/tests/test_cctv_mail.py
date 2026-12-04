@@ -2,6 +2,7 @@
 
 All names and addresses are invented; no mail server is contacted (a fake sender records the messages).
 """
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -396,3 +397,163 @@ class PollIntegration(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecordingMail(Base):
+    """Recording sections in the daily report, the 7-day recording escalation and the system email lines."""
+
+    def setUp(self):
+        super().setUp()
+        self.rec = {"enabled": True, "generatedAt": "2026-11-14T04:00:00Z", "stale": False,
+                    "notOnNvr": [], "notInSheet": [], "recordedTwice": [], "problems": []}
+
+    def cam(self, ip, verdict, days=0, since="2026-11-10T04:00:00Z", **extra):
+        r = {"verdict": verdict, "nvr": "192.0.2.1", "nvrName": "Lab NVR", "channel": 1, "places": 1, "coveragePct": 40,
+             "longestGapMin": 300, "since": since, "faultDays": days, "stale": False}
+        r.update(extra)
+        self.world.devs[ip]["recording"] = r
+
+    def round(self, now, rows=EMAIL_ROWS):
+        snap = self.world.snap(now, rows)
+        if self.rec is not None:
+            snap["recording"] = self.rec
+        return cctv_mail.process(self.cfg, self.store, snap, now=now, send=self.send)
+
+    def daily(self):
+        self.round(T0)
+        self.round(T0 + timedelta(hours=23, minutes=35))
+        return [m for m in self.sent if m["X-Netmon-Kind"] == "daily" and "Lab" in m["Subject"]]
+
+    @staticmethod
+    def titles(msg):
+        return re.findall(r"^([^\n-][^\n]*?):\n- ", text(msg), re.M)
+
+    def test_daily_has_recording_sections(self):
+        self.cam("192.0.2.10", "not-recording", 4)
+        self.cam("192.0.2.11", "gaps", 0)
+        self.world.devs["192.0.2.1"]["recordingCheck"] = {"status": "ok", "retentionDays": 12.4, "retentionPlus": False,
+                                                          "disksOk": False, "clockOffsetMin": -5.1}
+        self.rec["notOnNvr"] = [{"tab": "Lab", "ip": "192.0.2.12", "name": "Lab cam 12", "row": 9}]
+        self.rec["notInSheet"] = [{"tab": "Lab", "nvr": "192.0.2.1", "nvrName": "Lab NVR", "channel": 7,
+                                   "name": "Spare", "ip": "192.0.2.77"}]
+        msgs = self.daily()
+        self.assertEqual(len(msgs), 1)
+        self.assertEqual(self.titles(msgs[0]), ["Not recording (oldest first)", "Recording gaps", "NVR problems",
+                                                "Sheet and NVR don't match"])
+        body = text(msgs[0])
+        self.assertIn("keeps 12 d, needs 15 d", body)
+        self.assertIn("disk fault", body)
+        self.assertIn("clock 5.1 min slow", body)
+        self.assertIn("in the sheet, on no NVR", body)
+        self.assertIn("on NVR Lab NVR channel 7, not in the sheet", body)
+        self.assertIn("NOT RECORDING", body)
+        self.assertIn("#b45309", html_part(msgs[0]))
+
+    def test_one_camera_one_line(self):
+        self.cam("192.0.2.10", "not-recording", 4)
+        self.rec["notOnNvr"] = [{"tab": "Lab", "ip": "192.0.2.10", "name": "x", "row": 9}]
+        self.world.set_down("192.0.2.10", T0)
+        msgs = self.daily()
+        self.assertEqual(self.titles(msgs[0]), ["Down now (oldest first)"])
+        self.assertEqual(text(msgs[0]).count("CCTV 192.0.2.10 "), 1)
+
+    def test_not_on_nvr_beats_not_recording(self):
+        self.cam("192.0.2.12", "not-recording", 4)
+        self.rec["notOnNvr"] = [{"tab": "Lab", "ip": "192.0.2.12", "name": "x", "row": 9}]
+        msgs = self.daily()
+        self.assertEqual(self.titles(msgs[0]), ["Sheet and NVR don't match"])
+        self.assertEqual(text(msgs[0]).count("192.0.2.12"), 1)
+
+    def test_report_sent_for_recording_issue_only(self):
+        self.cam("192.0.2.10", "not-recording", 2)
+        msgs = self.daily()
+        self.assertEqual(len(msgs), 1)
+        self.assertEqual(self.titles(msgs[0]), ["Not recording (oldest first)"])
+
+    def test_no_recording_issue_no_report(self):
+        self.cam("192.0.2.10", "ok")
+        self.cam("192.0.2.11", "motion")
+        self.assertEqual(self.daily(), [])
+
+    def test_unreachable_nvr_not_in_entity_report(self):
+        self.world.devs["192.0.2.1"]["recordingCheck"] = {"status": "unreachable", "retentionDays": 3, "disksOk": False}
+        self.assertEqual(self.daily(), [])
+
+    def test_rows_max(self):
+        self.cfg = make_cfg(self.tmp.name, report_rows_max=2)
+        for i in range(10, 15):
+            self.cam(f"192.0.2.{i}", "not-recording", 3)
+        body = text(self.daily()[0])
+        self.assertEqual(body.count("NOT RECORDING"), 2)
+        self.assertIn("and 3 more — see the dashboard", body)
+
+    def test_recording_escalation_once(self):
+        self.cam("192.0.2.10", "not-recording", 7)
+        self.round(T0)
+        esc = [m for m in self.sent if m["X-Netmon-Kind"] == "escalation-recording"]
+        self.assertEqual(len(esc), 1)
+        self.assertEqual(esc[0]["Subject"], "[CCTV] Lab escalation: 1 camera(s) not recording for 7+ days")
+        self.assertIn("head@somaiya.edu", esc[0]["Cc"])
+        self.assertIn("net@somaiya.edu", esc[0]["Cc"])
+        self.assertIn("192.0.2.10", text(esc[0]))
+        self.round(T0 + timedelta(minutes=5))
+        self.assertEqual(self.kinds().count("escalation-recording"), 1)
+
+    def test_below_threshold_no_escalation(self):
+        self.cam("192.0.2.10", "not-recording", 6)
+        self.round(T0)
+        self.assertEqual(self.sent, [])
+
+    def test_escalation_resets_after_fix(self):
+        self.cam("192.0.2.10", "not-recording", 7)
+        self.round(T0)
+        self.cam("192.0.2.10", "ok")
+        self.round(T0 + timedelta(minutes=5))
+        self.assertNotIn("192.0.2.10", self.store.read(*cctv_mail.STATE_FILE)["recording"])
+        self.cam("192.0.2.10", "not-recording", 7)
+        self.round(T0 + timedelta(minutes=10))
+        self.assertEqual(self.kinds().count("escalation-recording"), 2)
+
+    def test_ping_down_never_recording_escalated(self):
+        self.cam("192.0.2.10", "not-recording", 9)
+        self.world.set_down("192.0.2.10", T0)
+        self.round(T0)
+        self.assertNotIn("escalation-recording", self.kinds())
+
+    def test_stale_camera_not_escalated(self):
+        self.cam("192.0.2.10", "not-recording", 9, stale=True)
+        self.round(T0)
+        self.assertNotIn("escalation-recording", self.kinds())
+
+    def test_stale_snapshot_changes_nothing(self):
+        self.cam("192.0.2.10", "not-recording", 9)
+        self.round(T0)
+        n = len(self.sent)
+        self.rec["stale"] = True
+        self.cam("192.0.2.11", "not-recording", 9)
+        self.round(T0 + timedelta(minutes=5))
+        self.assertEqual(len(self.sent), n)
+        self.assertTrue(self.store.read(*cctv_mail.STATE_FILE)["recording"]["192.0.2.10"]["esc"])
+
+    def test_system_mail_lists_nvr_problems(self):
+        self.rec["problems"] = [{"tab": "Lab", "nvr": "Lab NVR (192.0.2.1)", "issue": "NVR refused the login"},
+                                {"tab": "", "nvr": "", "issue": "recording results are old"}]
+        self.daily()
+        sysm = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
+        self.assertEqual(len(sysm), 1)
+        self.assertEqual(sysm[0]["Subject"], "[CCTV] Monitoring problems to fix")
+        body = text(sysm[0])
+        self.assertIn("Recording check:", body)
+        self.assertIn("Lab NVR (192.0.2.1) (Lab): NVR refused the login", body)
+        self.assertIn("- (-): recording results are old", body)
+
+    def test_recording_off_changes_nothing(self):
+        self.cam("192.0.2.10", "not-recording", 9)
+        self.world.devs["192.0.2.1"]["recordingCheck"] = {"status": "ok", "retentionDays": 3, "disksOk": False}
+        self.rec = {"enabled": False}
+        self.assertEqual(self.daily(), [])
+        self.assertEqual(self.kinds(), [])
+        self.assertNotIn("recording", self.store.read(*cctv_mail.STATE_FILE))
+        self.rec = None   # snapshot without the key at all
+        self.round(T0 + timedelta(days=3))
+        self.assertEqual(self.kinds(), [])

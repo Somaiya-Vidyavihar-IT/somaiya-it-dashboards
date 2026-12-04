@@ -18,6 +18,11 @@ Emails (each at most once per outage, remembered in state/cctv-mail.json, so res
   Mass outage    >= mass_down_min cameras, or >= mass_down_fraction of a site, go down in one round; "back up"
   Daily report   at digest_time IST, per site, only if something is down or changed since the last report
   Escalation     once when a device passes escalate_hours down, once more after escalate_again_days
+  Recording      (recording check on) the daily report also lists, per site: cameras not recording (oldest first),
+                 cameras with recording gaps, NVR problems (short retention, disk fault, clock off) and sheet/NVR
+                 mismatches; a camera that is still not recording after recording_escalate_days gets one
+                 "escalation-recording" email (again only after it recorded properly in between). A camera that is
+                 down is only listed as down; old or disabled recording results add nothing.
   System         once a day to the team: sheet unreadable, sheet/email-config problems, checks failing
 Devices already down when a site is first seen (or when emails are first evaluated) never trigger urgent mails;
 they appear in the next daily report. Messages that cannot be sent wait in an outbox and are retried for 24 h.
@@ -210,7 +215,7 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
 LOGO_LEFT = ("https://svv-public-data.somaiya.edu/emailer-images/university-logo.png", "Somaiya Vidyavihar University", 60)
 LOGO_RIGHT = ("https://svv-public-data.somaiya.edu/emailer-images/footer-trust.png", "Somaiya Trust", 42)
 BADGES = {"nvr": ("NVR", "#b7202e"), "camera": ("CCTV", "#58595b")}
-RED, DARK_RED, GREEN = "#ee1c24", "#b7202e", "#1a7f37"
+RED, DARK_RED, GREEN, AMBER = "#ee1c24", "#b7202e", "#1a7f37", "#b45309"
 _TD = "padding:10px;border:1px solid #ddd;text-align:left;vertical-align:top"
 
 
@@ -252,7 +257,7 @@ def _table_html(title, rows, column):
     for d, status, when in rows:
         label, bg = BADGES.get(d.get("kind"), BADGES["camera"])
         nvr = (f'<br><span style="font-size:12px;color:#555">NVR: {e(str(d["nvr"]))}</span>' if d.get("nvr") else "")
-        colour = RED if status == "DOWN" else GREEN
+        colour = RED if status in ("DOWN", "NOT RECORDING") else AMBER if status in ("GAPS", "CHECK") else GREEN
         out.append(f'<tr><td style="{_TD}"><span style="display:inline-block;padding:3px 8px;border-radius:3px;background:{bg};'
                    f'color:#fff;font-size:12px;font-weight:bold;letter-spacing:0.5px">{label}</span></td>'
                    f'<td style="{_TD}">{e(str(d["ip"]))}</td><td style="{_TD}">{e(str(d["name"]))}{nvr}</td>'
@@ -469,6 +474,7 @@ def process(cfg, store, snap, now=None, send=None):
                       "Please arrange the repair or tell IT what is blocking it."),
                 ("table", None, [(d, "DOWN", _since(d, "")) for d in ds], "Down Since")])
 
+    _recording_escalation(cc, st, m, devs, snap)
     _daily(cc, st, m, by_site, now, email_cfg, snap)
     st["messagesQueued"] = len(m.messages)
     st["outbox"] = [x for x in st["outbox"] if _utc(x["created"]) > now - timedelta(hours=OUTBOX_HOURS)] + m.messages
@@ -481,6 +487,113 @@ def process(cfg, store, snap, now=None, send=None):
                   recipients=email_cfg["sites"], problems=len(email_cfg["problems"]), mailFrom=cc["mail_from"],
                   digestTime=cc["digest_time"])
     return status
+
+
+def _recording_active(snap):
+    """snap["recording"] when recording results may be judged (on and fresh), else None."""
+    rec = snap.get("recording")
+    return rec if isinstance(rec, dict) and rec.get("enabled") and not rec.get("stale") else None
+
+
+def _judged(d):
+    """The camera's recording dict when it is a fresh verdict of a camera that answers ping, else None."""
+    r = d.get("recording")
+    if d.get("kind") != "camera" or d["status"] == "down" or not isinstance(r, dict) or r.get("stale"):
+        return None
+    return r
+
+
+def _fault_since(r):
+    days = r.get("faultDays")
+    return f"since {ist(r.get('since'))}" + (f" ({days} d)" if days is not None else "")
+
+
+def _recording_escalation(cc, st, m, devs, snap):
+    """Once per fault: cameras still not recording after recording_escalate_days (kind escalation-recording)."""
+    if not _recording_active(snap):
+        return
+    state = st.setdefault("recording", {})
+    current = {d["ip"] for d in devs}
+    for ip in [k for k in state if k not in current]:
+        del state[ip]
+    limit = cc["recording_escalate_days"]
+    new = defaultdict(list)
+    for d in devs:
+        r = _judged(d)
+        if r is None:
+            continue
+        verdict = r.get("verdict")
+        if verdict in ("ok", "gaps", "motion"):
+            state.pop(d["ip"], None)
+        elif verdict == "not-recording" and (r.get("faultDays") or 0) >= limit and not state.get(d["ip"], {}).get("esc"):
+            new[d["tab"]].append(d)
+            state[d["ip"]] = {"esc": True}
+    for site, ds in sorted(new.items()):
+        ds.sort(key=lambda d: -(d["recording"].get("faultDays") or 0))
+        m.add(site, "escalation-recording", f"[CCTV] {site} escalation: {len(ds)} camera(s) not recording for {limit}+ days", [
+            ("p", f"The following cameras at {site} answer on the network but their NVR has recorded almost nothing "
+                  f"for {limit} days or more. Please check the camera, its NVR channel and the NVR disks, or tell IT what is blocking it."),
+            ("table", None, [(d, "NOT RECORDING", _fault_since(d["recording"])) for d in ds], "Not Recording Since")])
+
+
+def _cut(rows, limit, title, column):
+    """Table (plus an 'and N more' line) for rows, cut at report_rows_max when that is > 0."""
+    more = []
+    if limit > 0 and len(rows) > limit:
+        more = [("p", f"and {len(rows) - limit} more \u2014 see the dashboard")]
+        rows = rows[:limit]
+    return [("table", title, rows, column)] + more
+
+
+def _nvr_problem(cc, d):
+    c = d.get("recordingCheck")
+    if not isinstance(c, dict) or c.get("status") not in ("ok", "partial"):
+        return None
+    out = []
+    days, need = c.get("retentionDays"), cc["retention_min_days"]
+    if c.get("shortRetention") or (isinstance(days, (int, float)) and days < need):
+        out.append(f"keeps {int(round(days or 0))} d, needs {need} d")
+    if c.get("disksOk") is False:
+        out.append("disk fault")
+    off = c.get("clockOffsetMin")
+    if c.get("clockOff") is not False and isinstance(off, (int, float)) and (c.get("clockOff") or abs(off) > cc["clock_tolerance_minutes"]):
+        out.append(f"clock {abs(off):.1f} min {'fast' if off > 0 else 'slow'}")
+    return "; ".join(out) or None
+
+
+def _recording_parts(cc, site, devs, snap):
+    """The new report tables for one site, in order, one line per camera (Down now > Not on any NVR >
+    Not recording > Recording gaps). Empty when recording results are off or stale."""
+    rec = _recording_active(snap)
+    if not rec:
+        return []
+    limit = cc["report_rows_max"]
+    down_ips = {d["ip"] for d in devs if d["status"] == "down"}  # "Down now" wins: one line per camera
+    not_on = [x for x in rec.get("notOnNvr") or [] if x.get("tab") == site and x.get("ip") not in down_ips]
+    skip = {x.get("ip") for x in not_on}
+    bad = [d for d in devs if d["ip"] not in skip and _judged(d)]
+    notrec = sorted((d for d in bad if d["recording"].get("verdict") == "not-recording"),
+                    key=lambda d: d["recording"].get("since") or "")
+    gaps = [d for d in bad if d["recording"].get("verdict") == "gaps"]
+    parts = []
+    if notrec:
+        parts += _cut([(d, "NOT RECORDING", _fault_since(d["recording"])) for d in notrec], limit,
+                      "Not recording (oldest first)", "Not Recording Since")
+    if gaps:
+        parts += _cut([(d, "GAPS", f"{d['recording'].get('coveragePct')}% recorded, longest gap "
+                                   f"{duration((d['recording'].get('longestGapMin') or 0) / 60)}") for d in gaps], limit,
+                      "Recording gaps", "Recording")
+    probs = [(d, "CHECK", t) for d in devs if d.get("kind") == "nvr" and (t := _nvr_problem(cc, d))]
+    if probs:
+        parts += _cut(probs, limit, "NVR problems", "Problem")
+    mism = [({"kind": "camera", "ip": x.get("ip") or "", "name": x.get("name") or "-"}, "CHECK", "in the sheet, on no NVR")
+            for x in not_on]
+    mism += [({"kind": "camera", "ip": x.get("ip") or "", "name": x.get("name") or "-"}, "CHECK",
+              f"on NVR {x.get('nvrName') or x.get('nvr')} channel {x.get('channel')}, not in the sheet")
+             for x in rec.get("notInSheet") or [] if x.get("tab") == site]
+    if mism:
+        parts += _cut(mism, limit, "Sheet and NVR don't match", "Problem")
+    return parts
 
 
 def _change(st, site, event):
@@ -502,7 +615,8 @@ def _daily(cc, st, m, by_site, now, email_cfg, snap):
         down = sorted((d for d in devs if d["status"] == "down"), key=lambda d: d.get("downSince") or "")
         changes = st["changes"].get(site, [])
         held = (st.get("held") or {}).get(site, 0)
-        if not down and not changes and not held:
+        extra = _recording_parts(cc, site, devs, snap)
+        if not down and not changes and not held and not extra:
             continue
         went = [c for c in changes if c["type"] == "down"]
         back = [c for c in changes if c["type"] == "up"]
@@ -516,6 +630,7 @@ def _daily(cc, st, m, by_site, now, email_cfg, snap):
         if back:
             parts.append(("table", "Came back since the last report",
                           [(c, "UP", f"{ist(c['at'])} (down {duration(c.get('hours'))})") for c in back], "Back Up At"))
+        parts += extra
         if held:
             parts.append(("p", f"{held} urgent email(s) were held back because of the hourly limit; the details are above."))
         m.add(site, "daily", f"[CCTV] {site} daily report - {len(down)} down", parts)
@@ -530,6 +645,11 @@ def _daily(cc, st, m, by_site, now, email_cfg, snap):
         issues.append(f"{len(probs)} sheet problem(s) (rows not monitored or email settings ignored):\n"
                       + "\n".join(f"- {p['tab']} row {p['row'] or '-'}: {p['issue']}" + (f" ({p['text']})" if p.get("text") else "")
                                   for p in probs[:50]))
+    rec = snap.get("recording")
+    rprobs = rec.get("problems") if isinstance(rec, dict) else None
+    if rprobs:
+        issues.append("Recording check:\n" + "\n".join(
+            f"- {p.get('nvr') or '-'} ({p.get('tab') or '-'}): {p.get('issue')}" for p in rprobs[:50]))
     if issues:
         m.add("", "system", "[CCTV] Monitoring problems to fix", [("p", x) for x in issues])
 
