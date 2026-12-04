@@ -356,3 +356,32 @@ class ApiEndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServeStartsRecording(unittest.TestCase):
+    def serve(self, **cctv):
+        from netmon import server
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg = config.validate({"collector": {"switch_username": "u", "data_dir": tmp.name},
+                               "subnets": [{"cidr": "10.0.0.0/24"}],
+                               "server": {"host": "127.0.0.1", "port": 0, "google_client_id": CLIENT,
+                                          "network_team": ["net@somaiya.edu"]},
+                               "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"],
+                                        "viewers": ["guard@somaiya.edu"], **cctv}})
+        fake = mock.MagicMock()
+        with mock.patch.object(server, "NetmonServer", return_value=fake),                 mock.patch("netmon.cctv_recording_service.RecordingPoller") as poller,                 mock.patch.object(server, "log") as log:
+            server.serve(cfg, dev_http=True)
+        return fake, poller, log
+
+    def test_serve_starts_recording_only_when_on(self):
+        fake, poller, _ = self.serve()
+        fake.cctv.start.assert_called_once()
+        poller.assert_not_called()
+
+    def test_serve_starts_recording_thread_when_on(self):
+        fake, poller, log = self.serve(recording_check=True, recording_minutes=30)
+        poller.assert_called_once()
+        poller.return_value.start.assert_called_once()
+        self.assertIn("CCTV recording check: every %s min", [c.args[0] for c in log.info.call_args_list])
+        self.assertIn(30, [a for c in log.info.call_args_list for a in c.args[1:]])

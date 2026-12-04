@@ -435,3 +435,49 @@ class ConfigRules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PollMergesRecording(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_cfg(self.tmp.name, recording_check=True)
+        self.store = Store(self.tmp.name)
+        orig = cctv_sheet.collect_sheet
+        cctv_sheet.collect_sheet = lambda cfg, store, now=None: orig(
+            cfg, store, now=now, reader=lambda tabs: {t: {"Lab": SIMPLE, "Hall": WIDE}[t] for t in tabs},
+            probe=lambda ip: 3, email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
+        self.addCleanup(setattr, cctv_sheet, "collect_sheet", orig)
+
+    def test_poll_once_merges(self):
+        iso = NOW.isoformat().replace("+00:00", "Z")
+        self.store.write({"schema": 1, "generatedAt": iso, "nvrs": {}, "problems": [], "cameras": {
+            "192.0.2.11": {"verdict": "ok", "nvr": "192.0.2.10", "nvrName": "Lab NVR", "channel": 3}}},
+            "cctv-recording.json")
+        st = cctv.poll_once(self.cfg, self.store, clock=lambda: NOW)
+        self.assertTrue(st["ok"])
+        snap = self.store.read("cctv.json")
+        cams = {d["ip"]: d for d in snap["devices"] if d["kind"] == "camera"}
+        self.assertEqual(cams["192.0.2.11"]["recording"]["verdict"], "ok")
+        self.assertEqual((cams["192.0.2.11"]["nvr"], cams["192.0.2.11"]["nvrChannel"]), ("Lab NVR (192.0.2.10)", 3))
+        self.assertEqual(cams["192.0.2.12"]["recording"], {"verdict": "not-checked"})
+        self.assertFalse(snap["recording"]["stale"])
+
+    def test_poll_once_without_result_is_stale_not_failed(self):
+        st = cctv.poll_once(self.cfg, self.store, clock=lambda: NOW)
+        self.assertTrue(st["ok"])
+        self.assertTrue(self.store.read("cctv.json")["recording"]["stale"])
+
+    def test_poll_once_off_leaves_recording_disabled(self):
+        self.cfg["cctv"]["recording_check"] = False
+        cctv.poll_once(self.cfg, self.store, clock=lambda: NOW)
+        self.assertEqual(self.store.read("cctv.json")["recording"], {"enabled": False})
+
+    def test_merge_error_never_fails_the_poll(self):
+        from unittest import mock
+        with mock.patch("netmon.cctv_recording_service.merge_recording", side_effect=KeyError("x")),                 mock.patch.object(cctv, "log"):
+            st = cctv.poll_once(self.cfg, self.store, clock=lambda: NOW)
+        self.assertTrue(st["ok"])
+        rec = self.store.read("cctv.json")["recording"]
+        self.assertEqual((rec["enabled"], rec["stale"]), (True, True))
+        self.assertIn("KeyError", rec["problems"][0]["issue"])

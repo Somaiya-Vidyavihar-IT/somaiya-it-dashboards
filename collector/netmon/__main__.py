@@ -11,6 +11,7 @@
   python -m netmon [--config PATH] apsaver [--report [--nights N]]
   python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
+  python -m netmon [--config PATH] cctv-recording
   python -m netmon [--config PATH] check-config
   python -m netmon [--config PATH] fingerprint
   python -m netmon [--config PATH] make-cert --host netmon.somaiya.edu [--ip VM_IP]
@@ -51,6 +52,7 @@ def main(argv=None):
     fg.add_argument("--by", default="")
     fg.add_argument("--locked", action="store_true", help=argparse.SUPPRESS)  # the API already took refresh.lock
     sub.add_parser("cctv", help="check cameras and NVRs once (the API does this every few minutes)")
+    sub.add_parser("cctv-recording", help="check what the NVRs record, once (the API does this every recording_minutes)")
     mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the switch)")
     mt.add_argument("--to", required=True)
     s = sub.add_parser("serve", help="HTTPS API for the hub page")
@@ -114,6 +116,8 @@ def main(argv=None):
             print(apsaver.report(cfg, args.nights))
             return 0
         return apsaver.run(cfg)
+    if args.cmd == "cctv-recording":
+        return _cctv_recording(cfg)
     if args.cmd == "cctv-mail-test":
         return _cctv_mail_test(cfg, args.to)
     if args.cmd == "cctv":
@@ -267,6 +271,33 @@ def _cctv(cfg):
         print(f"  Live in IPAM CCTV ranges but not in SolarWinds: {s.get('notInSolarWinds')}"
               + (f" (IPAM check failed: {snap.get('notInSolarWindsError')})" if snap.get("notInSolarWindsError") else ""))
     print(f"Saved {store.path('cctv.json')}")
+    return 0
+
+
+def _cctv_recording(cfg):
+    """One recording round over the NVRs in the last cctv.json; read-only on the NVRs."""
+    from datetime import datetime, timezone
+    from . import cctv_recording, creds
+    from .store import Store
+    if not cfg["cctv"]["recording_check"]:
+        raise SystemExit("The CCTV recording check is off: set recording_check = true under [cctv] first")
+    store = Store(cfg["collector"]["data_dir"])
+    try:
+        result = cctv_recording.run_round(cfg, store, datetime.now(timezone.utc))
+    except creds.CredentialError:
+        print("NVR password not stored: run netmon set-password nvr")
+        return 1
+    for n in result["nvrs"].values():
+        verdicts = [c["verdict"] for c in n["channels"]]
+        days = n.get("retentionDays")
+        retention = "-" if days is None else "%g%s d" % (days, "+" if n.get("retentionPlus") else "")
+        clock = n.get("clockOffsetMin")
+        print("%s %s %s %d ch %d ok / %d gaps / %d not-recording retention %s clock %s"
+              % (n["ip"], n.get("tab") or "-", n["status"], len(verdicts), verdicts.count("ok"), verdicts.count("gaps"),
+                 verdicts.count("not-recording"), retention, "-" if clock is None else "%+g min" % clock))
+    for p in result.get("problems") or []:
+        print("  PROBLEM: %s" % p["issue"])
+    print("Saved %s" % store.path(cctv_recording.RESULT_FILE))
     return 0
 
 

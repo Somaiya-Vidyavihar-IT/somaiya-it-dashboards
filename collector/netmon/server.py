@@ -518,5 +518,10 @@ def serve(cfg, dev_http=False):
             log.warning("[cctv] viewers is empty: nobody can open the CCTV dashboard")
         httpd.cctv.start()
         log.info("CCTV: reading SolarWinds %s every %s min", cfg["cctv"]["solarwinds_host"], cfg["cctv"]["poll_minutes"])
+        cc = cfg["cctv"]
+        if cc["source"] == "sheet" and cc["recording_check"]:
+            from .cctv_recording_service import RecordingPoller
+            RecordingPoller(cfg, httpd.cctv.store).start()
+            log.info("CCTV recording check: every %s min", cc["recording_minutes"])
     log.info("netmon API listening on %s://%s:%s", "http" if dev_http else "https", srv["host"], srv["port"])
     httpd.serve_forever()

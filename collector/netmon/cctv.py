@@ -361,6 +361,20 @@ def _emails(cfg, store, snap, now, mailer=None):
         return {"mode": "error", "lastError": f"{exc.__class__.__name__}: {exc}"[:300]}
 
 
+def _recording(cfg, store, snap, now):
+    """Merge the recording check (cctv-recording.json) into the snapshot. Never fails the ping round."""
+    try:
+        from .cctv_recording import RESULT_FILE
+        from .cctv_recording_service import STATUS_FILE, merge_recording
+        merge_recording(snap, store.read(RESULT_FILE), cfg["cctv"], now, status=store.read(STATUS_FILE))
+    except Exception as exc:
+        log.exception("CCTV recording merge failed")
+        snap["recording"] = {"enabled": True, "generatedAt": None, "stale": True, "notOnNvr": [], "notInSheet": [],
+                             "recordedTwice": [],
+                             "problems": [{"tab": "", "nvr": "", "issue": f"Recording check could not be merged: "
+                                           f"{exc.__class__.__name__}: {exc}"[:300]}]}
+
+
 def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
     """One poll: writes cctv.json (on success) and cctv-status.json. Returns the status dict."""
     started = (clock or (lambda: datetime.now(timezone.utc)))()
@@ -374,6 +388,7 @@ def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
         if cfg["cctv"]["source"] == "sheet":
             from .cctv_sheet import collect_sheet
             snap = collect_sheet(cfg, store, now=started)
+            _recording(cfg, store, snap, started)
             snap["email"] = _emails(cfg, store, snap, started, mailer)
         else:
             snap = collect(cfg, query or make_query(cfg, store), store, now=started)

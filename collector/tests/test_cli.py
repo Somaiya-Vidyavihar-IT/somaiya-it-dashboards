@@ -160,6 +160,42 @@ class Cli(unittest.TestCase):
             cli.main(["check-config"])
         return out
 
+    def _recording_cfg(self, **cctv):
+        return config.validate({**self._raw(), "collector": {"switch_username": "u", "data_dir": os.path.join(self.tmp.name, "data")},
+                                "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], **cctv}})
+
+    def _run_recording(self, cfg, result=None, error=None):
+        out = io.StringIO()
+        with mock.patch("netmon.config.load", return_value=cfg), mock.patch("logging.basicConfig"),                 mock.patch("logging.FileHandler"), mock.patch("sys.stdout", out),                 mock.patch("netmon.cctv_recording.run_round", side_effect=error, return_value=result) as rr:
+            try:
+                code = cli.main(["cctv-recording"])
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), rr
+
+    def test_cctv_recording_refuses_when_off(self):
+        code, out, rr = self._run_recording(self._recording_cfg())
+        self.assertIn("set recording_check = true under [cctv] first", str(code))
+        rr.assert_not_called()
+
+    def test_cctv_recording_needs_the_nvr_password(self):
+        code, out, _ = self._run_recording(self._recording_cfg(recording_check=True), error=creds.CredentialError("none"))
+        self.assertEqual(code, 1)
+        self.assertIn("netmon set-password nvr", out)
+
+    def test_cctv_recording_prints_one_line_per_nvr(self):
+        ch = lambda v: {"channel": 1, "verdict": v}
+        result = {"nvrs": {
+            "192.0.2.11": {"ip": "192.0.2.11", "tab": "Lab", "status": "ok", "retentionDays": 30.0, "retentionPlus": True,
+                           "clockOffsetMin": 0.5, "channels": [ch("ok"), ch("ok"), ch("gaps"), ch("not-recording")]},
+            "192.0.2.12": {"ip": "192.0.2.12", "tab": "Hall", "status": "login-refused", "retentionDays": None,
+                           "retentionPlus": False, "clockOffsetMin": None, "channels": []}}}
+        code, out, _ = self._run_recording(self._recording_cfg(recording_check=True), result=result)
+        self.assertEqual(code, 0)
+        self.assertIn("192.0.2.11 Lab ok 4 ch 2 ok / 1 gaps / 1 not-recording retention 30+ d clock +0.5 min", out)
+        self.assertIn("192.0.2.12 Hall login-refused 0 ch 0 ok / 0 gaps / 0 not-recording retention - clock -", out)
+        self.assertIn("cctv-recording.json", out)
+
     def test_check_config_recording_line(self):
         self.assertIn("  CCTV recording check: off", self._check_config_out())
         with mock.patch.dict(os.environ, {}, clear=True):

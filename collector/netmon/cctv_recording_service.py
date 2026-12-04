@@ -1,0 +1,109 @@
+"""CCTV recording check service: the hourly background thread and the merge of its result into cctv.json."""
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+
+from . import creds
+from .cctv_mail import IST
+from .cctv_recording import RESULT_FILE, run_round
+
+log = logging.getLogger("netmon.cctv.recording")
+
+STATUS_FILE = "cctv-recording-status.json"
+NO_PASSWORD = "NVR password not stored: run netmon set-password nvr"
+STALE_ROUNDS = 3                      # a result older than this many rounds is not judged from
+
+
+def _utc(text):
+    try:
+        dt = datetime.fromisoformat(str(text).replace("Z", "+00:00")) if text else None
+    except ValueError:
+        return None
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _stale_issue(generated):
+    since = "it started" if generated is None else generated.astimezone(IST).strftime("%d %b %H:%M IST")
+    return "The recording check has not finished since %s" % since
+
+
+def merge_recording(snap, rec, cc, now, status=None):
+    """Add the recording check to the dashboard snapshot, in place. status = RecordingPoller's last attempt."""
+    if not cc.get("recording_check"):
+        snap["recording"] = {"enabled": False}
+        return
+    generated = _utc(rec.get("generatedAt")) if isinstance(rec, dict) else None
+    stale = generated is None or now - generated > timedelta(minutes=STALE_ROUNDS * cc["recording_minutes"])
+    rec = rec if isinstance(rec, dict) and not stale else {}
+    cams, nvrs = rec.get("cameras") or {}, rec.get("nvrs") or {}
+    counts = {"notRecording": 0, "gaps": 0, "nvrsShortRetention": 0, "nvrsProblem": 0}
+    for d in snap["devices"]:
+        if d.get("kind") == "camera":
+            c = cams.get(d["ip"])
+            d["recording"] = dict(c) if c else {"verdict": "not-checked"}
+            if c and c.get("nvr"):
+                d["nvr"] = "%s (%s)" % (c.get("nvrName") or c["nvr"], c["nvr"])
+                d["nvrChannel"] = c.get("channel")
+            counts["notRecording"] += d["recording"]["verdict"] == "not-recording"
+            counts["gaps"] += d["recording"]["verdict"] == "gaps"
+        elif d.get("kind") == "nvr":
+            n = nvrs.get(d["ip"])
+            days = (n or {}).get("retentionDays")
+            offset = (n or {}).get("clockOffsetMin")
+            check = {"status": n["status"] if n else "stale" if stale else "not-checked",
+                     "error": n.get("error") if n else None, "checkedAt": (n or {}).get("checkedAt"),
+                     "retentionDays": days, "retentionPlus": bool((n or {}).get("retentionPlus")),
+                     "disksOk": (n or {}).get("disksOk"), "clockOffsetMin": offset}
+            check["shortRetention"] = days is not None and days < cc["retention_min_days"] and not check["retentionPlus"]
+            check["clockOff"] = offset is not None and abs(offset) > cc["clock_tolerance_minutes"]
+            d["recordingCheck"] = check
+            counts["nvrsShortRetention"] += check["shortRetention"]
+            counts["nvrsProblem"] += check["status"] != "ok"
+    problems = [dict(p) for p in rec.get("problems") or []]
+    if stale:
+        problems.insert(0, {"tab": "", "nvr": "", "issue": _stale_issue(generated)})
+    if status and status.get("ok") is False and status.get("error"):
+        problems.append({"tab": "", "nvr": "", "issue": status["error"]})
+    snap["recording"] = {"enabled": True, "generatedAt": rec.get("generatedAt") if rec else None, "stale": stale,
+                         "notOnNvr": rec.get("notOnNvr") or [], "notInSheet": rec.get("notInSheet") or [],
+                         "recordedTwice": rec.get("recordedTwice") or [], "problems": problems}
+    snap.setdefault("summary", {})["recording"] = counts
+
+
+class RecordingPoller:
+    """Runs the recording check every recording_minutes inside the API process (first round a minute after start)."""
+
+    def __init__(self, cfg, store, round=run_round, first_delay_s=60, interval_s=None):
+        self.cfg, self.store, self.round = cfg, store, round
+        self.first_delay_s = first_delay_s
+        self.interval_s = cfg["cctv"]["recording_minutes"] * 60 if interval_s is None else interval_s
+        self.paused = {}                  # NVR ip -> sha256 of the password it refused; lives only in memory
+
+    def run_one(self):
+        now = datetime.now(timezone.utc)
+        ok, error = True, None
+        try:
+            self.round(self.cfg, self.store, now, paused=self.paused)
+        except creds.CredentialError:
+            ok, error = False, NO_PASSWORD
+            log.warning("cctv recording: %s", NO_PASSWORD)
+        except Exception as exc:  # noqa: BLE001 - a failed round must never end the thread
+            ok, error = False, ("%s: %s" % (exc.__class__.__name__, exc))[:300]
+            log.exception("cctv recording round failed")
+        try:
+            self.store.write({"at": now.isoformat(timespec="seconds").replace("+00:00", "Z"), "ok": ok, "error": error},
+                             STATUS_FILE)
+        except Exception:  # noqa: BLE001
+            log.exception("cctv recording status could not be written")
+
+    def loop(self, stop=None):
+        stop = stop or threading.Event()
+        if stop.wait(self.first_delay_s):
+            return
+        while True:
+            self.run_one()
+            if stop.wait(self.interval_s):
+                return
+
+    def start(self):
+        threading.Thread(target=self.loop, name="cctv-recording", daemon=True).start()
