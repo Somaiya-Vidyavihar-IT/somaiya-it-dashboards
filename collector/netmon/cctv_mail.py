@@ -551,14 +551,20 @@ def _nvr_problem(cc, d):
         return None
     out = []
     days, need = c.get("retentionDays"), cc["retention_min_days"]
-    if c.get("shortRetention") or (isinstance(days, (int, float)) and days < need):
-        out.append(f"keeps {int(round(days or 0))} d, needs {need} d")
+    if isinstance(days, (int, float)) and (c.get("shortRetention") or days < need):     # unknown: no "keeps" text
+        out.append(f"keeps {math.floor(days)} d, needs {need} d")
     if c.get("disksOk") is False:
         out.append("disk fault")
     off = c.get("clockOffsetMin")
     if c.get("clockOff") is not False and isinstance(off, (int, float)) and (c.get("clockOff") or abs(off) > cc["clock_tolerance_minutes"]):
         out.append(f"clock {abs(off):.1f} min {'fast' if off > 0 else 'slow'}")
     return "; ".join(out) or None
+
+
+def _gaps_text(r):
+    pct = r.get("coveragePct")
+    gap = f"longest gap {duration((r.get('longestGapMin') or 0) / 60)}"
+    return gap if pct is None else f"{pct}% recorded, {gap}"
 
 
 def _recording_parts(cc, site, devs, snap):
@@ -580,8 +586,7 @@ def _recording_parts(cc, site, devs, snap):
         parts += _cut([(d, "NOT RECORDING", _fault_since(d["recording"])) for d in notrec], limit,
                       "Not recording (oldest first)", "Not Recording Since")
     if gaps:
-        parts += _cut([(d, "GAPS", f"{d['recording'].get('coveragePct')}% recorded, longest gap "
-                                   f"{duration((d['recording'].get('longestGapMin') or 0) / 60)}") for d in gaps], limit,
+        parts += _cut([(d, "GAPS", _gaps_text(d["recording"])) for d in gaps], limit,
                       "Recording gaps", "Recording")
     probs = [(d, "CHECK", t) for d in devs if d.get("kind") == "nvr" and (t := _nvr_problem(cc, d))]
     if probs:

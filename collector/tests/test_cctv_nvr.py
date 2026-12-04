@@ -190,6 +190,20 @@ class Reads(Base):
             c.find_files(1, START, END, 500)
             self.assertGreater(self.mock.calls.count("global.keepAlive"), before)
 
+    def test_no_keepalive_before_logout_or_finder_cleanup(self):
+        """A failing keepAlive must not stand between the client and logout / close / destroy."""
+        c = self.client()
+        c.login()
+        c.KEEPALIVE_S = -1                    # a keepAlive is due before every call that may send one
+        c.find_files(1, START, END, 500)
+        calls = list(self.mock.calls)
+        close = len(calls) - 1 - calls[::-1].index("mediaFileFind.close")
+        self.assertEqual(calls[close - 1:close + 2],
+                         ["mediaFileFind.findNextFile", "mediaFileFind.close", "mediaFileFind.destroy"])
+        n = len(self.mock.calls)
+        c.logout()
+        self.assertEqual(self.mock.calls[n:], ["global.logout"])
+
     def test_only_read_methods(self):
         with self.client() as c:
             c.device(); c.clock(); c.disks(); c.channels(); c.find_files(1, START, END, 10)

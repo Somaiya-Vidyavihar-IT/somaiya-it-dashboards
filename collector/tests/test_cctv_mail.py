@@ -449,6 +449,20 @@ class RecordingMail(Base):
         self.assertIn("NOT RECORDING", body)
         self.assertIn("#b45309", html_part(msgs[0]))
 
+    def test_retention_days_floored_and_unknown_values_left_out(self):
+        self.cam("192.0.2.11", "gaps", 0, coveragePct=None)
+        self.world.devs["192.0.2.1"]["recordingCheck"] = {"status": "ok", "retentionDays": 14.6, "retentionPlus": False,
+                                                          "shortRetention": True, "disksOk": True, "clockOffsetMin": 0}
+        self.world.devs["198.51.100.1"]["recordingCheck"] = {"status": "ok", "retentionDays": None,
+                                                             "shortRetention": True, "disksOk": False}
+        body = "\n".join(text(m) for m in self.daily() + [m for m in self.sent if "Hall" in m["Subject"]])
+        self.assertIn("keeps 14 d, needs 15 d", body)
+        self.assertNotIn("keeps 15 d", body)
+        self.assertNotIn("keeps 0 d", body)
+        self.assertIn("disk fault", body)
+        self.assertNotIn("None", body)
+        self.assertIn("longest gap 5 h", body)
+
     def test_one_camera_one_line(self):
         self.cam("192.0.2.10", "not-recording", 4)
         self.rec["notOnNvr"] = [{"tab": "Lab", "ip": "192.0.2.10", "name": "x", "row": 9}]

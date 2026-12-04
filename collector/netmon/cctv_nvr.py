@@ -35,7 +35,9 @@ ALLOWED_METHODS = frozenset({
     "mediaFileFind.factory.create", "mediaFileFind.findFile", "mediaFileFind.findNextFile",
     "mediaFileFind.close", "mediaFileFind.destroy",
 })
-LOGIN_SCHEMES = ("Default",)              # the hash scheme the probe used; "Basic" is never used
+# cleanup calls go out without a keepAlive first: a failing keepAlive must never keep logout / close / destroy back
+NO_KEEPALIVE_BEFORE = frozenset({"global.keepAlive", "global.logout", "mediaFileFind.close", "mediaFileFind.destroy"})
+LOGIN_SCHEMES = ("Default",)             # the hash scheme the probe used; "Basic" is never used
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 PAGE = 100                                # findNextFile count
 UA = "svv-netmon-cctv/1"
@@ -179,7 +181,7 @@ class NvrClient:
             raise NvrError("method %r is not on the read-only list; not sent" % method)
         if not self._proven:
             raise NvrError("not logged in")
-        if method != "global.keepAlive" and time.monotonic() - self._last_alive > self.KEEPALIVE_S:
+        if method not in NO_KEEPALIVE_BEFORE and time.monotonic() - self._last_alive > self.KEEPALIVE_S:
             self._keepalive()
         payload = {"method": method, "params": params}
         if obj is not None:

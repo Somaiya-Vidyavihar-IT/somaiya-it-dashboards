@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from netmon import cctv_recording, config, creds
+from netmon import cctv_mail, cctv_recording, cctv_recording_service, config, creds
 from netmon.cctv_mail import IST
 from netmon.cctv_nvr import NvrLoginRefused, NvrTimeout, NvrUnreachable
 from netmon.store import Store
@@ -137,7 +137,8 @@ def gap_files(now):
 
 
 class Nvr:
-    """Script for one fake NVR. files: channel -> list | callable(now) | exception instance (default ok_files)."""
+    """Script for one fake NVR. files: channel -> list | callable(now) | exception instance (default ok_files);
+    oldest: channel -> the retention search answer (list | exception instance, default [])."""
 
     def __init__(self, channels=(), files=None, login=None, oldest=None, on_find=None):
         self.channels = list(channels)
@@ -176,7 +177,10 @@ class FakeClient:
         if self.spec.on_find:
             self.spec.on_find(channel, limit)
         if limit == 1:
-            return self.spec.oldest.get(channel, [])
+            got = self.spec.oldest.get(channel, [])
+            if isinstance(got, Exception):
+                raise got
+            return got
         got = self.spec.files.get(channel, ok_files)
         if isinstance(got, Exception):
             raise got
@@ -290,6 +294,43 @@ class Round(RoundBase):
         c = self.run_round(ist(9, 3, 0))["cameras"]["192.0.2.21"]
         self.assertEqual((c["verdict"], c["faultDays"], c["since"]), ("ok", 0, None))
 
+    def test_ping_down_camera_keeps_no_fault_days(self):
+        """A camera that is ping-down has no recording fault count; it starts at 1 on its first up day."""
+        self.nvrs[NVR_A].files[1] = []
+        self.devices[1]["status"] = "down"
+        for day in range(7, 15):
+            r = self.run_round(ist(day, 12, 0))
+        c = r["cameras"]["192.0.2.21"]
+        self.assertEqual((c["verdict"], c["faultDays"], c["since"]), ("not-recording", 0, None))   # still reported
+        st = self.store.read(*cctv_recording.STATE_FILE)["cameras"]["192.0.2.21"]
+        self.assertEqual((st["faultDays"], st["since"]), (0, None))
+
+        # repaired: the next ping poll merges this (fresh) result with the camera up - no recording escalation
+        snap = {"devices": [dict(d, status="up") if d["ip"] == "192.0.2.21" else dict(d) for d in self.devices]}
+        cc = dict(self.cfg["cctv"], recording_check=True)
+        cctv_recording_service.merge_recording(snap, r, cc, ist(14, 12, 20))
+        added = []
+        m = mock.Mock(add=lambda *a: added.append(a))
+        cctv_mail._recording_escalation(cc, {}, m, snap["devices"], snap)
+        self.assertEqual(added, [])
+
+        self.devices[1]["status"] = "up"
+        up = ist(15, 12, 0)
+        c = self.run_round(up)["cameras"]["192.0.2.21"]
+        self.assertEqual((c["verdict"], c["faultDays"], c["since"]), ("not-recording", 1, cctv_recording._iso(up)))
+        c = self.run_round(ist(16, 12, 0))["cameras"]["192.0.2.21"]
+        self.assertEqual((c["faultDays"], c["since"]), (2, cctv_recording._iso(up)))
+
+    def test_fault_days_count_only_recording_days(self):
+        """Mon-Sat entity: a Sunday round still judges Saturday's hours but adds no fault day."""
+        self.hours = {"Hall": MON_SAT}
+        self.nvrs[NVR_A].files[1] = []
+        self.run_round(ist(10, 12, 0))                                          # Sat: day 1
+        c = self.run_round(ist(11, 12, 0))["cameras"]["192.0.2.21"]             # Sun: Sat 12:00-17:10 in the window
+        self.assertEqual((c["verdict"], c["faultDays"]), ("not-recording", 1))
+        c = self.run_round(ist(12, 12, 0))["cameras"]["192.0.2.21"]             # Mon: day 2
+        self.assertEqual((c["verdict"], c["faultDays"]), ("not-recording", 2))
+
     def test_gaps_since_kept_and_resets_fault_days(self):
         self.nvrs[NVR_A].files[1] = []
         self.run_round(ist(7, 12, 0))
@@ -332,28 +373,38 @@ class Round(RoundBase):
         self.run_round(ist(8, 7, 5))
         self.assertEqual(len(retention()), 4)                                 # next day
 
-    def test_retention_retried_after_partial_not_after_no_channels(self):
-        self.nvrs[NVR_A].files[2] = NvrTimeout("timed out")
+    def test_retention_retried_after_timeout_not_after_no_channels(self):
+        self.nvrs[NVR_A].oldest = {2: NvrTimeout("timed out")}
         self.nvrs[NVR_B] = Nvr([])
         self.devices.append(nvr(NVR_B, "Lab", 2))
-        self.run_round(ist(7, 7, 10))
+        r = self.run_round(ist(7, 7, 10))
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "ok")             # only retention missed: not partial
         self.assertNotIn("retentionLast", self.store.read(*cctv_recording.STATE_FILE))
-        del self.nvrs[NVR_A].files[2]
+        del self.nvrs[NVR_A].oldest[2]
         self.run_round(ist(7, 8, 10))           # NVR B still lists no channels: nothing to search there
         self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionLast"], "2026-01-07")
 
+    def test_retention_runs_after_a_missed_recording_search(self):
+        self.nvrs[NVR_A].files[2] = NvrTimeout("timed out")
+        r = self.run_round(ist(7, 7, 10))
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "partial")
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find"], [1, 2, 1, 2])   # recordings first, then retention
+        self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionDone"], {NVR_A: "2026-01-07"})
+
     def test_retention_retried_only_for_unfinished_nvr(self):
-        self.nvrs[NVR_A].files[2] = NvrTimeout("timed out")             # A ends partial
+        self.nvrs[NVR_A].oldest = {2: NvrTimeout("timed out")}          # A: retention of channel 2 not finished
         self.nvrs[NVR_B] = Nvr([(1, "192.0.2.31")])
         self.devices.append(nvr(NVR_B, "Lab", 2))
         self.run_round(ist(7, 7, 10))
         st = self.store.read(*cctv_recording.STATE_FILE)
         self.assertEqual((st.get("retentionLast"), st["retentionDone"]), (None, {NVR_B: "2026-01-07"}))
+        self.assertEqual(st["retentionChannels"], {NVR_A: {"1": {"day": "2026-01-07", "days": None, "plus": False}},
+                                                   NVR_B: {"1": {"day": "2026-01-07", "days": None, "plus": False}}})
         self.calls.clear()
-        del self.nvrs[NVR_A].files[2]
+        del self.nvrs[NVR_A].oldest[2]
         r = self.run_round(ist(7, 8, 10))
         ret = [(c[1], c[2]) for c in self.calls if c[0] == "find" and c[3] == 1]
-        self.assertEqual(ret, [(NVR_A, 1), (NVR_A, 2)])                 # B: done today, no retention search
+        self.assertEqual(ret, [(NVR_A, 2)])             # A: only the unfinished channel; B: done today
         self.assertIsNotNone(r["nvrs"][NVR_B]["retentionAt"])          # B keeps its 07:10 retention
         st = self.store.read(*cctv_recording.STATE_FILE)
         self.assertEqual((st["retentionLast"], st["retentionDone"]),
@@ -365,7 +416,47 @@ class Round(RoundBase):
                                    2: [fa(now - timedelta(days=3), now)]}
         n = self.run_round(now)["nvrs"][NVR_A]
         self.assertEqual((n["retentionDays"], n["retentionPlus"]), (30, True))
-        self.assertEqual([c["retentionDays"] for c in n["channels"]], [30, 3.0])
+        self.assertEqual([c["retentionDays"] for c in n["channels"]], [30, None])     # 30+ d known: search stops
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] == 1], [1])
+        self.assertEqual(self.store.read(*cctv_recording.STATE_FILE)["retentionDone"], {NVR_A: "2026-01-07"})
+
+    def test_retention_continues_next_round_within_budget(self):
+        """Recording searches first; retention uses what is left of the 15 minutes and goes on next round."""
+        self.nvrs[NVR_A] = Nvr([(n, "192.0.2.2%d" % n) for n in range(1, 5)])
+        self.devices = [nvr(NVR_A, "Hall", 2)] + [cam("192.0.2.2%d" % n, "Hall", 2 + n) for n in range(1, 5)]
+        t1 = ist(7, 7, 10)
+        old = lambda d: [fa(t1 - timedelta(days=d), t1 - timedelta(days=d - 1))]
+        self.nvrs[NVR_A].oldest = {1: old(10), 2: old(12), 3: old(5), 4: old(14)}
+
+        def tick(channel, limit):
+            self.t[0] += 400 if limit == 1 else 1
+        self.nvrs[NVR_A].on_find = tick
+        r = self.run_round(t1)
+        n = r["nvrs"][NVR_A]
+        self.assertEqual((n["status"], n["error"]), ("ok", None))      # every recording search done: not partial
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] > 1], [1, 2, 3, 4])
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] == 1], [1, 2, 3])
+        self.assertEqual([c["stale"] for c in n["channels"]], [False] * 4)
+        self.assertEqual([c["retentionDays"] for c in n["channels"]], [10, 12, 5, None])
+        self.assertEqual((n["retentionDays"], n["retentionAt"]), (None, None))     # NVR retention not known yet
+        st = self.store.read(*cctv_recording.STATE_FILE)
+        self.assertEqual((st.get("retentionLast"), st["retentionDone"]), (None, {}))
+        self.assertEqual(sorted(st["retentionChannels"][NVR_A]), ["1", "2", "3"])
+
+        self.calls.clear()
+        t2 = ist(7, 8, 10)
+        n = self.run_round(t2)["nvrs"][NVR_A]
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] == 1], [4])
+        self.assertEqual((n["status"], n["retentionDays"], n["retentionPlus"]), ("ok", 14.0, False))
+        self.assertEqual([c["retentionDays"] for c in n["channels"]], [10, 12, 5, 14.0])
+        st = self.store.read(*cctv_recording.STATE_FILE)
+        self.assertEqual((st["retentionLast"], st["retentionDone"]), ("2026-01-07", {NVR_A: "2026-01-07"}))
+
+        self.calls.clear()
+        self.run_round(ist(8, 7, 10))                   # next day: starts again from channel 1
+        self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] == 1], [1, 2, 3])
+        st = self.store.read(*cctv_recording.STATE_FILE)
+        self.assertEqual({v["day"] for v in st["retentionChannels"][NVR_A].values()}, {"2026-01-08"})
 
     def five_channels(self):
         self.nvrs[NVR_A] = Nvr([(n, "192.0.2.2%d" % n) for n in range(1, 6)])
@@ -463,11 +554,19 @@ class LoginSafety(RoundBase):
         self.assertEqual(r["nvrs"][NVR_A]["status"], "login-refused")
         self.assertEqual(self.paused, {NVR_A: sha(PW)})
         self.assertEqual(r["problems"][0]["nvr"], NVR_A)
+        todo = ("check svvmonitor on this NVR, then run netmon set-password nvr "
+                "(or restart netmon-api if the password did not change)")
+        self.assertEqual(r["problems"][0]["issue"], "NVR 192.0.2.10: login refused (NVR refused the login (bad password)) "
+                                                    "\u2014 " + todo)
         self.calls.clear()
         r = self.run_round()
         self.assertEqual(r["nvrs"][NVR_A]["status"], "paused")
         self.assertEqual(self.calls, [])
         self.assertEqual(r["problems"][0]["nvr"], NVR_A)
+        self.assertEqual(r["problems"][0]["issue"], "NVR 192.0.2.10: recording check paused after a refused login "
+                                                    "\u2014 " + todo)
+        self.assertEqual(r["nvrs"][NVR_A]["error"],
+                         "login refused earlier; paused until the NVR password changes or netmon-api restarts")
         self.assertIsNone(r["stopped"])
 
     def test_new_password_unpauses(self):

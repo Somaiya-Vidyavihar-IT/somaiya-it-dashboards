@@ -160,6 +160,7 @@ class _Round:
         self.cc = cc = cfg["cctv"]
         self.now, self.mono, self.t0 = now, monotonic, monotonic()
         self.today = now.astimezone(IST).date().isoformat()
+        self.weekday = now.astimezone(IST).weekday()
         snap = store.read("cctv.json", default={}) or {}
         self.devices = [d for d in snap.get("devices") or [] if d.get("ip")]
         self.hours = (snap.get("emailConfig") or {}).get("recordingHours") or {}
@@ -174,13 +175,19 @@ class _Round:
         due_time = now.astimezone(IST).strftime("%H:%M") >= cc["retention_time"]
         self.retention_day = due_time and self.state.get("retentionLast") != self.today
         self.retention_done = {ip: d for ip, d in (self.state.get("retentionDone") or {}).items() if d == self.today}
+        # NVR ip -> {"<channel>": {"day", "days", "plus"}}: channel retention found today, so a big NVR goes on
+        # where the previous round stopped
+        self.retention_channels = {
+            ip: {k: v for k, v in chs.items() if isinstance(v, dict) and v.get("day") == self.today}
+            for ip, chs in (self.state.get("retentionChannels") or {}).items() if isinstance(chs, dict)}
         self.lock, self.login_lock = threading.Lock(), threading.Lock()
         self.accepted, self.refusals, self.stopped = False, 0, False
-        self.retention_missing = set()      # NVRs whose channel loop ended early while retention was due
+        self.retention_missing = set()      # NVRs whose retention was due but is not finished after this round
         self.listed = {}                    # NVR ip -> camera IPs of its usable channels, when listed this round
 
     def retention_due(self, ip):
-        """Retention runs once per IST day per NVR, in the first round after retention_time that finishes it."""
+        """Retention runs once per IST day per NVR, from the first round after retention_time until it is finished
+        (all channels searched, or one channel holds 30+ d)."""
         return self.retention_day and self.retention_done.get(ip) != self.today
 
     def stamp(self):
@@ -226,7 +233,8 @@ class _Round:
             return out
         with self.lock:
             if self.paused.get(ip) == self.pw_hash:
-                out.update(status="paused", error="login refused earlier; paused until the NVR password changes")
+                out.update(status="paused", error="login refused earlier; paused until the NVR password changes "
+                                                    "or netmon-api restarts")
                 return out
             self.paused.pop(ip, None)       # paused with another password: the password changed, try again
         client, fail = self.login(ip)
@@ -276,42 +284,66 @@ class _Round:
         with self.lock:
             self.listed[out["ip"]] = [c["ip"] for c in listed]
         run = {"timeouts": 0, "missed": 0, "stop": None}
-        retention = []                      # (days, plus) per channel that got a retention answer this round
 
         def may_search(done):
             if run["stop"] is None and self.mono() - started > NVR_BUDGET_S:
                 run["stop"] = "the 15-minute time budget ran out after %d of %d channels" % (done, len(listed))
             return run["stop"] is None
 
-        for i, c in enumerate(listed):
+        for i, c in enumerate(listed):          # 1. the recording searches of every channel
             old = _stale_channel(c, prev_ch.get(c["channel"]))       # previous result of this camera, if any
             res = self._search(run, c, lambda: self._judge(client, c, out["tab"])) if may_search(i) else None
             if res is None:
                 out["channels"].append(old)
                 continue
-            entry = {"channel": c["channel"], "ip": c["ip"], "name": c.get("name") or "", "verdict": res["verdict"],
-                     "coveragePct": res["coveragePct"], "longestGapMin": res["longestGapMin"],
-                     "lastFileEnd": res["lastFileEnd"], "retentionDays": old["retentionDays"],
-                     "checkedAt": self.stamp(), "stale": False}
-            if due:
-                got = self._search(run, c, lambda: self._retention(client, c)) if may_search(i + 1) else None
-                if got is not None:
-                    entry["retentionDays"] = got[0]
-                    retention.append(got)
-            out["channels"].append(entry)
+            out["channels"].append({"channel": c["channel"], "ip": c["ip"], "name": c.get("name") or "",
+                                    "verdict": res["verdict"], "coveragePct": res["coveragePct"],
+                                    "longestGapMin": res["longestGapMin"], "lastFileEnd": res["lastFileEnd"],
+                                    "retentionDays": old["retentionDays"], "checkedAt": self.stamp(), "stale": False})
+        if due:                                 # 2. retention, with what is left of the budget
+            if run["stop"] is None:
+                self._retention_pass(client, out, listed, started)
+            if self.retention_done.get(out["ip"]) != self.today:
+                with self.lock:
+                    self.retention_missing.add(out["ip"])   # retention not finished: this NVR goes on next round
         if run["stop"] or run["missed"]:
             out.update(status="partial", error=run["stop"] or "%d recording search(es) timed out" % run["missed"])
-            if due:
-                with self.lock:
-                    self.retention_missing.add(out["ip"])   # retention not finished: this NVR tries again next round
             return
         out["status"] = "ok"
-        if due:
-            days = nvr_retention([d for d, _ in retention])
+
+    def _retention_pass(self, client, out, listed, started):
+        """Retention searches for the channels not yet searched today, until the time budget runs out, the session
+        is in trouble, or one channel holds 30+ d (NVR retention = longest channel, so it is then known). A search
+        left over is done in the next round; it never makes the NVR partial."""
+        ip = out["ip"]
+        with self.lock:
+            found = self.retention_channels.setdefault(ip, {})     # only this NVR's thread touches its dict
+        keys = [str(c["channel"]) for c in listed]
+        run = {"timeouts": 0, "missed": 0, "stop": None}
+        for c, key in zip(listed, keys):
+            if any(found[k].get("plus") for k in keys if k in found):
+                break
+            if key in found:
+                continue
+            if self.mono() - started > NVR_BUDGET_S:
+                log.info("%s: retention search continues next round (time budget used)", ip)
+                break
+            got = self._search(run, c, lambda: self._retention(client, c))
+            if run["stop"]:
+                log.info("%s: retention search stopped (%s); continues next round", ip, run["stop"])
+                break
+            if got is not None:
+                found[key] = {"day": self.today, "days": got[0], "plus": bool(got[1])}
+        mine = [found[k] for k in keys if k in found]
+        for e in out["channels"]:
+            if str(e["channel"]) in found:
+                e["retentionDays"] = found[str(e["channel"])].get("days")
+        if len(mine) == len(keys) or any(v.get("plus") for v in mine):
+            days = nvr_retention([v.get("days") for v in mine])
             out.update(retentionDays=days, retentionAt=out["checkedAt"],
-                       retentionPlus=any(p for d, p in retention if d is not None and d == days))
+                       retentionPlus=any(v.get("plus") for v in mine if v.get("days") is not None and v.get("days") == days))
             with self.lock:
-                self.retention_done[out["ip"]] = self.today
+                self.retention_done[ip] = self.today
 
     def _search(self, run, c, fn):
         """Run one NVR search; None when it failed (and the NVR's round may now be stopped)."""
@@ -376,7 +408,11 @@ class _Round:
                 cam.update(verdict=st["verdict"], coveragePct=pc.get("coveragePct"),
                            longestGapMin=pc.get("longestGapMin"))
             elif v in JUDGED and not stale:
-                st = _fault_state(st, v, now_iso, self.today)
+                hours = self.hours.get(d.get("tab"))
+                counts = hours is None or self.weekday in hours["days"]    # a day with recording hours
+                st = _fault_state(st, v, now_iso, self.today, counts)
+            if d.get("status") == "down":   # ping-down: reported only as down; the fault count restarts once it is up
+                st.update(since=None, faultDays=0, lastFaultDay=None)
             cam.update(since=st.get("since"), faultDays=int(st.get("faultDays") or 0), stale=stale)
             cams[ip] = cam
             if st:
@@ -384,13 +420,14 @@ class _Round:
         return cams, states
 
 
-def _fault_state(st, verdict, now_iso, today):
-    """since = first round that saw the current fault verdict; faultDays +1 once per IST date while not recording."""
+def _fault_state(st, verdict, now_iso, today, counts=True):
+    """since = first round that saw the current fault verdict; faultDays +1 once per IST date while not recording,
+    only on dates with recording hours (counts)."""
     st = dict(st)
     if verdict == "not-recording":
         if st.get("verdict") != verdict or not st.get("since"):
             st["since"] = now_iso
-        if st.get("lastFaultDay") != today:
+        if counts and st.get("lastFaultDay") != today:
             st["faultDays"] = int(st.get("faultDays") or 0) + 1
             st["lastFaultDay"] = today
     else:
@@ -405,11 +442,11 @@ def _fault_state(st, verdict, now_iso, today):
 
 def _issue(n, username):
     name = n["name"]
+    todo = ("check %s on this NVR, then run netmon set-password nvr (or restart netmon-api if the password did not "
+            "change)" % username)
     return {"unreachable": "%s: could not be checked for recordings (%s)" % (name, n["error"]),
-            "login-refused": "%s: login refused (%s) - check %s on this NVR, then run: netmon set-password nvr"
-                             % (name, n["error"], username),
-            "paused": "%s: recording check paused after a refused login - check %s on this NVR, then run: "
-                      "netmon set-password nvr" % (name, username),
+            "login-refused": "%s: login refused (%s) \u2014 %s" % (name, n["error"], todo),
+            "paused": "%s: recording check paused after a refused login \u2014 %s" % (name, todo),
             "partial": "%s: recording check incomplete (%s); unchecked channels keep their last result"
                        % (name, n["error"]),
             "stopped": "%s: not checked - the round stopped after two NVRs refused the login "
@@ -461,7 +498,8 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
               "cameras": cameras, "notOnNvr": not_on_nvr, "notInSheet": not_in_sheet, "recordedTwice": twice,
               "problems": problems}
     state = dict(r.state, cameras=cam_states, nvrChannels=known,
-                 retentionDone={ip: d for ip, d in r.retention_done.items() if ip in nvr_ips})
+                 retentionDone={ip: d for ip, d in r.retention_done.items() if ip in nvr_ips},
+                 retentionChannels={ip: chs for ip, chs in r.retention_channels.items() if ip in nvr_ips and chs})
     if r.retention_day and not r.retention_missing:      # every NVR that listed channels has finished retention today
         state["retentionLast"] = r.today
     store.write(result, RESULT_FILE)
