@@ -151,6 +151,34 @@ VTI            | spoc@...| cc@...| partner@... | head@...
 - **Try the mail route** before turning the switch on: `C:\netmon\netmon cctv-mail-test --to you@somaiya.edu` (ignores the switch).
 - Mails are plain text: site, location, device type, NVR, IP, since when, and the dashboard link.
 
+### Recording check (`recording_check`, `netmon/cctv_recording.py`, sheet mode)
+
+Off by default. When on, `netmon-api` runs a second background thread every `recording_minutes` that logs in to each NVR **read-only** (Dahua RPC2; never HTTP Basic, never CGI) and judges whether every camera in the sheet recorded in the last `recording_window_hours`: OK, gaps (longer than `recording_gap_minutes`), not recording, motion only, or outside the recording hours given in the Email Config tab. It also reads each NVR's retention (once a day at `retention_time` IST, looking back `retention_search_days`), disk state and clock. The CCTV page shows the result (Cameras and NVRs columns, a Recording tab, three Overview tiles, a Connection block) and the daily report lists it; a fault that lasts `recording_escalate_days` is escalated once.
+
+Config keys under `[cctv]` (all optional; defaults):
+
+| Key | Default |
+|---|---|
+| `recording_check` | `false` |
+| `nvr_username` | `"svvmonitor"` (password: `C:\netmon\netmon set-password nvr`, stored in Credential Manager, never in the config) |
+| `nvr_port` | `80` |
+| `recording_minutes` | `60` |
+| `recording_window_hours` | `24` |
+| `recording_gap_minutes` | `120` |
+| `retention_min_days` | `15` |
+| `retention_time` | `"07:00"` |
+| `retention_search_days` | `30` |
+| `recording_escalate_days` | `7` |
+| `clock_tolerance_minutes` | `2` |
+| `recording_workers` | `4` |
+| `nvr_timeout_s` | `20` |
+| `nvr_search_timeout_s` | `60` |
+| `report_rows_max` | `0` (all rows) |
+
+- **One-off round:** `C:\netmon\netmon cctv-recording` runs one round by hand and prints a summary, for checking a new setup. It is separate from the API: it does **not** share the API's login pause (the in-memory memory of an NVR that refused the password), so run it once, not in a loop; repeated logins with a wrong password could lock the NVR account.
+- **Files written** (in `data\`): `cctv-recording.json` (the last result, merged into `cctv.json` for the page), `cctv-recording-status.json` (last attempt: time, ok, error) and `state\cctv-recording.json` (fault days and daily retention). A result older than 3 x `recording_minutes` is never judged from: every camera shows "not-checked" and the page and the page's Connection tab says since when.
+- **Rollback:** set `recording_check = false` under `[cctv]` and restart `netmon-api`. The page then hides the Recording tab and columns; the data files are left in place and ignored.
+
 ### SolarWinds mode (`source = "solarwinds"`)
 
 SolarWinds already polls these devices; `netmon/cctv.py` only reads its results through the SolarWinds Information Service (`https://<host>:17774/SolarWinds/InformationService/v3/Json/Query`) with a **read-only** SolarWinds account. Every statement is checked to be a SWQL `SELECT` before it is sent.

@@ -132,5 +132,54 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.el('email-rows').innerHTML.includes('partner&lt;b&gt;@example.com')&&h.el('email-rows').innerHTML.includes('spoc@somaiya.edu'),'Recipients are listed, escaped');
  h.blobs.length=0;vm.runInContext("downloadCsv('camera')",h.ctx);assert.ok(h.blobs[0].includes('Sheet tab')&&h.blobs[0].includes('Lab - NVR (192.0.2.10)'));
 
- console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode.');
+
+ // Recording check (invented NVR results): columns, tiles, Recording tab, escaping, off and degraded cases.
+ const recSnap=()=>{const r=JSON.parse(JSON.stringify(snapshot));
+  r.devices.find(d=>d.id===1).recordingCheck={status:'ok',error:null,checkedAt:'2026-11-10T05:30:00Z',retentionDays:12,retentionPlus:false,disksOk:true,clockOffsetMin:5.13,shortRetention:true,clockOff:true};
+  r.devices.find(d=>d.id===2).recordingCheck={status:'login-refused',error:'NVR refused the login <b>x</b>',checkedAt:'2026-11-10T05:30:00Z',retentionDays:30,retentionPlus:true,disksOk:false,clockOffsetMin:-1,shortRetention:false,clockOff:false};
+  const cam=(id,o)=>Object.assign(r.devices.find(d=>d.id===id),o);
+  cam(3,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:4,recording:{verdict:'gaps',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:4,places:1,coveragePct:63,longestGapMin:180,since:null,faultDays:1,stale:false}});
+  cam(4,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:7,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:7,places:1,coveragePct:0,longestGapMin:1440,since:null,faultDays:2,stale:true}});
+  cam(5,{recording:{verdict:'not-checked'}});
+  r.summary.recording={notRecording:1,gaps:1,nvrsShortRetention:1,nvrsProblem:1};
+  r.recording={enabled:true,generatedAt:'2026-11-10T05:30:00Z',stale:false,
+   notOnNvr:[{tab:'Engineering',ip:'192.0.2.12',name:'Camera <img src=x>',row:9}],
+   notInSheet:[{tab:'Engineering',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:9,name:'Chan <img src=y onerror=alert(1)>',ip:'192.0.2.99'}],
+   recordedTwice:[{tab:'Engineering',ip:'192.0.2.10',name:'Lift cam',places:2}],
+   problems:[{tab:'Engineering',nvr:'192.0.2.2',issue:'Login refused <i>z</i>'}]};
+  return r};
+ const withSnap=(body)=>(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body}:viewer(p,m);
+ h=harness(API,withSnap(recSnap()));await h.connect();
+ assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('RECORDING GAPS')&&h.el('stats').innerHTML.includes('NVRS UNDER 15 DAYS'));
+ assert.ok(h.el('cam-rows').innerHTML.includes('Gaps 3 h')&&h.el('cam-rows').innerHTML.includes('(63%)')&&h.el('cam-rows').innerHTML.includes('Not recording'));
+ assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Stale verdicts are marked');
+ assert.ok(h.el('cam-rows').innerHTML.includes('Not on NVR'),'A camera missing on the NVR says so');
+ assert.ok(h.el('cam-rows').innerHTML.includes('192.0.2.1 · ch 4'),'NVR and channel shown');
+ assert.ok(h.el('nvr-rows').innerHTML.includes('12 d')&&h.el('nvr-rows').innerHTML.includes('30+ d')&&h.el('nvr-rows').innerHTML.includes('clock 5.1 min fast'),'NVR retention and clock');
+ assert.ok(h.el('nvr-rows').innerHTML.includes('login-refused')&&h.el('nvr-rows').innerHTML.includes('title="NVR refused the login &lt;b&gt;x&lt;/b&gt;"')&&h.el('nvr-rows').innerHTML.includes('Fault'),'NVR check status with escaped error');
+ assert.equal(h.el('nav-recording').hidden,false);
+ const rr=h.el('rec-rows').innerHTML;
+ assert.ok(rr.includes('Sheet and NVR')&&rr.includes('Recorded twice')&&rr.includes('Not recording')&&rr.includes('Recording gaps')&&rr.includes('NVR problems'));
+ assert.ok(!rr.includes('<img')&&!rr.includes('<i>')&&rr.includes('Chan &lt;img src=y'),'Channel names from the NVR and the sheet are escaped');
+ assert.ok(h.el('rec-problems').innerHTML.includes('Login refused &lt;i&gt;z&lt;/i&gt;'),'Connection lists problems escaped');
+ assert.ok(h.el('rec-status').textContent.includes('On'),'Connection shows recording check on');
+ h.el('cam-state').value='recording';vm.runInContext('renderCameras()',h.ctx);assert.equal(h.el('cam-count').textContent,'3 of 3 cameras','Recording filter keeps problem cameras');
+ h.el('cam-state').value='';vm.runInContext('renderCameras()',h.ctx);
+ // Stale: a notice replaces the lists.
+ const stale=recSnap();stale.recording.stale=true;stale.recording.problems=[{tab:'',nvr:'',issue:'The recording check has not finished since 09 Nov 10:00 IST'}];
+ h=harness(API,withSnap(stale));await h.connect();
+ assert.ok(h.el('rec-rows').innerHTML.includes('Recording results are out of date')&&h.el('rec-rows').innerHTML.includes('has not finished since 09 Nov')&&!h.el('rec-rows').innerHTML.includes('Recorded twice'));
+ // Summary missing: no crash, values computed from the devices.
+ const nosum=recSnap();delete nosum.summary.recording;
+ h=harness(API,withSnap(nosum));await h.connect();assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING'));
+ // Recording off: nothing recording-related is shown.
+ const off=recSnap();off.recording={enabled:false};delete off.summary.recording;
+ h=harness(API,withSnap(off));await h.connect();
+ assert.equal(h.el('nav-recording').hidden,true,'No Recording tab when the check is off');
+ assert.ok(!h.el('stats').innerHTML.includes('NOT RECORDING')&&!h.el('cam-rows').innerHTML.includes('Not recording')&&!h.el('cam-rows').innerHTML.includes('· ch ')&&!h.el('nvr-rows').innerHTML.includes('12 d'));
+ assert.ok(h.el('rec-status').textContent.includes('Off'));
+ // A snapshot from before the feature (no recording key at all) behaves like off.
+ h=harness(API,viewer);await h.connect();assert.equal(h.el('nav-recording').hidden,true);
+
+ console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check.');
 })().catch(e=>{console.error(e);process.exitCode=1});
