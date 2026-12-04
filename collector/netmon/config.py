@@ -240,6 +240,22 @@ def validate_cctv(raw):
     cc.setdefault("digest_time", "09:00")     # daily site report, IST
     cc.setdefault("escalate_again_days", 7)
     cc.setdefault("urgent_per_site_hour", 4)
+    # Recording check (sheet mode): log in to each NVR read-only and judge whether cameras recorded.
+    cc.setdefault("recording_check", False)       # off until the NVR password is stored (netmon set-password nvr)
+    cc.setdefault("nvr_username", "svvmonitor")   # read-only NVR account; its password is in Credential Manager
+    cc.setdefault("nvr_port", 80)
+    cc.setdefault("recording_minutes", 60)        # run the recording check at most this often
+    cc.setdefault("recording_window_hours", 24)   # look this far back for recordings
+    cc.setdefault("recording_gap_minutes", 120)   # a gap in recording longer than this is a fault
+    cc.setdefault("retention_min_days", 15)       # NVR should keep at least this many days of video
+    cc.setdefault("retention_time", "07:00")      # daily retention check, IST
+    cc.setdefault("retention_search_days", 30)    # how far back to look for the oldest recording
+    cc.setdefault("recording_escalate_days", 7)   # escalate a recording fault after this many days
+    cc.setdefault("clock_tolerance_minutes", 2)   # NVR clock may differ from this server by this much
+    cc.setdefault("recording_workers", 4)         # NVRs checked at the same time
+    cc.setdefault("nvr_timeout_s", 20)            # connect/login/read timeout per NVR request
+    cc.setdefault("nvr_search_timeout_s", 60)     # timeout for one recording search
+    cc.setdefault("report_rows_max", 0)           # rows per recording table in emails; 0 = all
     cc.setdefault("solarwinds_host", "")
     cc.setdefault("solarwinds_port", 17774)
     cc.setdefault("solarwinds_username", "")
@@ -282,6 +298,20 @@ def validate_cctv(raw):
                                ("urgent_per_site_hour", 1, 100)):
             if not isinstance(cc[key], int) or not low <= cc[key] <= high:
                 raise ConfigError(f"cctv.{key} must be a whole number from {low} to {high}")
+        for key, low, high in (("nvr_port", 1, 65535), ("recording_minutes", 15, 1440), ("recording_window_hours", 1, 168),
+                               ("recording_gap_minutes", 10, 1440), ("retention_min_days", 1, 365),
+                               ("retention_search_days", 2, 365), ("recording_escalate_days", 1, 60),
+                               ("clock_tolerance_minutes", 1, 60), ("recording_workers", 1, 16),
+                               ("nvr_timeout_s", 5, 120), ("nvr_search_timeout_s", 10, 600), ("report_rows_max", 0, 1000)):
+            if isinstance(cc[key], bool) or not isinstance(cc[key], int) or not low <= cc[key] <= high:
+                raise ConfigError(f"cctv.{key} must be a whole number from {low} to {high}")
+        if cc["retention_search_days"] <= cc["retention_min_days"]:
+            raise ConfigError("cctv.retention_search_days must be more than cctv.retention_min_days")
+        if not isinstance(cc["recording_check"], bool):
+            raise ConfigError("cctv.recording_check must be a bool: true or false")
+        cc["nvr_username"] = str(cc["nvr_username"]).strip()
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cc["retention_time"])):
+            raise ConfigError('cctv.retention_time must be HH:MM (24 h, IST), e.g. "07:00"')
         if not isinstance(cc["mass_down_fraction"], (int, float)) or not 0 < cc["mass_down_fraction"] <= 1:
             raise ConfigError("cctv.mass_down_fraction must be a number above 0 and up to 1, e.g. 0.5")
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cc["digest_time"])):

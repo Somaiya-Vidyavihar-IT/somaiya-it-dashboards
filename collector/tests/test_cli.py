@@ -150,6 +150,40 @@ class Cli(unittest.TestCase):
             cli.main(["check-config"])
         self.assertTrue(any("management ranges: 2 (1 with host bits, read as 10.30.5.0/24)" in l for l in out), out)
 
+    def _check_config_out(self, **cctv):
+        cfg = config.validate({**self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], **cctv}})
+        out = []
+        with mock.patch("netmon.config.load", return_value=cfg), mock.patch("logging.basicConfig"), \
+                mock.patch("logging.FileHandler"), mock.patch("netmon.creds.status", return_value=[]), \
+                mock.patch("keyring.get_password", return_value=None), \
+                mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))):
+            cli.main(["check-config"])
+        return out
+
+    def test_check_config_recording_line(self):
+        self.assertIn("  CCTV recording check: off", self._check_config_out())
+        with mock.patch.dict(os.environ, {}, clear=True):
+            out = self._check_config_out(recording_check=True)
+        self.assertIn("  CCTV recording check: on, user svvmonitor, password MISSING, every 60 min", out)
+        with mock.patch.dict(os.environ, {"NETMON_NVR_PASSWORD": "pw"}):
+            out = self._check_config_out(recording_check=True, recording_minutes=30)
+        self.assertIn("  CCTV recording check: on, user svvmonitor, password found, every 30 min", out)
+
+    def test_set_password_accepts_nvr_and_stores_under_nvr_service(self):
+        cfg = config.validate({**self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"]}})
+        self.assertEqual(creds._service(cfg, "nvr"), f"{cfg['collector']['credential_service']}/nvr")
+        with mock.patch.dict(os.environ, {"NETMON_NVR_PASSWORD": "pw"}):
+            self.assertEqual(creds.get(cfg, "nvr"), ("svvmonitor", "pw"))
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("keyring.get_password", return_value=None):
+            with self.assertRaises(creds.CredentialError) as ctx:
+                creds.get(cfg, "nvr")
+        self.assertIn("netmon set-password nvr", str(ctx.exception))
+        with mock.patch("netmon.config.load", return_value=cfg), mock.patch("logging.basicConfig"), \
+                mock.patch("logging.FileHandler"), mock.patch("getpass.getpass", return_value="pw"), \
+                mock.patch("keyring.set_password") as setp, mock.patch("builtins.print"):
+            self.assertEqual(cli.main(["set-password", "nvr"]), 0)
+        setp.assert_called_once_with(f"{cfg['collector']['credential_service']}/nvr", "svvmonitor", "pw")
+
     def test_store_rejects_unknown_set(self):
         with self.assertRaises(creds.CredentialError):
             creds.store(self.cfg, "switch", "x", "set9")

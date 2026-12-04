@@ -414,6 +414,24 @@ class ConfigRules(unittest.TestCase):
             with self.assertRaises(config.ConfigError, msg=raw):
                 config.validate_cctv(raw)
 
+    def test_recording_defaults(self):
+        cc = config.validate_cctv({"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"]})
+        self.assertEqual((cc["recording_check"], cc["nvr_username"], cc["recording_gap_minutes"], cc["retention_min_days"],
+                          cc["retention_time"], cc["report_rows_max"]), (False, "svvmonitor", 120, 15, "07:00", 0))
+        self.assertEqual((cc["nvr_port"], cc["recording_minutes"], cc["recording_window_hours"], cc["retention_search_days"],
+                          cc["recording_escalate_days"], cc["clock_tolerance_minutes"], cc["recording_workers"],
+                          cc["nvr_timeout_s"], cc["nvr_search_timeout_s"]), (80, 60, 24, 30, 7, 2, 4, 20, 60))
+
+    def test_recording_bad_values(self):
+        for key, bad in (("recording_minutes", 0), ("retention_time", "7am"), ("recording_workers", 99),
+                         ("recording_check", "yes"), ("recording_check", 1), ("report_rows_max", -1),
+                         ("nvr_port", 0), ("retention_search_days", 15), ("retention_min_days", 400)):
+            with self.assertRaises(config.ConfigError, msg=key):
+                config.validate_cctv({"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], key: bad})
+        ok = config.validate_cctv({"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], "recording_check": True,
+                                   "retention_min_days": 20, "retention_search_days": 21})
+        self.assertTrue(ok["recording_check"])
+
 
 if __name__ == "__main__":
     unittest.main()

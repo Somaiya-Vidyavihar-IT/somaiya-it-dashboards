@@ -9,7 +9,7 @@
   python -m netmon [--config PATH] capture --ip 10.0.0.1 [--platform auto|cisco_ios|cisco_nxos|cisco_s300] | --wlc 10.0.0.5
   python -m netmon [--config PATH] cctv
   python -m netmon [--config PATH] apsaver [--report [--nights N]]
-  python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp
+  python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] check-config
   python -m netmon [--config PATH] fingerprint
@@ -62,7 +62,7 @@ def main(argv=None):
     c.add_argument("--platform", default="auto", choices=sorted(config_mod.PLATFORMS))
     c.add_argument("--set", dest="cred_set", default="", help="switch credential set to use (default: try each)")
     p = sub.add_parser("set-password", help="store a password in Windows Credential Manager")
-    p.add_argument("kind", choices=["switch", "wlc", "solarwinds", "smtp"])
+    p.add_argument("kind", choices=["switch", "wlc", "solarwinds", "smtp", "nvr"])
     p.add_argument("--set", dest="cred_set", default="", help="switch credential set name from config.toml")
     sub.add_parser("check-config", help="validate config.toml and credentials")
     sub.add_parser("fingerprint", help="read the SSH banner and web page title of every collected switch, per model "
@@ -130,7 +130,8 @@ def main(argv=None):
             names = ", ".join(s["name"] for s in cfg["collector"]["switch_credential_sets"])
             raise SystemExit(f"Add --set NAME. Configured switch credential sets: {names}")
         label = {"switch": f"switch set '{args.cred_set}'", "wlc": "WLC", "solarwinds": "SolarWinds (read-only)",
-                 "smtp": f"the CCTV email account {cfg['cctv']['smtp_username']}"}[args.kind]
+                 "smtp": f"the CCTV email account {cfg['cctv']['smtp_username']}",
+                 "nvr": "NVR (read-only svvmonitor)"}[args.kind]
         pw = getpass.getpass(f"Password for {label} (typing is hidden): ")
         if not pw or pw != getpass.getpass("Type it again: "):
             raise SystemExit("Passwords were empty or did not match; nothing stored.")
@@ -177,6 +178,16 @@ def main(argv=None):
                   f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); switch and "
                   f"recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
             missing += not os.path.exists(sa)
+            if cc["recording_check"]:
+                try:
+                    found = bool(cc["nvr_username"] and creds._lookup(cfg, "nvr", cc["nvr_username"]))
+                except creds.CredentialError:
+                    found = False
+                print(f"  CCTV recording check: on, user {cc['nvr_username']}, password {'found' if found else 'MISSING'}, "
+                      f"every {cc['recording_minutes']} min")
+                missing += not found
+            else:
+                print("  CCTV recording check: off")
             if not cc["email_team"]:
                 print("  WARNING: cctv.email_team is empty; Test mode sends nothing, and system-problem emails and "
                       "the team copy of urgent emails go to nobody. Add email_team = [\"...\"] under [cctv].")

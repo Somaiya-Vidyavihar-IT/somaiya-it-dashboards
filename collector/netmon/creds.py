@@ -15,7 +15,7 @@ def _service(cfg, kind, set_name=None):
     base = cfg["collector"]["credential_service"]
     if kind == "switch":
         return f"{base}/switch:{set_name}"
-    return f"{base}/{kind}"  # wlc, solarwinds
+    return f"{base}/{kind}"  # wlc, solarwinds, smtp, nvr
 
 
 def _env_name(kind, set_name=None):
@@ -25,7 +25,7 @@ def _env_name(kind, set_name=None):
 
 
 USER_SETTING = {"solarwinds": ("cctv", "solarwinds_username"), "smtp": ("cctv", "smtp_username"),
-                "wlc": ("collector", "wlc_username")}
+                "wlc": ("collector", "wlc_username"), "nvr": ("cctv", "nvr_username")}
 
 
 def _username(cfg, kind):
