@@ -49,7 +49,7 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 - **Access:** its own list (`cctv.viewers` on the collector), separate from the IT Network Team list: being on one gives no access to the other dashboard. Same shared hub Google session, same campus-only API address (`netmonApiBase`).
 - **Recording check (optional, off by default):** the collector can also log in to each NVR read-only and show whether every camera recorded (Recording column, Recording tab, NVR retention, disks and clock). See [collector/README.md](collector/README.md#recording-check-recording_check-netmoncctv_recordingpy-sheet-mode).
 - **Check now:** available to everyone on the CCTV list; one round at a time, audited on the collector host.
-- **Emails (sheet mode):** from itsurveillance@somaiya.edu: NVR down/back up, many cameras down at once, a daily site report, escalations after 2 and 7 days, and monitoring problems. The one switch (Off / Test / On) and the recipients per site are in the sheet's Email Config tab; the Connection tab shows the switch, the last email and the recipients. See [collector/README.md](collector/README.md#emails-sheet-mode-netmoncctv_mailpy).
+- **Emails (sheet mode):** from itsurveillance@somaiya.edu: NVR down/back up, many cameras down at once, a daily site report, escalations after 2 and 7 days, and monitoring problems. One switch per entity (its Emails column: Off / Test / On) and the recipients are in the sheet's Email Config tab; the Connection tab shows each entity as Live / Trial (Test) / Trial (Off), the last email and the recipients. See [collector/README.md](collector/README.md#emails-sheet-mode-netmoncctv_mailpy).
 - **Not yet:** checking that video was actually recorded (needs the NVRs' own APIs).
 
 ### AI Review in the dashboards
@@ -188,7 +188,7 @@ tests/
 .github/workflows/pages.yml       # Checks and Pages deployment
 ```
 
-Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-04-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
+Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-08-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
 
 ## Local development and checks
 

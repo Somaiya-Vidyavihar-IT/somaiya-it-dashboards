@@ -106,8 +106,10 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
    dev({kind:'camera',matchedBy:'sheet',name:'Lab - Lobby <i>x</i>',ip:'192.0.2.11',institute:'Lab',tab:'Lab',row:3,nvr:'Lab - NVR (192.0.2.10)',status:'down',downSince:'2026-11-10T06:00:00Z',downSinceExact:true,downSinceSource:'observed',downHours:72,escalated:true}),
    dev({kind:'camera',matchedBy:'sheet',name:'Lab - Gate',ip:'192.0.2.12',institute:'Lab',tab:'Lab',row:4,nvr:'Lab - NVR (192.0.2.10)'})],
   sheetProblems:[{tab:'Lab',row:9,issue:'IP missing or not valid',text:'10.1. <b>1</b>.76'}],notInSolarWinds:[],
-  email:{mode:'test',switch:'Test',mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',lastSentAt:'2026-11-13T05:00:00Z',sentToday:2,waiting:1,lastError:'SMTPAuthenticationError: bad <i>password</i>',
-   recipients:{Lab:{to:['spoc@somaiya.edu'],cc:['partner<b>@example.com'],escalation:[]}}},
+  email:{modes:{Lab:'on',Hall:'test',Gym:'off','Pool <b>x</b>':'test'},counts:{live:1,test:1,off:1},monitored:['Gym','Hall','Lab'],anyActive:true,
+   mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',lastSentAt:'2026-11-13T05:00:00Z',sentToday:2,waiting:1,lastError:'SMTPAuthenticationError: bad <i>password</i>',
+   recipients:{Lab:{to:['spoc@somaiya.edu'],cc:['partner<b>@example.com'],escalation:[]},Hall:{to:['hall@somaiya.edu'],cc:[],escalation:[]},
+    Gym:{to:['gym@somaiya.edu'],cc:[],escalation:[]},'Pool <b>x</b>':{to:['pool@somaiya.edu'],cc:[],escalation:[]}}},
   rules:{source:'sheet',sheetTabs:['Lab'],tabsFrom:'email-config',check:'ping',tcpPorts:[80,554],checkTries:2,escalateHours:48,pollMinutes:5,sheetMinutes:15,ipamRanges:[]}};
  h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  assert.equal(h.el('eyebrow').textContent,'CAMPUS CCTV · FROM THE CCTV SHEET');
@@ -127,9 +129,24 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  await rulesCase({tabsFrom:undefined},0,'Devices come from the CCTV sheet, tabs Lab.');
  await rulesCase({sheetTabs:[],tabsFrom:'none'},0,'No sheet tab is monitored: see Sheet problems.','1 row not monitored · no tab is monitored · 2 HDD rows skipped · ');
  h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();assert.equal(h.el('poll-now').textContent,'Check now');
- assert.ok(h.el('email-note').textContent.startsWith('Test: emails go only to the IT Network Team'),'Email switch state is shown');
+ assert.ok(h.el('email-note').textContent.startsWith("Per entity: Emails column in the sheet's Email Config tab · Live 1 · Trial (Test) 1 · Trial (Off) 1 · from itsurveillance@somaiya.edu · daily report at 09:00 IST"),'Per-entity counts: '+h.el('email-note').textContent);
  assert.ok(h.el('email-note').textContent.includes('1 waiting to be sent')&&h.el('email-note').textContent.includes('last error: SMTPAuthenticationError'));
+ assert.ok(h.el('email-note').classList.contains('error-note'),'A send error is highlighted');
  assert.ok(h.el('email-rows').innerHTML.includes('partner&lt;b&gt;@example.com')&&h.el('email-rows').innerHTML.includes('spoc@somaiya.edu'),'Recipients are listed, escaped');
+ {const rows=h.el('email-rows').innerHTML.split('</tr>'),row=name=>rows.find(r=>r.includes('<td>'+name+'</td>'))||'';
+  assert.ok(row('Lab').includes('>Live<')&&!row('Lab').includes('Trial'),'On = Live: '+row('Lab'));
+  assert.ok(row('Hall').includes('>Trial (Test)<'),'Test = Trial (Test)');assert.ok(row('Gym').includes('>Trial (Off)<'),'Off = Trial (Off)');
+  assert.ok(row('Pool &lt;b&gt;x&lt;/b&gt;').includes('>Not monitored<'),'An entity that is not monitored is not called Trial');
+  assert.ok(!h.el('email-rows').innerHTML.includes('<b>x</b>'),'Entity names are escaped');
+  assert.ok(row('Lab').indexOf('>Live<')<row('Lab').indexOf('spoc@somaiya.edu'),'The Emails column comes before the recipients');}
+ const emailCase=async email=>{h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,email}}:viewer(p,m));await h.connect();return [h.el('email-note'),h.el('email-rows').innerHTML]};
+ {const [note,rows]=await emailCase({mode:'test',switch:'Test',mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',sentToday:0,waiting:0,lastError:null,recipients:{Lab:{to:['spoc@somaiya.edu'],cc:[],escalation:[]}}});
+  assert.ok(note.textContent.startsWith("Test: emails go only to the IT Network Team · switch in the sheet's Email Config tab"),'Old collector: the old switch note: '+note.textContent);
+  assert.ok(rows.includes('<td>Lab</td><td>—</td>'),'Old collector: no per-entity state');}
+ {const [note,rows]=await emailCase({mode:'error',lastError:'KeyError: <b>x</b>'});
+  assert.ok(note.textContent.startsWith('Email rules failed')&&note.classList.contains('error-note'),'Failed rules: '+note.textContent);
+  assert.ok(rows.includes('No entities in the Email Config tab.'));}
+ h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  h.blobs.length=0;vm.runInContext("downloadCsv('camera')",h.ctx);assert.ok(h.blobs[0].includes('Sheet tab')&&h.blobs[0].includes('Lab - NVR (192.0.2.10)'));
 
 
