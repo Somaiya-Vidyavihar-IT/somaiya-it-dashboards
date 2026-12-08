@@ -128,15 +128,16 @@ The CCTV page shows cameras and NVRs up or down, the NVR inventory, and everythi
 
 ### Emails (sheet mode, `netmon/cctv_mail.py`)
 
-Sent as `mail_from` (itsurveillance@somaiya.edu). **The one switch and all recipients are in the sheet's `email_config_tab`** ("Email Config"), read separately from the camera tabs, so a missing or broken email tab never stops monitoring (emails just count as Off):
+Sent as `mail_from` (itsurveillance@somaiya.edu). **Each entity's switch and all recipients are in the sheet's `email_config_tab`** ("Email Config"), read separately from the camera tabs, so a missing or broken email tab never stops monitoring (emails just count as Off):
 
 ```text
-A1 Emails | B1 Off / Test / On            <- the switch; anything else (blank, typo, unreadable tab) = Off
-Institute Name | IT SPOC | CC | CC | Escalation   <- header row; labels may repeat; one address per cell
-VTI            | spoc@...| cc@...| partner@... | head@...
+Institute Name | Emails | IT SPOC | CC | CC | Escalation   <- header row; labels may repeat; one address per cell
+VTI            | Test   | spoc@...| cc@...| partner@... | head@...
 ```
 
-`Institute Name` is the monitored tab's name. **IT SPOC** cells (any header containing "SPOC") are To, **CC**, **Vendor** or **Partner** cells Cc, **Escalation** cells are added only to escalations; `email_team` (its own list under `[cctv]`; it never falls back to `server.network_team`, which is only dashboard access) is copied on urgent mails and escalations and gets the daily system-problem mail; if it is empty, those go to nobody (check-config warns). **Test** sends every mail only to `email_team`, with "[TEST]" and the would-be recipients in the text. Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
+**Emails** (header `Emails`, also `Email switch`, `Emails switch` or `Email alerts`) is one switch per entity, case and surrounding spaces ignored: **Off** = nothing is sent for that entity (its outages are still remembered, so switching it on later sends no old news, and its mails still waiting are dropped); **Test** = everything only to `email_team`, with "[TEST]" and the would-be recipients in the text; **On** = the real recipients. A blank cell or no Emails column means Test; any other value means Test plus a sheet problem, so a mistake never mails anyone outside the team. An unreadable tab means Off. On the Connection tab an entity is **Live** (On) or **Trial (Test)** / **Trial (Off)**. The old A1 `Emails | On` switch row is no longer used: if it is still there it is ignored and listed as a sheet problem until it is deleted. Switching an entity from Test to On does not resend escalations already sent in Test; its next daily report shows everything down.
+
+`Institute Name` is the monitored tab's name. **IT SPOC** cells (any header containing "SPOC") are To, **CC**, **Vendor** or **Partner** cells Cc, **Escalation** cells are added only to escalations; `email_team` (its own list under `[cctv]`; it never falls back to `server.network_team`, which is only dashboard access) is copied on urgent mails and escalations and gets the daily system-problem mail (never marked [TEST]; not sent when every entity is Off); if it is empty, those go to nobody (check-config warns). Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
 
 | Email | When | To |
 |---|---|---|
@@ -146,9 +147,9 @@ VTI            | spoc@...| cc@...| partner@... | head@...
 | Escalation | once when a device passes `escalate_hours` (48 h) down, once more after `escalate_again_days` (7) | site + Escalation + team |
 | Monitoring problems | with the daily reports, if the sheet could not be re-read or has problems; and once a day after an hour of failed rounds | team |
 
-- **No floods, no repeats:** what was mailed per outage is kept in `data\state\cctv-mail.json`, so restarts never resend. Devices already down when an entity is first seen or emails are first evaluated, and anything that happened while the switch was Off, never produce urgent mails; they appear in the next daily report. More than `urgent_per_site_hour` (4) urgent mails for one entity in an hour are held for the daily report.
-- **Sending:** SMTP with STARTTLS to `smtp_host:smtp_port`, as `smtp_username` with its password from Credential Manager (`C:\netmon\netmon set-password smtp`, e.g. a Google app password for itsurveillance@somaiya.edu), or without login through a relay that allows this host (`smtp-relay.gmail.com`). Mails that cannot be sent wait in an outbox and are retried each round for 24 hours; the page's Connection tab shows the switch, last sent, waiting mails, the last error and the recipients per site. Switching Off drops anything waiting.
-- **Try the mail route** before turning the switch on: `C:\netmon\netmon cctv-mail-test --to you@somaiya.edu` (ignores the switch).
+- **No floods, no repeats:** what was mailed per outage is kept in `data\state\cctv-mail.json`, so restarts never resend. Devices already down when an entity is first seen or emails are first evaluated, and anything that happened while its entity was Off, never produce urgent mails; they appear in the next daily report. More than `urgent_per_site_hour` (4) urgent mails for one entity in an hour are held for the daily report.
+- **Sending:** SMTP with STARTTLS to `smtp_host:smtp_port`, as `smtp_username` with its password from Credential Manager (`C:\netmon\netmon set-password smtp`, e.g. a Google app password for itsurveillance@somaiya.edu), or without login through a relay that allows this host (`smtp-relay.gmail.com`). Mails that cannot be sent wait in an outbox and are retried each round for 24 hours; the page's Connection tab shows Live / Trial (Test) / Trial (Off) per entity with the counts, last sent, waiting mails, the last error and the recipients per entity. Switching an entity Off drops its mails still waiting; system mails waiting are dropped only when every entity is Off.
+- **Try the mail route** before turning an entity to Test or On: `C:\netmon\netmon cctv-mail-test --to you@somaiya.edu` (ignores the Emails switches).
 - Mails are plain text: site, location, device type, NVR, IP, since when, and the dashboard link.
 
 ### Recording check (`recording_check`, `netmon/cctv_recording.py`, sheet mode)

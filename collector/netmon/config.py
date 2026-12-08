@@ -224,7 +224,8 @@ def validate_cctv(raw):
     cc.setdefault("check_timeout_ms", 1000)
     cc.setdefault("check_tries", 2)           # down only after this many failed attempts in one round
     cc.setdefault("check_workers", 64)
-    # Emails (sheet mode). The on/off switch and the recipients are in the sheet's email_config_tab.
+    # Emails (sheet mode). Each entity's Off / Test / On switch (its Emails column) and the recipients are in the
+    # sheet's email_config_tab.
     cc.setdefault("email_config_tab", "Email Config")
     cc.setdefault("mail_from", "itsurveillance@somaiya.edu")
     cc.setdefault("mail_from_name", "Somaiya CCTV Monitoring")

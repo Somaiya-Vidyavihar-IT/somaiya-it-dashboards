@@ -53,7 +53,7 @@ def main(argv=None):
     fg.add_argument("--locked", action="store_true", help=argparse.SUPPRESS)  # the API already took refresh.lock
     sub.add_parser("cctv", help="check cameras and NVRs once (the API does this every few minutes)")
     sub.add_parser("cctv-recording", help="check what the NVRs record, once (the API does this every recording_minutes)")
-    mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the switch)")
+    mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the Emails switches)")
     mt.add_argument("--to", required=True)
     s = sub.add_parser("serve", help="HTTPS API for the hub page")
     s.add_argument("--dev-http", action="store_true", help="local testing only: plain HTTP on 127.0.0.1")
@@ -179,8 +179,8 @@ def main(argv=None):
                   f"{len(cc['viewers'])} viewer emails, every {cc['poll_minutes']} min")
             print(f"  {'found  ' if os.path.exists(sa) else 'MISSING'} {sa} (service account key for the CCTV sheet)")
             print(f"  CCTV emails: from {cc['mail_from']} via {cc['smtp_host']}:{cc['smtp_port']} "
-                  f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); switch and "
-                  f"recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
+                  f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); per-entity Emails "
+                  f"column (Off / Test / On) and recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
             missing += not os.path.exists(sa)
             if cc["recording_check"]:
                 try:
@@ -193,7 +193,7 @@ def main(argv=None):
             else:
                 print("  CCTV recording check: off")
             if not cc["email_team"]:
-                print("  WARNING: cctv.email_team is empty; Test mode sends nothing, and system-problem emails and "
+                print("  WARNING: cctv.email_team is empty; entities in Test get nothing, and system-problem emails and "
                       "the team copy of urgent emails go to nobody. Add email_team = [\"...\"] under [cctv].")
         elif cc["enabled"]:
             print(f"  CCTV: SolarWinds {cc['solarwinds_host']}:{cc['solarwinds_port']}, {len(cc['viewers'])} viewer emails, "
@@ -221,8 +221,8 @@ def _cctv_mail_test(cfg, to):
         ("p", "This is a test from the CCTV monitoring collector. Sent via "
               f"{cc['smtp_host']}:{cc['smtp_port']} as {cc['mail_from']}"
               + (f" (login {cc['smtp_username']})" if cc["smtp_username"] else " (relay, no login)")
-              + ". If you can read this, the mail settings work. The CCTV email switch is in the sheet's "
-              + cc["email_config_tab"] + " tab. The table below is a SAMPLE of the layout, not real devices."),
+              + ". If you can read this, the mail settings work. Each entity's Off / Test / On switch is its Emails "
+              "column in the sheet's " + cc["email_config_tab"] + " tab. The table below is a SAMPLE of the layout, not real devices."),
         ("table", "Sample", [({"kind": "nvr", "ip": "192.0.2.1", "name": "SAMPLE Server room NVR"}, "DOWN",
                               "16 Nov 2026, 10:05 IST (25 min)"),
                              ({"kind": "camera", "ip": "192.0.2.15", "name": "SAMPLE Main gate camera",

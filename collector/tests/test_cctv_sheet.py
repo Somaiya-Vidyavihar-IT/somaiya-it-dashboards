@@ -15,7 +15,7 @@ from netmon.store import Store
 NOW = datetime(2026, 11, 13, 6, 0, tzinfo=timezone.utc)
 SHEET_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789"
 TABS = ["Lab", "Hall", "Email Config", "Notes"]
-EMAIL_ROWS = [["Emails", "Off"], [], ["Institute Name", "IT SPOC"], ["Lab", "spoc@somaiya.edu"], ["Hall", "hall@somaiya.edu"]]
+EMAIL_ROWS = [[], [], ["Institute Name", "IT SPOC", "Emails"], ["Lab", "spoc@somaiya.edu", "Off"], ["Hall", "hall@somaiya.edu", "Off"]]
 
 SIMPLE = [["Location", "Device Type", "IP"],
           ["Lab block - Dahua Non Poe", "NVR", "192.0.2.10"],
@@ -190,7 +190,7 @@ class Collect(unittest.TestCase):
         self.assertEqual(snap["nodesRead"], 4)
 
     def test_monitor_column_switches_tabs_without_a_restart(self):
-        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "No", "h@somaiya.edu"]]
+        rows = [[], ["Institute Name", "Monitor", "IT SPOC", "Emails"], ["Lab", "Yes", "a@somaiya.edu", "Off"], ["Hall", "No", "h@somaiya.edu", "Off"]]
         snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
                                         email_reader=lambda: rows, lister=lambda: ["Lab", "Hall"])
         self.assertEqual((snap["rules"]["sheetTabs"], snap["rules"]["tabsFrom"], snap["nodesRead"]), (["Lab"], "email-config", 4))
@@ -223,7 +223,7 @@ class Collect(unittest.TestCase):
 
     def test_monitor_column_renamed_after_use_is_reported(self):
         self.cfg["cctv"]["sheet_tabs"] = ["Hall"]
-        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "Yes", "h@somaiya.edu"]]
+        rows = [[], ["Institute Name", "Monitor", "IT SPOC", "Emails"], ["Lab", "Yes", "a@somaiya.edu", "Off"], ["Hall", "Yes", "h@somaiya.edu", "Off"]]
         snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
                                         email_reader=lambda: rows, lister=lambda: TABS)
         self.assertEqual((snap["rules"]["sheetTabs"], snap["rules"]["tabsFrom"]), (["Lab", "Hall"], "email-config"))
@@ -263,6 +263,15 @@ class Collect(unittest.TestCase):
             self.assertEqual(snap["rules"]["tabsFrom"], "config")
             self.assertFalse([p for p in snap["sheetProblems"] if "Monitor column" in p["issue"]])
 
+    def test_per_entity_emails_column_and_old_switch_row(self):
+        rows = [["Emails", "On"], ["Institute Name", "IT SPOC", "Emails"], ["Lab", "a@somaiya.edu", "On"], ["Hall", "h@somaiya.edu", ""]]
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
+                                        email_reader=lambda: rows, lister=lambda: TABS)
+        self.assertEqual(snap["emailConfig"]["modes"], {"Lab": "on", "Hall": "test"})
+        old = [p for p in snap["sheetProblems"] if p["tab"] == "Email Config"]
+        self.assertEqual([(p["row"], p["issue"]) for p in old],
+                         [(1, "the A1 Emails switch is no longer used; each entity's Emails column decides; delete this row")])
+
     def legacy_cache(self, read_at):
         """The cache as written before the Monitor column existed: no configTabs, tabsFrom or tabProblems."""
         self.store.write({"sheetId": SHEET_ID, "tabs": ["Lab", "Hall"], "readAt": read_at,
@@ -295,7 +304,7 @@ class Collect(unittest.TestCase):
         self.assertEqual((self.reads, snap["nodesRead"], snap["rules"]["tabsFrom"], snap["sheetError"]), (0, 6, "config", None))
 
     def test_unreadable_email_config_keeps_the_previous_list(self):
-        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "No", "h@somaiya.edu"]]
+        rows = [[], ["Institute Name", "Monitor", "IT SPOC", "Emails"], ["Lab", "Yes", "a@somaiya.edu", "Off"], ["Hall", "No", "h@somaiya.edu", "Off"]]
         sheet = cctv_sheet.load_sheet(self.cfg, self.store, NOW, reader=self.reader, email_reader=lambda: rows, lister=lambda: TABS)
         self.assertEqual((sheet["tabs"], sheet["tabsFrom"]), (["Lab"], "email-config"))
 
@@ -308,7 +317,7 @@ class Collect(unittest.TestCase):
         self.assertIn("Cannot reach Google", sheet["emailError"])
 
     def test_failed_tab_read_keeps_the_cached_list(self):
-        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"], ["Lab", "Yes", "a@somaiya.edu"], ["Hall", "No", "h@somaiya.edu"]]
+        rows = [[], ["Institute Name", "Monitor", "IT SPOC", "Emails"], ["Lab", "Yes", "a@somaiya.edu", "Off"], ["Hall", "No", "h@somaiya.edu", "Off"]]
         cctv_sheet.load_sheet(self.cfg, self.store, NOW, reader=self.reader, email_reader=lambda: rows, lister=lambda: TABS)
         rows[3][1] = "Yes"
 

@@ -1,4 +1,4 @@
-"""CCTV emails: the Email Config tab, the switch, each rule, recipients, test mode, outbox and limits.
+"""CCTV emails: the Email Config tab, the per-entity Emails switch, each rule, recipients, test mode, outbox and limits.
 
 All names and addresses are invented; no mail server is contacted (a fake sender records the messages).
 """
@@ -12,10 +12,20 @@ from netmon.store import Store
 
 T0 = datetime(2026, 11, 14, 4, 0, tzinfo=timezone.utc)  # 09:30 IST
 SHEET_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789"
-EMAIL_ROWS = [["Emails", "On"], [],
-              ["Institute Name", "IT SPOC", "CC", "CC", "Escalation"],
-              ["Lab", "spoc@somaiya.edu", "cc1@somaiya.edu", "partner@example.com", "head@somaiya.edu"],
-              ["Hall", "hall@somaiya.edu"]]
+OLD_SWITCH = "the A1 Emails switch is no longer used; each entity's Emails column decides; delete this row"
+
+
+def email_rows(lab="On", hall="On", gym=None):
+    """The Email Config tab with one Emails cell per entity (gym: add a Gym row with that Emails value)."""
+    rows = [["Institute Name", "IT SPOC", "CC", "CC", "Escalation", "Emails"],
+            ["Lab", "spoc@somaiya.edu", "cc1@somaiya.edu", "partner@example.com", "head@somaiya.edu", lab],
+            ["Hall", "hall@somaiya.edu", "", "", "", hall]]
+    if gym is not None:
+        rows.append(["Gym", "gym@somaiya.edu", "", "", "", gym])
+    return rows
+
+
+EMAIL_ROWS = email_rows()
 
 
 def make_cfg(data_dir, **extra):
@@ -92,12 +102,13 @@ class Base(unittest.TestCase):
 
 
 class EmailConfigTab(unittest.TestCase):
-    def test_layout_switch_and_problems(self):
-        rows = [["Emails", " test "], [], ["Institute Name", "IT SPOC", "CC", "CC", "Escalation", ""],
-                ["Lab", "A@Somaiya.edu", "b@somaiya.edu", "two@x.com, three@x.com", "head@somaiya.edu", "orphan@x.com"],
-                ["Lab", "dup@somaiya.edu"], ["Hall", "", "cc@somaiya.edu"]]
+    def test_layout_modes_and_problems(self):
+        rows = [[], [], ["Institute Name", "IT SPOC", "CC", "CC", "Escalation", "Emails", ""],
+                ["Lab", "A@Somaiya.edu", "b@somaiya.edu", "two@x.com, three@x.com", "head@somaiya.edu", " test ", "orphan@x.com"],
+                ["Lab", "dup@somaiya.edu", "", "", "", "On"], ["Hall", "", "cc@somaiya.edu"]]
         out = cctv_mail.parse_email_config(rows, "Email Config", None, ["Lab", "Hall", "Gym"])
-        self.assertEqual(out["mode"], "test")
+        self.assertEqual(out["modes"], {"Lab": "test", "Hall": "test"}, "the ignored second Lab row changes nothing")
+        self.assertNotIn("mode", out, "no global switch any more")
         self.assertEqual(out["sites"]["Lab"], {"to": ["a@somaiya.edu"], "cc": ["b@somaiya.edu"], "escalation": ["head@somaiya.edu"]})
         issues = [p["issue"] for p in out["problems"]]
         self.assertIn("not one valid email address (one address per cell)", issues)
@@ -107,22 +118,60 @@ class EmailConfigTab(unittest.TestCase):
         self.assertTrue(any(i.startswith("Gym is monitored") for i in issues))
 
     def test_vendor_and_svv_spoc_columns(self):
-        rows = [["Emails", "On"], ["Institute Name", "IT SPOC", "Vendor", "SVV IT SPOC", "Escalation 1", "escalation 2"],
-                ["VTI", "a@somaiya.edu", "v@example.com", "b@somaiya.edu", "e1@somaiya.edu", "e2@somaiya.edu"]]
+        rows = [["Institute Name", "IT SPOC", "Vendor", "SVV IT SPOC", "Escalation 1", "escalation 2", "Emails"],
+                ["VTI", "a@somaiya.edu", "v@example.com", "b@somaiya.edu", "e1@somaiya.edu", "e2@somaiya.edu", "On"]]
         out = cctv_mail.parse_email_config(rows, monitored=["VTI"])
         self.assertEqual(out["sites"]["VTI"], {"to": ["a@somaiya.edu", "b@somaiya.edu"], "cc": ["v@example.com"],
                                                "escalation": ["e1@somaiya.edu", "e2@somaiya.edu"]})
+        self.assertEqual(out["modes"], {"VTI": "on"})
         self.assertEqual(out["problems"], [])
 
-    def test_switch_defaults_to_off(self):
-        for rows in (None, [["Institute Name", "IT SPOC"]], [["Emails", "Yes"], ["Institute Name", "IT SPOC"]],
-                     [["Emails", ""], ["Institute Name", "IT SPOC"]]):
-            self.assertEqual(cctv_mail.parse_email_config(rows)["mode"], "off", rows)
+    def test_emails_column_values(self):
+        rows = [["Institute Name", "IT SPOC", "Emails"], ["A", "a@somaiya.edu", " ON "], ["B", "b@somaiya.edu", "off"],
+                ["C", "c@somaiya.edu", "Test"], ["D", "d@somaiya.edu", ""], ["E", "e@somaiya.edu"],
+                ["F", "f@somaiya.edu", "Yes"]]
+        out = cctv_mail.parse_email_config(rows)
+        self.assertEqual(out["modes"], {"A": "on", "B": "off", "C": "test", "D": "test", "E": "test", "F": "test"})
+        issues = [(p["row"], p["issue"], p["text"]) for p in out["problems"]]
+        self.assertEqual(issues, [(7, "Emails must be Off, Test or On (treated as Test)", "Yes")])
+        self.assertEqual([out["sites"][s]["to"] for s in "AF"], [["a@somaiya.edu"], ["f@somaiya.edu"]],
+                         "the Emails cell is not an address")
+
+    def test_emails_header_variants(self):
+        for head in ("Emails", " EMAILS ", "Email switch", "Emails  switch", "email alerts"):
+            out = cctv_mail.parse_email_config([["Institute Name", "IT SPOC", head], ["Lab", "a@somaiya.edu", "Off"]])
+            self.assertEqual((out["modes"], out["sites"]["Lab"]["to"], out["problems"]), ({"Lab": "off"}, ["a@somaiya.edu"], []), head)
+
+    def test_header_emails_is_not_an_address_column(self):
+        out = cctv_mail.parse_email_config([["Institute Name", "Emails", "Email", "To"],
+                                            ["Lab", "On", "a@somaiya.edu", "b@somaiya.edu"]])
+        self.assertEqual((out["modes"], out["sites"]["Lab"]["to"], out["problems"]),
+                         ({"Lab": "on"}, ["a@somaiya.edu", "b@somaiya.edu"], []))
+        out = cctv_mail.parse_email_config([["Institute Name", "Emails"], ["Lab", "a@somaiya.edu"]])
+        self.assertEqual(out["sites"]["Lab"]["to"], [], "an address in the Emails column is not a recipient")
+        self.assertEqual(out["modes"], {"Lab": "test"})
+
+    def test_no_emails_column_means_test(self):
+        out = cctv_mail.parse_email_config([["Institute Name", "IT SPOC"], ["Lab", "a@somaiya.edu"], ["Hall", "h@somaiya.edu"]])
+        self.assertEqual((out["modes"], out["problems"]), ({"Lab": "test", "Hall": "test"}, []))
+
+    def test_old_a1_switch_row_is_ignored_and_reported(self):
+        for value in ("On", "Off", "Test", ""):
+            rows = [["Emails", value], [], ["Institute Name", "IT SPOC", "Emails"], ["Lab", "a@somaiya.edu", "Off"],
+                    ["Hall", "h@somaiya.edu"]]
+            out = cctv_mail.parse_email_config(rows)
+            self.assertEqual(out["modes"], {"Lab": "off", "Hall": "test"}, value)
+            self.assertEqual([(p["row"], p["issue"]) for p in out["problems"]], [(1, OLD_SWITCH)], value)
+
+    def test_unreadable_tab_is_off(self):
+        out = cctv_mail.parse_email_config(None)
+        self.assertEqual((out["modes"], out["defaultMode"]), ({}, "off"))
+        self.assertEqual(cctv_mail.parse_email_config([["Institute Name"]])["defaultMode"], "test")
 
     def test_monitor_column(self):
-        rows = [["Emails", "Off"], ["Institute Name", "Monitor", "IT SPOC"],
-                ["Lab", " YES ", "a@somaiya.edu"], ["Hall", "no", "h@somaiya.edu"], ["Gym", "", "g@somaiya.edu"],
-                ["Pool", "maybe", "p@somaiya.edu"], ["Lab", "No", "dup@somaiya.edu"]]
+        rows = [[], ["Institute Name", "Monitor", "IT SPOC", "Emails"],
+                ["Lab", " YES ", "a@somaiya.edu", "Off"], ["Hall", "no", "h@somaiya.edu", "Off"], ["Gym", "", "g@somaiya.edu", "Off"],
+                ["Pool", "maybe", "p@somaiya.edu", "Off"], ["Lab", "No", "dup@somaiya.edu", "Off"]]
         out = cctv_mail.parse_email_config(rows)
         self.assertEqual((out["monitorColumn"], out["monitor"]), (True, ["Lab"]))
         self.assertEqual(out["sites"]["Lab"]["to"], ["a@somaiya.edu"], "the Monitor cell is not an address")
@@ -132,12 +181,12 @@ class EmailConfigTab(unittest.TestCase):
         self.assertTrue(any("listed twice" in i for _, i, _ in issues), "second Lab row (No) is ignored")
 
     def test_no_monitor_column(self):
-        out = cctv_mail.parse_email_config([["Emails", "On"], ["Institute Name", "IT SPOC"], ["Lab", "a@somaiya.edu"]])
+        out = cctv_mail.parse_email_config([[], ["Institute Name", "IT SPOC"], ["Lab", "a@somaiya.edu"]])
         self.assertEqual((out["monitorColumn"], out["monitor"]), (False, []))
         self.assertEqual((cctv_mail.parse_email_config(None)["monitorColumn"], cctv_mail.parse_email_config(None)["monitor"]), (False, []))
 
     def test_monitor_header_is_narrow(self):
-        rows = [["Emails", "Off"], ["Institute Name", "Monitoring SPOC", "IT SPOC"], ["Lab", "mon@somaiya.edu", "a@somaiya.edu"]]
+        rows = [[], ["Institute Name", "Monitoring SPOC", "IT SPOC"], ["Lab", "mon@somaiya.edu", "a@somaiya.edu"]]
         out = cctv_mail.parse_email_config(rows)
         self.assertFalse(out["monitorColumn"], "an address column whose header starts with Monitor is not the Monitor column")
         self.assertEqual(out["sites"]["Lab"]["to"], ["mon@somaiya.edu", "a@somaiya.edu"])
@@ -149,7 +198,7 @@ class EmailConfigTab(unittest.TestCase):
             self.assertFalse(cctv_mail.parse_email_config([["Institute Name", head]])["monitorColumn"], head)
 
     def test_recording_hours_column(self):
-        rows = [["Emails", "Test"], ["Institute Name", "IT SPOC", "Recording hours"],
+        rows = [[], ["Institute Name", "IT SPOC", "Recording hours"],
                 ["Lab", "a@somaiya.edu", "Mon-Sat 10:30-17:10"], ["Hall", "h@somaiya.edu", "24x7"],
                 ["Gym", "g@somaiya.edu", ""], ["Pool", "p@somaiya.edu", "office time"], ["Yard", "y@somaiya.edu", "22:00-06:00"]]
         out = cctv_mail.parse_email_config(rows)
@@ -270,7 +319,7 @@ class Rules(Base):
 
 class SwitchAndDelivery(Base):
     def test_test_mode_goes_only_to_the_team(self):
-        rows = [["Emails", "Test"]] + EMAIL_ROWS[1:]
+        rows = email_rows("Test", "Test")
         self.round(T0, rows)
         t = T0 + timedelta(minutes=5)
         self.world.set_down("192.0.2.1", t)
@@ -282,13 +331,16 @@ class SwitchAndDelivery(Base):
         self.assertIn("To: spoc@somaiya.edu", text(m))
 
     def test_off_sends_nothing_and_does_not_flood_when_switched_on(self):
-        off = [["Emails", "Off"]] + EMAIL_ROWS[1:]
+        off = email_rows("Off", "Off")
         self.round(T0, off)
         t = T0 + timedelta(minutes=5)
         self.world.set_down("192.0.2.1", t)
         self.world.set_down("192.0.2.1", t)
         status = self.round(t, off)
-        self.assertEqual((self.sent, status["mode"]), ([], "off"))
+        self.assertEqual((self.sent, status["modes"], status["counts"]),
+                         ([], {"Lab": "off", "Hall": "off"}, {"live": 0, "test": 0, "off": 2}))
+        self.assertNotIn("mode", status)
+        self.assertNotIn("switch", status)
         self.round(t + timedelta(minutes=5))  # switched On: that NVR outage was already handled while Off
         self.assertEqual(self.sent, [])
 
@@ -328,13 +380,123 @@ class SwitchAndDelivery(Base):
         self.assertIsNone(self.sent[0]["Bcc"])
 
     def test_failure_mail_after_an_hour_once_a_day(self):
-        self.round(T0, [["Emails", "Test"]] + EMAIL_ROWS[1:])
+        self.round(T0, email_rows("Off", "Test"))
         for minutes in (5, 30, 70, 90):
             cctv_mail.on_failure(self.cfg, self.store, "SheetError: Cannot reach Google", now=T0 + timedelta(minutes=minutes),
                                  send=self.send)
         self.assertEqual(self.kinds(), ["system"])
-        self.assertIn("stopped checking", self.sent[0]["Subject"])
+        self.assertEqual(self.sent[0]["Subject"], "[CCTV] Monitoring has stopped checking", "system mail: no [TEST]")
         self.assertEqual(self.sent[0]["To"], "net@somaiya.edu")
+        self.assertNotIn("TEST MODE", text(self.sent[0]))
+
+    def test_no_failure_mail_when_every_entity_is_off(self):
+        self.round(T0, email_rows("Off", "Off"))
+        for minutes in (5, 70, 90):
+            cctv_mail.on_failure(self.cfg, self.store, "SheetError: Cannot reach Google", now=T0 + timedelta(minutes=minutes),
+                                 send=self.send)
+        self.assertEqual(self.sent, [])
+
+    def test_failure_mail_with_a_state_file_from_the_old_collector(self):
+        self.store.write({"mode": "test", "outbox": []}, *cctv_mail.STATE_FILE)  # written before per-entity emails
+        for minutes in (5, 70):
+            cctv_mail.on_failure(self.cfg, self.store, "boom", now=T0 + timedelta(minutes=minutes), send=self.send)
+        self.assertEqual(self.kinds(), ["system"])
+
+
+class PerEntity(Base):
+    """One Emails switch per entity: Lab On, Hall Test, Gym Off in the same round."""
+
+    def setUp(self):
+        super().setUp()
+        self.world.devs["203.0.113.1"] = dev("203.0.113.1", "nvr", tab="Gym", name="Gym NVR")
+        self.world.devs["203.0.113.2"] = dev("203.0.113.2", tab="Gym", nvr="Gym NVR (203.0.113.1)")
+        self.nvrs = ("192.0.2.1", "198.51.100.1", "203.0.113.1")
+
+    def nvrs_down(self, t):
+        for ip in self.nvrs:
+            self.world.set_down(ip, t)
+            self.world.set_down(ip, t)
+
+    def test_each_entity_follows_its_own_switch(self):
+        rows = email_rows("On", "Test", gym="Off")
+        self.round(T0, rows)
+        t = T0 + timedelta(minutes=5)
+        self.nvrs_down(t)
+        status = self.round(t, rows)
+        by_subject = {m["Subject"]: m for m in self.sent}
+        self.assertEqual(sorted(by_subject), ["[CCTV] Lab: NVR down - Lab NVR (192.0.2.1)",
+                                              "[TEST] [CCTV] Hall: NVR down - Hall NVR (198.51.100.1)"], "Gym (Off) gets nothing")
+        lab = by_subject["[CCTV] Lab: NVR down - Lab NVR (192.0.2.1)"]
+        self.assertEqual((lab["To"], lab["Cc"]), ("spoc@somaiya.edu", "cc1@somaiya.edu, partner@example.com, net@somaiya.edu"))
+        self.assertNotIn("TEST MODE", text(lab))
+        hall = by_subject["[TEST] [CCTV] Hall: NVR down - Hall NVR (198.51.100.1)"]
+        self.assertEqual((hall["To"], hall["Cc"]), ("net@somaiya.edu", None))
+        self.assertIn("To: hall@somaiya.edu", text(hall))
+        self.assertEqual((status["modes"], status["counts"]),
+                         ({"Lab": "on", "Hall": "test", "Gym": "off"}, {"live": 1, "test": 1, "off": 1}))
+        self.assertEqual(status["sites"]["Gym"], {"to": 1, "cc": 0, "escalation": 0})
+        # The Gym outage was consumed while Off: switching Gym On later does not mail it.
+        self.round(t + timedelta(minutes=5), email_rows("On", "Test", gym="On"))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_switching_an_entity_off_drops_only_its_waiting_mail(self):
+        rows = email_rows("Test", "Off", gym="Test")
+        self.round(T0, rows)
+        self.fail = True
+        t = T0 + timedelta(minutes=5)
+        self.nvrs_down(t)
+        self.assertEqual(self.round(t, rows)["waiting"], 2)
+        self.fail = False
+        status = self.round(t + timedelta(minutes=5), email_rows("Test", "Off", gym="Off"))
+        self.assertEqual(([m["Subject"] for m in self.sent], status["waiting"]),
+                         (["[TEST] [CCTV] Lab: NVR down - Lab NVR (192.0.2.1)"], 0))
+
+    def daily(self, rows, now):
+        self.round(now, rows)
+        return self.round(now + timedelta(hours=23, minutes=35), rows)
+
+    def test_system_mail_goes_to_the_team_without_test_banner(self):
+        rows = [["Emails", "Test"]] + email_rows("Test", "Off", gym="Off")   # the old A1 row: a sheet problem
+        self.daily(rows, T0)
+        sysm = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
+        self.assertEqual(len(sysm), 1)
+        self.assertEqual((sysm[0]["Subject"], sysm[0]["To"], sysm[0]["Cc"]),
+                         ("[CCTV] Monitoring problems to fix", "net@somaiya.edu", None))
+        self.assertNotIn("TEST MODE", text(sysm[0]))
+        self.assertIn(OLD_SWITCH, text(sysm[0]))
+
+    def test_system_mail_suppressed_only_when_every_entity_is_off(self):
+        rows = [["Emails", "On"]] + email_rows("Off", "Off", gym="Off")
+        self.daily(rows, T0)
+        self.assertEqual(self.sent, [])
+
+    def test_waiting_system_mail_dropped_when_every_entity_is_off(self):
+        rows = [["Emails", "On"]] + email_rows("Test", "Off", gym="Off")
+        self.round(T0, rows)
+        self.fail = True
+        self.assertEqual(self.round(T0 + timedelta(hours=23, minutes=35), rows)["waiting"], 1)
+        self.fail = False
+        off = [["Emails", "On"]] + email_rows("Off", "Off", gym="Off")
+        status = self.round(T0 + timedelta(hours=23, minutes=40), off)
+        self.assertEqual((self.sent, status["waiting"]), ([], 0))
+        self.fail = True
+        self.round(T0 + timedelta(days=1, hours=23, minutes=35), rows)
+        self.fail = False
+        self.round(T0 + timedelta(days=1, hours=23, minutes=40), [["Emails", "On"]] + email_rows("Off", "Off", gym="Test"))
+        self.assertEqual(self.kinds(), ["system"], "kept while one entity is Test")
+
+    def test_test_to_on_does_not_resend_an_escalation(self):
+        test = email_rows("Test", "Test", gym="Test")
+        self.round(T0, test)
+        t = T0 + timedelta(minutes=5)
+        self.world.set_down("192.0.2.13", t)
+        self.round(t, test)
+        self.round(t + timedelta(hours=49), test)
+        esc = [m for m in self.sent if m["X-Netmon-Kind"] == "escalation-48h"]
+        self.assertEqual(len(esc), 1)
+        self.assertTrue(esc[0]["Subject"].startswith("[TEST] "))
+        self.round(t + timedelta(hours=50), email_rows("On", "Test", gym="Test"))
+        self.assertEqual(self.kinds().count("escalation-48h"), 1, "not sent again to the real recipients")
 
 
 class Layout(Base):
@@ -358,7 +520,7 @@ class Layout(Base):
 
     def test_sheet_text_is_escaped_and_test_banner_shown(self):
         self.world.devs["192.0.2.12"]["name"] = "Gate <script>alert(1)</script> & lobby"
-        rows = [["Emails", "Test"]] + EMAIL_ROWS[1:]
+        rows = email_rows("Test", "Test")
         self.round(T0, rows)
         self.world.set_down("192.0.2.12", T0 + timedelta(hours=1))
         self.round(T0 + timedelta(hours=1), rows)
@@ -391,7 +553,9 @@ class PollIntegration(Base):
             cs.collect_sheet = real
         self.assertTrue(st["ok"])
         email = self.store.read("cctv.json")["email"]
-        self.assertEqual((email["mode"], email["sites"]["Lab"]), ("on", {"to": 1, "cc": 2, "escalation": 1}))
+        self.assertEqual((email["modes"], email["counts"], email["sites"]["Lab"]),
+                         ({"Lab": "on", "Hall": "on"}, {"live": 2, "test": 0, "off": 0}, {"to": 1, "cc": 2, "escalation": 1}))
+        self.assertNotIn("mode", email)
         self.assertIsNotNone(orig)
 
 

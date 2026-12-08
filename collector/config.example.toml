@@ -84,8 +84,8 @@ tcp_ports = [80, 554]                     # used when check = "tcp"
 check_timeout_ms = 1000
 check_tries = 2                           # down only after this many failed attempts in one round
 check_workers = 64
-# Emails (sheet mode). The switch (A1 "Emails", B1 Off / Test / On) and the recipients per site
-# (Institute Name | IT SPOC | CC | Escalation, one address per cell) are in this tab of the same sheet.
+# Emails (sheet mode). One switch per entity (its Emails column: Off / Test / On; blank = Test) and the
+# recipients (Institute Name | Emails | IT SPOC | CC | Escalation, one address per cell) are in this tab of the same sheet.
 email_config_tab = "Email Config"
 mail_from = "itsurveillance@somaiya.edu"
 mail_from_name = "Somaiya CCTV Monitoring"
