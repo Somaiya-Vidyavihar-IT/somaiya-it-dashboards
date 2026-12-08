@@ -118,6 +118,7 @@ def parse_hours(text):
 MODE_HEADERS = ("emails", "email switch", "emails switch", "email alerts")
 OLD_SWITCH = "the A1 Emails switch is no longer used; each entity's Emails column decides; delete this row"
 BAD_MODE = "Emails must be Off, Test or On (treated as Test)"
+DISAGREE = "two Emails switch columns disagree (treated as Test)"
 
 
 def _role(header):
@@ -172,11 +173,13 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
             continue
         rec = {"to": [], "cc": [], "escalation": []}
         mode = "test"  # blank cell or no Emails column
+        switches = []  # every non-blank Emails cell of the row (there may be more than one switch column)
         for j, cell in enumerate(cells[1:], start=1):
             if not cell:
                 continue
             role = _role(heads[j]) if j < len(heads) else None
             if role == "mode":
+                switches.append(cell.lower())
                 if cell.lower() in MODES:
                     mode = cell.lower()
                 else:
@@ -205,6 +208,9 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
                 continue
             if cell.lower() not in rec[role]:
                 rec[role].append(cell.lower())
+        if len(set(switches)) > 1:
+            prob(i, DISAGREE, " / ".join(switches))
+            mode = "test"
         out["sites"][site] = rec
         out["modes"][site] = mode
     if heads is None:
@@ -332,9 +338,25 @@ def mode_of(email_cfg, site):
 
 def entities_active(email_cfg, monitored):
     """True when some entity is Test or On, so system emails go out. Counts the monitored entities, or every
-    Email Config row while nothing is monitored."""
+    Email Config row while nothing is monitored. With no entity at all the team still gets system emails, unless
+    the Email Config tab could not be read (Off)."""
     sites = list(monitored) or list(email_cfg.get("modes") or {})
+    if not sites:
+        return (email_cfg.get("defaultMode") or "off") != "off"
     return any(mode_of(email_cfg, s) != "off" for s in sites)
+
+
+def _keep_waiting(email_cfg, item, system_on):
+    """Whether a message still in the outbox may go out now. System messages follow system_on. An entity message
+    goes only while its entity's switch still allows what it was written for: an On message (real recipients)
+    only while the entity is On, a Test message (team only) while it is Test or On. A row that no longer exists
+    counts as Off. Messages queued by the collector before per-entity switches carry no mode: [TEST] subjects are
+    Test, the rest On."""
+    if item.get("kind") == "system" or not item.get("site"):
+        return system_on
+    made = item.get("mode") or ("test" if str(item.get("subject", "")).startswith("[TEST] ") else "on")
+    now = (email_cfg.get("modes") or {}).get(item["site"], "off")
+    return now == "on" if made == "on" else now != "off"
 
 
 class Mailer:
@@ -384,7 +406,7 @@ class Mailer:
             to, cc, subject = list(self.team), [], "[TEST] " + subject
         greeting = "Dear IT Network Team," if kind == "system" else f"Dear {site} IT Team,"
         self.messages.append({"id": make_msgid(domain=self.cc["mail_from"].split("@")[-1]), "kind": kind, "site": site,
-                              "subject": _clean_subject(subject),
+                              "mode": mode, "subject": _clean_subject(subject),
                               "body": render_text(greeting, sections, banner) + _footer_text(self.cc),
                               "html": render_html(self.cc, greeting, sections, banner),
                               "to": to, "cc": cc, "created": _iso(self.now)})
@@ -448,7 +470,7 @@ def process(cfg, store, snap, now=None, send=None):
         if down:
             if d["kind"] == "nvr" and not prev["nvrMailed"] and d.get("failedChecks", 1) >= cc["nvr_down_checks"]:
                 nvr_down.append(d)
-                prev["nvrMailed"] = prev["alerted"] = True
+                prev["nvrMailed"] = True  # consumed; "alerted" (a back-up mail is due later) only once mailed
             hours = d.get("downHours") or 0
             if hours >= esc_hours and "48h" not in prev["esc"]:
                 esc["escalation-48h"][d["tab"]].append(d)
@@ -462,11 +484,12 @@ def process(cfg, store, snap, now=None, send=None):
 
     for d in nvr_down:
         cams = [c for c in by_site[d["tab"]] if c.get("nvr") and c["nvr"].endswith(f"({d['ip']})")]
-        m.add(d["tab"], "nvr-down", f"[CCTV] {d['tab']}: NVR down - {d['name']} ({d['ip']})", [
-            ("p", f"The following NVR at {d['tab']} is currently down ({d.get('failedChecks')} checks in a row). "
-                  f"Cameras recording to it are probably not being recorded ({len(cams)} listed under it in the sheet). "
-                  "Please check its power, network cable and switch port."),
-            ("table", None, [(d, "DOWN", _since(d, ""))], "Down Since")])
+        if m.add(d["tab"], "nvr-down", f"[CCTV] {d['tab']}: NVR down - {d['name']} ({d['ip']})", [
+                ("p", f"The following NVR at {d['tab']} is currently down ({d.get('failedChecks')} checks in a row). "
+                      f"Cameras recording to it are probably not being recorded ({len(cams)} listed under it in the sheet). "
+                      "Please check its power, network cable and switch port."),
+                ("table", None, [(d, "DOWN", _since(d, ""))], "Down Since")]):
+            st["devices"][d["ip"]]["alerted"] = True  # the team (Test) or the entity (On) was told: "back up" follows
     for d, hours in nvr_up:
         m.add(d["tab"], "nvr-up", f"[CCTV] {d['tab']}: NVR back up after {duration(hours)} - {d['name']}", [
             ("p", f"The following NVR at {d['tab']} answers again, after {duration(hours)} down. No action is needed."),
@@ -477,12 +500,13 @@ def process(cfg, store, snap, now=None, send=None):
         total = sum(1 for d in by_site[site] if d["kind"] == "camera")
         need = min(cc["mass_down_min"], max(2, math.ceil(cc["mass_down_fraction"] * total)))
         if cams and len(cams) >= need and site not in st["mass"]:
-            st["mass"][site] = {"since": _iso(now), "ips": [d["ip"] for d in cams]}
-            m.add(site, "mass-down", f"[CCTV] {site}: {len(cams)} cameras down at once", [
-                ("p", f"{len(cams)} of {total} cameras at {site} stopped answering at {ist(_iso(now))}. When many go down "
-                      "together it is usually a network switch, power or uplink fault rather than the cameras. "
-                      "Please take necessary action to resolve the issue."),
-                ("table", None, [(d, "DOWN", _since(d, "")) for d in cams], "Down Since")])
+            if m.add(site, "mass-down", f"[CCTV] {site}: {len(cams)} cameras down at once", [
+                    ("p", f"{len(cams)} of {total} cameras at {site} stopped answering at {ist(_iso(now))}. When many go down "
+                          "together it is usually a network switch, power or uplink fault rather than the cameras. "
+                          "Please take necessary action to resolve the issue."),
+                    ("table", None, [(d, "DOWN", _since(d, "")) for d in cams], "Down Since")]):
+                # Remembered only once mailed, so an outage never announced (entity Off) gets no "back up" mail.
+                st["mass"][site] = {"since": _iso(now), "ips": [d["ip"] for d in cams]}
     by_ip = {d["ip"]: d for d in devs}
     for site in [s for s in st["mass"] if s not in by_site]:  # site no longer monitored: no "back up" mail
         del st["mass"][site]
@@ -514,10 +538,9 @@ def process(cfg, store, snap, now=None, send=None):
     _daily(cc, st, m, by_site, now, email_cfg, snap)
     st["messagesQueued"] = len(m.messages)
     st["outbox"] = [x for x in st["outbox"] if _utc(x["created"]) > now - timedelta(hours=OUTBOX_HOURS)] + m.messages
-    # Off means nothing goes out for that entity, including anything of it still waiting; system emails wait
-    # unless every entity is Off.
-    st["outbox"] = [x for x in st["outbox"]
-                    if (active if x["kind"] == "system" else mode_of(email_cfg, x.get("site")) != "off")]
+    # What is still waiting goes out only if the entity's switch still allows it (see _keep_waiting): Off drops
+    # everything of that entity, On -> Test drops its real-recipient mails; system emails wait unless every entity is Off.
+    st["outbox"] = [x for x in st["outbox"] if _keep_waiting(email_cfg, x, active)]
     status = _flush(cfg, st, now, send)
     store.write(st, *STATE_FILE)
     modes = {s: mode_of(email_cfg, s) for s in sorted(set(email_cfg["sites"]) | set(monitored))}

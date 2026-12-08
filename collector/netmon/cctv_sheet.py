@@ -383,7 +383,9 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
     if not fresh or last is None or (now - last).total_seconds() >= cc["sheet_minutes"] * 60:
         try:
             email_tab = cc.get("email_config_tab") or ""
-            email_rows, email_error, email_cfg = cache.get("emailRows"), None, {"monitorColumn": False, "monitor": []}
+            # The last good Email Config rows, only of this sheet: another sheet's switches are never used.
+            email_rows = cache.get("emailRows") if same else None
+            email_error, email_cfg = None, {"monitorColumn": False, "monitor": []}
             if email_tab:
                 try:
                     email_rows = (email_reader or default_email_reader(cfg))()

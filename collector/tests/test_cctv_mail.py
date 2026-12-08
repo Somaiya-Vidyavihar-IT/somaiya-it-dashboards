@@ -151,6 +151,14 @@ class EmailConfigTab(unittest.TestCase):
         self.assertEqual(out["sites"]["Lab"]["to"], [], "an address in the Emails column is not a recipient")
         self.assertEqual(out["modes"], {"Lab": "test"})
 
+    def test_two_switch_columns_must_agree(self):
+        rows = [["Institute Name", "IT SPOC", "Emails", "Email alerts"], ["Lab", "a@somaiya.edu", "Off", "On"],
+                ["Hall", "h@somaiya.edu", "On", " on "], ["Gym", "g@somaiya.edu", "", "On"]]
+        out = cctv_mail.parse_email_config(rows)
+        self.assertEqual(out["modes"], {"Lab": "test", "Hall": "on", "Gym": "on"})
+        self.assertEqual([(p["row"], p["issue"]) for p in out["problems"]],
+                         [(2, "two Emails switch columns disagree (treated as Test)")])
+
     def test_no_emails_column_means_test(self):
         out = cctv_mail.parse_email_config([["Institute Name", "IT SPOC"], ["Lab", "a@somaiya.edu"], ["Hall", "h@somaiya.edu"]])
         self.assertEqual((out["modes"], out["problems"]), ({"Lab": "test", "Hall": "test"}, []))
@@ -497,6 +505,87 @@ class PerEntity(Base):
         self.assertTrue(esc[0]["Subject"].startswith("[TEST] "))
         self.round(t + timedelta(hours=50), email_rows("On", "Test", gym="Test"))
         self.assertEqual(self.kinds().count("escalation-48h"), 1, "not sent again to the real recipients")
+
+
+class WaitingMail(Base):
+    """Mail still waiting in the outbox follows the entity's switch when it is finally sent (fix round 1)."""
+
+    def queue_lab_nvr_down(self, rows):
+        self.round(T0, rows)
+        self.fail = True
+        t = T0 + timedelta(minutes=5)
+        self.world.set_down("192.0.2.1", t)
+        self.world.set_down("192.0.2.1", t)
+        self.assertEqual(self.round(t, rows)["waiting"], 1)
+        self.fail = False
+        return t + timedelta(minutes=5)
+
+    def test_waiting_mail_records_its_mode(self):
+        self.queue_lab_nvr_down(email_rows("On", "Test"))
+        self.assertEqual([x["mode"] for x in self.store.read(*cctv_mail.STATE_FILE)["outbox"]], ["on"])
+
+    def test_on_mail_waiting_is_dropped_when_the_entity_goes_to_test(self):
+        t = self.queue_lab_nvr_down(email_rows("On", "On"))
+        status = self.round(t, email_rows("Test", "On"))
+        self.assertEqual((self.sent, status["waiting"]), ([], 0), "never to the real recipients once the entity is Test")
+
+    def test_test_mail_waiting_is_still_sent_when_the_entity_goes_on(self):
+        t = self.queue_lab_nvr_down(email_rows("Test", "Test"))
+        self.round(t, email_rows("On", "Test"))
+        self.assertEqual([(m["Subject"][:7], m["To"]) for m in self.sent], [("[TEST] ", "net@somaiya.edu")])
+
+    def test_waiting_mail_of_a_renamed_or_deleted_row_is_dropped(self):
+        for rows in ([r if r[0] != "Lab" else ["Lab 2"] + r[1:] for r in email_rows("On", "On")],
+                     [r for r in email_rows("On", "On") if r[0] != "Lab"]):
+            self.tearDown()
+            self.setUp()
+            t = self.queue_lab_nvr_down(email_rows("On", "On"))
+            status = self.round(t, rows)
+            self.assertEqual((self.sent, status["waiting"]), ([], 0), rows)
+
+    def test_old_format_items_without_mode(self):
+        def item(site, subject, to, cc):
+            return {"id": f"<{site}@somaiya.edu>", "kind": "nvr-down", "site": site, "subject": subject, "body": "b",
+                    "to": to, "cc": cc, "created": "2026-11-14T03:55:00Z"}
+        self.store.write({"outbox": [item("Lab", "[TEST] [CCTV] Lab: NVR down", ["net@somaiya.edu"], []),
+                                     item("Hall", "[CCTV] Hall: NVR down", ["hall@somaiya.edu"], ["net@somaiya.edu"])],
+                          "devices": {}, "mode": "on"}, *cctv_mail.STATE_FILE)
+        self.round(T0, email_rows("Test", "Test"))
+        self.assertEqual([m["Subject"] for m in self.sent], ["[TEST] [CCTV] Lab: NVR down"],
+                         "an old item without [TEST] counts as On: dropped while Hall is Test")
+
+    def test_no_back_up_mail_for_an_outage_never_announced(self):
+        off = email_rows("Off", "Off")
+        self.round(T0, off)
+        t = T0 + timedelta(minutes=5)
+        self.world.set_down("192.0.2.1", t)
+        self.world.set_down("192.0.2.1", t)
+        for i in range(10, 15):
+            self.world.set_down(f"192.0.2.{i}", t)
+        self.round(t, off)
+        self.world.set_up("192.0.2.1")
+        for i in range(10, 15):
+            self.world.set_up(f"192.0.2.{i}")
+        self.round(t + timedelta(minutes=10))   # switched On
+        self.assertEqual(self.sent, [], "no 'back up' mail without an earlier 'down' mail")
+
+    def test_back_up_mail_after_a_test_down_mail(self):
+        rows = email_rows("Test", "Test")
+        self.round(T0, rows)
+        t = T0 + timedelta(minutes=5)
+        self.world.set_down("192.0.2.1", t)
+        self.world.set_down("192.0.2.1", t)
+        self.round(t, rows)
+        self.world.set_up("192.0.2.1")
+        self.round(t + timedelta(minutes=10))
+        self.assertEqual(self.kinds(), ["nvr-down", "nvr-up"], "the team got the down mail in Test")
+
+    def test_system_mail_with_no_entities_at_all(self):
+        self.world.devs = {}
+        rows = [["Emails", "On"], ["Institute Name", "IT SPOC"]]
+        self.round(T0, rows)
+        self.round(T0 + timedelta(hours=23, minutes=35), rows)
+        self.assertEqual([(m["X-Netmon-Kind"], m["To"]) for m in self.sent], [("system", "net@somaiya.edu")])
 
 
 class Layout(Base):

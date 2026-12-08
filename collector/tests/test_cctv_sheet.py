@@ -263,6 +263,19 @@ class Collect(unittest.TestCase):
             self.assertEqual(snap["rules"]["tabsFrom"], "config")
             self.assertFalse([p for p in snap["sheetProblems"] if "Monitor column" in p["issue"]])
 
+    def test_another_sheets_email_config_is_never_used(self):
+        on = [["Institute Name", "IT SPOC", "Emails"], ["Lab", "a@somaiya.edu", "On"], ["Hall", "h@somaiya.edu", "On"]]
+        cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
+                                 email_reader=lambda: on, lister=lambda: TABS)
+
+        def broken():
+            raise cctv_sheet.SheetError("Cannot reach Google")
+        self.cfg["cctv"]["sheet_id"] = SHEET_ID[::-1]   # a different sheet; its Email Config read fails
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=1), reader=self.reader,
+                                        probe=self.probe, email_reader=broken, lister=lambda: TABS)
+        self.assertEqual((snap["emailConfig"]["modes"], snap["emailConfig"]["defaultMode"]), ({}, "off"))
+        self.assertTrue(any(p["issue"].startswith("Email Config tab could not be read") for p in snap["sheetProblems"]))
+
     def test_per_entity_emails_column_and_old_switch_row(self):
         rows = [["Emails", "On"], ["Institute Name", "IT SPOC", "Emails"], ["Lab", "a@somaiya.edu", "On"], ["Hall", "h@somaiya.edu", ""]]
         snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=self.probe,
