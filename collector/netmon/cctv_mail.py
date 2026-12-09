@@ -11,8 +11,9 @@ switching it on later sends no old news; its waiting mails are dropped), Test = 
 (cctv.email_team), marked [TEST] with who would have got it, On = the real recipients. A blank cell or no Emails
 column means Test; any other value means Test plus a sheet problem, so a mistake never mails outside the team.
 An unreadable tab means Off. The old A1 "Emails | On" switch row is ignored and reported as a sheet problem.
-IT SPOC cells are To, CC cells are Cc, Escalation cells are added only to the 48 h / 7 day escalations. The team
-is copied on urgent emails and escalations. System emails go to the team, without [TEST], unless every entity is Off.
+IT SPOC and Vendor/Partner cells are To, CC and SVV IT SPOC cells are Cc (a "To " or "CC " header prefix decides),
+Escalation cells are added only to the 48 h / 7 day escalations. The team is copied on urgent emails and escalations.
+System emails go to cctv.system_to (blank = the team) with cctv.system_cc, without [TEST], unless every entity is Off.
 A Monitor column (Yes/No) decides which tabs are monitored (see cctv_sheet.resolve_tabs).
 An optional "Recording hours" column says when an entity's NVR records, in IST: "24x7" or empty = all day, else
 "Mon-Sat 10:30-17:10" (days optional = every day; "22:00-06:00" may cross midnight); see parse_hours.
@@ -27,7 +28,7 @@ Emails (each at most once per outage, remembered in state/cctv-mail.json, so res
                  mismatches; a camera that is still not recording after recording_escalate_days gets one
                  "escalation-recording" email (again only after it recorded properly in between). A camera that is
                  down is only listed as down; old or disabled recording results add nothing.
-  System         once a day to the team: sheet unreadable, sheet/email-config problems, checks failing
+  System         once a day to system_to / system_cc: sheet unreadable, sheet/email-config problems, checks failing
 Devices already down when a site is first seen (or when emails are first evaluated) never trigger urgent mails;
 they appear in the next daily report. Messages that cannot be sent wait in an outbox and are retried for 24 h.
 """
@@ -132,10 +133,15 @@ def _role(header):
         return "monitor"
     if "escalat" in h:
         return "escalation"
-    if h.startswith("cc") or h == "copy" or "vendor" in h or "partner" in h:
+    # A "To" / "CC" prefix decides; otherwise (2026-12-09) the vendor/partner is To and the SVV IT SPOC is Cc.
+    if h.startswith("cc") or h == "copy":
         return "cc"
-    if "spoc" in h or h in ("to", "email", "recipient", "recipients"):
+    if h.startswith("to ") or h in ("to", "email", "recipient", "recipients"):
         return "to"
+    if "vendor" in h or "partner" in h:
+        return "to"
+    if "spoc" in h:
+        return "cc" if "svv" in h else "to"
     return None
 
 
@@ -381,7 +387,7 @@ class Mailer:
         if kind in URGENT or kind.startswith("escalation"):
             cc += self.team
         if kind == "system":
-            to, cc = list(self.team), []
+            to, cc = list(self.cc.get("system_to") or self.team), list(self.cc.get("system_cc") or [])
         cc = [a for i, a in enumerate(cc) if a not in to and a not in cc[:i]]
         return to, cc
 

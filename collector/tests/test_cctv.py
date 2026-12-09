@@ -203,6 +203,19 @@ class ConfigRules(unittest.TestCase):
         self.assertEqual(own["cctv"]["email_team"], ["mail@somaiya.edu"])
         self.assertEqual(own["server"]["network_team"], ["net@somaiya.edu"])
 
+    def test_system_to_and_cc_lists(self):
+        base = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "192.0.2.0/24"}]}
+        cctv = {"source": "sheet", "sheet_id": "1" + "A" * 43, "viewers": ["v@somaiya.edu"]}
+        blank = config.validate(dict(base, cctv=dict(cctv)))
+        self.assertEqual((blank["cctv"]["system_to"], blank["cctv"]["system_cc"]), ([], []))
+        own = config.validate(dict(base, cctv=dict(cctv, system_to=[" B@Somaiya.edu ", "a@somaiya.edu"],
+                                                     system_cc=["c@somaiya.edu"])))
+        self.assertEqual((own["cctv"]["system_to"], own["cctv"]["system_cc"]),
+                         (["a@somaiya.edu", "b@somaiya.edu"], ["c@somaiya.edu"]))
+        for key, bad in (("system_to", "a@somaiya.edu"), ("system_cc", ["not an address"])):
+            with self.assertRaises(config.ConfigError):
+                config.validate(dict(base, cctv=dict(cctv, **{key: bad})))
+
 
 class FakePoller:
     def __init__(self):

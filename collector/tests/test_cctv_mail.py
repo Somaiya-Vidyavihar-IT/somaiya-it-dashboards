@@ -121,10 +121,25 @@ class EmailConfigTab(unittest.TestCase):
         rows = [["Institute Name", "IT SPOC", "Vendor", "SVV IT SPOC", "Escalation 1", "escalation 2", "Emails"],
                 ["VTI", "a@somaiya.edu", "v@example.com", "b@somaiya.edu", "e1@somaiya.edu", "e2@somaiya.edu", "On"]]
         out = cctv_mail.parse_email_config(rows, monitored=["VTI"])
-        self.assertEqual(out["sites"]["VTI"], {"to": ["a@somaiya.edu", "b@somaiya.edu"], "cc": ["v@example.com"],
+        # 2026-12-09: the vendor (partner) is To with the IT SPOC; the SVV IT SPOC is Cc.
+        self.assertEqual(out["sites"]["VTI"], {"to": ["a@somaiya.edu", "v@example.com"], "cc": ["b@somaiya.edu"],
                                                "escalation": ["e1@somaiya.edu", "e2@somaiya.edu"]})
         self.assertEqual(out["modes"], {"VTI": "on"})
         self.assertEqual(out["problems"], [])
+
+    def test_to_and_cc_prefix_decide_the_role(self):
+        rows = [["Institute Name", "IT SPOC", "To SVV IT SPOC", "CC Vendor", "Partner", "CC", "To"],
+                ["VTI", "a@somaiya.edu", "s@somaiya.edu", "v@example.com", "p@example.com", "c@somaiya.edu", "t@somaiya.edu"]]
+        out = cctv_mail.parse_email_config(rows, monitored=["VTI"])
+        self.assertEqual(out["sites"]["VTI"]["to"], ["a@somaiya.edu", "s@somaiya.edu", "p@example.com", "t@somaiya.edu"])
+        self.assertEqual(out["sites"]["VTI"]["cc"], ["v@example.com", "c@somaiya.edu"])
+        self.assertEqual(out["problems"], [])
+
+    def test_svv_spoc_alone_is_no_it_spoc(self):
+        rows = [["Institute Name", "SVV IT SPOC"], ["VTI", "b@somaiya.edu"]]
+        out = cctv_mail.parse_email_config(rows, monitored=["VTI"])
+        self.assertEqual(out["sites"]["VTI"], {"to": [], "cc": ["b@somaiya.edu"], "escalation": []})
+        self.assertTrue(any(p["issue"].startswith("VTI is monitored but has no IT SPOC") for p in out["problems"]))
 
     def test_emails_column_values(self):
         rows = [["Institute Name", "IT SPOC", "Emails"], ["A", "a@somaiya.edu", " ON "], ["B", "b@somaiya.edu", "off"],
@@ -472,6 +487,31 @@ class PerEntity(Base):
                          ("[CCTV] Monitoring problems to fix", "net@somaiya.edu", None))
         self.assertNotIn("TEST MODE", text(sysm[0]))
         self.assertIn(OLD_SWITCH, text(sysm[0]))
+
+    def test_system_mail_to_and_cc_lists(self):
+        self.cfg = make_cfg(self.tmp.name, system_to=["ops@somaiya.edu", "lead@somaiya.edu"],
+                            system_cc=["dev@somaiya.edu", "ops@somaiya.edu"])
+        rows = [["Emails", "Test"]] + email_rows("Test", "Off", gym="Off")
+        self.world.set_down("192.0.2.10", T0)   # so Lab (Test) gets a daily report too
+        self.daily(rows, T0)
+        sysm = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
+        self.assertEqual([(m["To"], m["Cc"]) for m in sysm], [("lead@somaiya.edu, ops@somaiya.edu", "dev@somaiya.edu")])
+        self.assertNotIn("TEST MODE", text(sysm[0]))
+        others = [m for m in self.sent if m["X-Netmon-Kind"] != "system"]
+        self.assertTrue(others and all(m["To"] == "net@somaiya.edu" for m in others), "Test mails still go to email_team")
+
+    def test_failure_mail_uses_the_system_lists(self):
+        self.cfg = make_cfg(self.tmp.name, system_to=["ops@somaiya.edu"], system_cc=["dev@somaiya.edu"])
+        self.round(T0, email_rows("Off", "Test"))
+        for minutes in (5, 70):
+            cctv_mail.on_failure(self.cfg, self.store, "boom", now=T0 + timedelta(minutes=minutes), send=self.send)
+        self.assertEqual([(m["To"], m["Cc"]) for m in self.sent], [("ops@somaiya.edu", "dev@somaiya.edu")])
+
+    def test_system_cc_only_falls_back_to_email_team_for_to(self):
+        self.cfg = make_cfg(self.tmp.name, system_cc=["dev@somaiya.edu"])
+        self.daily([["Emails", "Test"]] + email_rows("Test", "Off", gym="Off"), T0)
+        sysm = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
+        self.assertEqual([(m["To"], m["Cc"]) for m in sysm], [("net@somaiya.edu", "dev@somaiya.edu")])
 
     def test_system_mail_suppressed_only_when_every_entity_is_off(self):
         rows = [["Emails", "On"]] + email_rows("Off", "Off", gym="Off")

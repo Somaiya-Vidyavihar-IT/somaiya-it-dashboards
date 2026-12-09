@@ -94,7 +94,9 @@ smtp_port = 587
 smtp_starttls = true
 smtp_username = ""                        # e.g. "itsurveillance@somaiya.edu" with an app password
                                           # (netmon set-password smtp); blank = relay without login
-email_team = []                           # Test mails, urgent/escalation copy, system mails; own list (never network_team); blank = none
+email_team = []                           # Test mails, urgent/escalation copy; own list (never network_team); blank = none
+system_to = []                            # system-problem mails To; blank = email_team
+system_cc = []                            # system-problem mails Cc; blank = none
 nvr_down_checks = 2                       # NVR down email after this many failed rounds in a row
 mass_down_min = 5                         # "cameras down at once": this many cameras ...
 mass_down_fraction = 0.5                  # ... or this share of a site's cameras in one round

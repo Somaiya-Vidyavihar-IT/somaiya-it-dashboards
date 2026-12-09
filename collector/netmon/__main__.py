@@ -181,6 +181,8 @@ def main(argv=None):
             print(f"  CCTV emails: from {cc['mail_from']} via {cc['smtp_host']}:{cc['smtp_port']} "
                   f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); per-entity Emails "
                   f"column (Off / Test / On) and recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
+            print(f"  CCTV system emails: to {', '.join(cc['system_to'] or cc['email_team']) or 'NONE'}"
+                  f"{' (email_team)' if not cc['system_to'] and cc['email_team'] else ''}; cc {', '.join(cc['system_cc']) or '-'}")
             missing += not os.path.exists(sa)
             if cc["recording_check"]:
                 try:
@@ -193,8 +195,9 @@ def main(argv=None):
             else:
                 print("  CCTV recording check: off")
             if not cc["email_team"]:
-                print("  WARNING: cctv.email_team is empty; entities in Test get nothing, and system-problem emails and "
-                      "the team copy of urgent emails go to nobody. Add email_team = [\"...\"] under [cctv].")
+                print("  WARNING: cctv.email_team is empty; entities in Test get nothing and the team copy of urgent "
+                      "emails goes to nobody" + ("" if cc["system_to"] else ", nor do system-problem emails (no system_to)")
+                      + ". Add email_team = [\"...\"] under [cctv].")
         elif cc["enabled"]:
             print(f"  CCTV: SolarWinds {cc['solarwinds_host']}:{cc['solarwinds_port']}, {len(cc['viewers'])} viewer emails, "
                   f"{len(cc['camera_ranges_nets'])} camera ranges, every {cc['poll_minutes']} min")

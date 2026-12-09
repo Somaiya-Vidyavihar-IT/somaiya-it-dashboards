@@ -233,7 +233,9 @@ def validate_cctv(raw):
     cc.setdefault("smtp_port", 587)
     cc.setdefault("smtp_starttls", True)
     cc.setdefault("smtp_username", "")        # blank = relay without login (e.g. Google SMTP relay by IP)
-    cc.setdefault("email_team", [])           # Test recipients, urgent/escalation copy, system mails; blank = none
+    cc.setdefault("email_team", [])           # Test recipients, urgent/escalation copy; blank = none
+    cc.setdefault("system_to", [])            # system mails To; blank = email_team
+    cc.setdefault("system_cc", [])            # system mails Cc; blank = none
     cc.setdefault("dashboard_url", "https://somaiya-vidyavihar-it.github.io/somaiya-it-dashboards/#cctv-monitoring")
     cc.setdefault("nvr_down_checks", 2)       # NVR down email after this many failed rounds in a row
     cc.setdefault("mass_down_min", 5)         # "many cameras down" email: at least this many cameras ...
@@ -323,10 +325,11 @@ def validate_cctv(raw):
             cc[key] = str(cc[key]).strip()
         if cc["email_config_tab"] and not EMAIL_RE.fullmatch(cc["mail_from"]):
             raise ConfigError("cctv.mail_from must be one email address, e.g. itsurveillance@somaiya.edu")
-        if not isinstance(cc["email_team"], list) or not all(isinstance(e, str) and EMAIL_RE.fullmatch(e.strip())
-                                                                for e in cc["email_team"]):
-            raise ConfigError('cctv.email_team must be a list of email addresses, e.g. ["a@somaiya.edu"]')
-        cc["email_team"] = sorted({e.strip().lower() for e in cc["email_team"]})
+        for key in ("email_team", "system_to", "system_cc"):
+            if not isinstance(cc[key], list) or not all(isinstance(e, str) and EMAIL_RE.fullmatch(e.strip())
+                                                        for e in cc[key]):
+                raise ConfigError(f'cctv.{key} must be a list of email addresses, e.g. ["a@somaiya.edu"]')
+            cc[key] = sorted({e.strip().lower() for e in cc[key]})
     else:
         cc["enabled"] = bool(cc["solarwinds_host"])
     if cc["source"] == "solarwinds" and cc["enabled"] and "<" in cc["solarwinds_host"]:
