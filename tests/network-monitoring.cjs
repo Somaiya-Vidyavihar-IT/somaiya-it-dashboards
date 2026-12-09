@@ -77,6 +77,15 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  assert.equal(h.el('run-now').hidden,false,'Run now shown to the IT Network Team');assert.equal(h.el('cert-help').hidden,true,'No certificate help once the API answers');
  assert.ok(h.el('data-note').textContent.includes('Last full run'));
  vm.runInContext("document.getElementById('sw-state').value='unreachable';renderSwitches()",h.ctx);assert.ok(h.el('sw-count').textContent.startsWith('1 of 4'));
+ // Switches "Download inventory (CSV)": the rows as filtered, state and flags in words, no login account or token in the file.
+ {const n=h.blobs.length;vm.runInContext("downloadSwitchesCsv()",h.ctx);const csv=h.blobs[n],lines=csv.replace(/^﻿/,'').split('\r\n');
+  assert.ok(csv.startsWith('﻿Switch,Institute,Role,Model,Mgmt IP'),'CSV has a BOM and the header row');
+  assert.equal(lines.length,2,'Only the switches that match the filter are exported');
+  assert.ok(lines[1].startsWith('dsw-<img src=x onerror=alert(1)>,Engineering,distribution,C9300-48P,10.0.1.1')&&lines[1].includes(',Unreachable,')&&lines[1].includes('PoE budget; Err-disabled'),lines[1]);
+  assert.ok(!csv.includes('ro-')&&!csv.includes('set2')&&!csv.includes('fixture-token'),'Exports carry no login account, credential set or token');
+  assert.ok(h.links.at(-1).download==='somaiya-switches-2026-11-05.csv'&&h.links.at(-1).clicked,'The file is offered with a dated name');
+  vm.runInContext("document.getElementById('sw-state').value='';downloadSwitchesCsv();document.getElementById('sw-search').value='nothing-matches';downloadSwitchesCsv();document.getElementById('sw-search').value='';document.getElementById('sw-state').value='unreachable'",h.ctx);
+  assert.equal(h.blobs.length,n+2,'Nothing is downloaded when no switch matches');assert.equal(h.blobs.at(-1).split('\r\n').length,5,'No filter: every switch is exported');}
  vm.runInContext("document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.ok(h.el('ap-rows').innerHTML.includes('ap-hall-09')&&!h.el('ap-rows').innerHTML.includes('ap-lib-01'));
  // Wireless APs "Download inventory (CSV)": the rows as filtered, formula-looking text neutralised, no token in the file.
  {const n=h.blobs.length;vm.runInContext("snap.aps[1].group='=HYPERLINK(\"http://x\")';downloadApsCsv()",h.ctx);const csv=h.blobs[n],lines=csv.replace(/^﻿/,'').split('\r\n');
