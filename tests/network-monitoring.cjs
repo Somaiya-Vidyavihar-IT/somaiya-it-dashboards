@@ -26,7 +26,7 @@ const reach={checkedAt:'2026-11-05T03:00:00Z',results:{'10.0.0.1':{up:true,since
 
 function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false,disabled:false,title:'',open:false,dataset:{},
  classList:{set:new Set(),toggle(c,on){on===undefined?(this.set.has(c)?this.set.delete(c):this.set.add(c)):on?this.set.add(c):this.set.delete(c)},add(c){this.set.add(c)},remove(c){this.set.delete(c)},contains(c){return this.set.has(c)}},
- listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false}};}
+ listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false},click(){this.clicked=true},remove(){}};}
 function harness(apiBase,routes){
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
  const calls=[];let callback,grant=true;
@@ -37,10 +37,12 @@ function harness(apiBase,routes){
   const route=routes(url.replace(apiBase,''),opts.method||'GET',opts.headers?.Authorization);
   if(route instanceof Error)throw route;
   return {ok:route.status<300,status:route.status,json:async()=>route.body,text:async()=>route.body,blob:async()=>({})};};
- const ctx={console,window,google:window.google,Intl,Date,URL,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
-  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){return makeEl('a')},body:{appendChild(){}}}};
+ const blobs=[],links=[];class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
+ class FakeURL extends URL{static createObjectURL(){return 'blob:x'}static revokeObjectURL(){}}
+ const ctx={console,window,google:window.google,Intl,Date,URL:FakeURL,Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
+  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){const a=makeEl('a');links.push(a);return a},body:{appendChild(){}}}};
  vm.createContext(ctx);vm.runInContext(script,ctx);
- return {ctx,el:id=>elements.get(id),calls,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},setGrant(v){grant=v}};
+ return {ctx,el:id=>elements.get(id),calls,blobs,links,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},setGrant(v){grant=v}};
 }
 const progressDone={startedAt:'2026-11-05T02:20:00Z',finishedAt:'2026-11-05T02:30:00Z',phase:'done',items:[
  {ip:'10.0.0.1',kind:'switch',hostname:'core-01',state:'ok',error:null,seconds:4.2,source:'core seed',at:'2026-11-05T02:21:00Z'},
@@ -76,6 +78,14 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  assert.ok(h.el('data-note').textContent.includes('Last full run'));
  vm.runInContext("document.getElementById('sw-state').value='unreachable';renderSwitches()",h.ctx);assert.ok(h.el('sw-count').textContent.startsWith('1 of 4'));
  vm.runInContext("document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.ok(h.el('ap-rows').innerHTML.includes('ap-hall-09')&&!h.el('ap-rows').innerHTML.includes('ap-lib-01'));
+ // Wireless APs "Download inventory (CSV)": the rows as filtered, formula-looking text neutralised, no token in the file.
+ {const n=h.blobs.length;vm.runInContext("snap.aps[1].group='=HYPERLINK(\"http://x\")';downloadApsCsv()",h.ctx);const csv=h.blobs[n],lines=csv.replace(/^﻿/,'').split('\r\n');
+  assert.ok(csv.startsWith('﻿AP,Institute,Model,Serial,MAC,IP,Group,WLC status'),'CSV has a BOM and the header row');
+  assert.equal(lines.length,2,'Only the APs that match the filter are exported');assert.ok(lines[1].startsWith('ap-hall-09,Engineering,303,CNTEST0009'));
+  assert.ok(lines[1].includes(`"'=HYPERLINK(""http://x"")"`),'Exported text cannot run as a formula');assert.ok(!csv.includes('fixture-token'),'Exports carry no authentication');
+  assert.ok(h.links.at(-1).download==='somaiya-wireless-aps-2026-11-05.csv'&&h.links.at(-1).clicked,'The file is offered with a dated name');
+  vm.runInContext("document.getElementById('ap-state').value='';renderAps();downloadApsCsv();snap.aps[1].group='campus'",h.ctx);assert.equal(h.blobs.at(-1).split('\r\n').length,3,'No filter: every AP is exported');
+  vm.runInContext("document.getElementById('ap-search').value='nothing-matches';downloadApsCsv();document.getElementById('ap-search').value='';document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.equal(h.blobs.length,n+2,'Nothing is downloaded when no AP matches');}
  vm.runInContext("openDevice('10.0.1.1')",h.ctx);assert.equal(h.el('details').open,true);assert.ok(h.el('detail-body').innerHTML.includes('Te1/1/4'));
  {const body=h.el('detail-body').innerHTML;assert.ok(body.includes('<code>show power inline</code>')&&body.includes('Rejected by the switch')&&body.includes('Sent at login'),'Commands sent to the switch are listed with their result');
   assert.ok(body.includes('% Invalid &lt;b&gt;input&lt;/b&gt;')&&!body.includes('<b>input'),'Command output text is escaped');assert.ok(body.includes('1 needs attention'));
