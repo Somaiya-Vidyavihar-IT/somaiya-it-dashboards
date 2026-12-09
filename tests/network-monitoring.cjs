@@ -324,6 +324,21 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  // API address not configured yet.
  h=harness('',team);await h.connect();assert.ok(h.el('data-note').textContent.includes('netmonApiBase'));assert.equal(h.el('data-label').textContent,'Campus network API · Not configured');
 
+ // Topology tree: one row per switch under a parent, all its links in that row; a lost link to an old parent joins the current row.
+ {const base=snapshot.devices[0],dev=(ip,hostname,role)=>({...base,ip,hostname,role,institute:'Engineering'});
+  const ln=(a,aPort,b,bPort,status)=>({a,aPort,b,bPort,via:status==='up'?['cdp']:[],both:false,status,uplink:true,downstream:b});
+  const snapTree={...snapshot,devices:[base,dev('10.0.1.1','dsw-01','distribution'),dev('10.0.1.2','asw-02','access'),dev('10.0.1.4','asw-04','access')],
+   links:[ln('10.0.0.1','Eth1/12','10.0.1.1','Te1/1/3','lost'),ln('10.0.0.1','Eth1/10','10.0.1.1','Te1/1/4','up'),
+    ln('10.0.1.1','Gi1/0/11','10.0.1.2','Gi24','lost'),ln('10.0.1.1','Gi1/0/11','10.0.1.2','Gi7','up'),
+    ln('10.0.0.1','Eth1/20','10.0.1.4','Gi25','lost'),ln('10.0.1.1','Gi1/0/5','10.0.1.4','Gi26','up')]};
+  const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:snapTree}:team(p,m));await t.connect();const topo=t.el('topo').innerHTML,count=s=>topo.split(s).length-1;
+  assert.equal(count('data-ip="10.0.1.1"'),1,'dsw-01 has two links to the core but one row');
+  assert.equal(count('data-ip="10.0.1.2"'),1,'asw-02 has a lost and a current link on the same parent port but one row');
+  assert.equal(count('data-ip="10.0.1.4"'),1,'asw-04 moved from core-01 to dsw-01: one row, under dsw-01');
+  assert.ok(topo.indexOf('Gi1/0/11 ⇄ Gi7')<topo.indexOf('Gi1/0/11 ⇄ Gi24')&&topo.includes('link lost'),'Current link first, lost link after it with its badge');
+  assert.ok(topo.includes('was on core-01 Eth1/20 ⇄ Gi25'),'A lost link to an old parent names that parent');
+  assert.ok(topo.includes('(1 downstream)')&&topo.includes('(2 downstream)'),'Downstream counts switches, not links');}
+
  // One row per physical switch: other IPs, serials, warning state, replaced switch, old rows without id.
  {const base=snapshot.devices[0],stack={...base,id:'FOC0000AAAA',ip:'10.20.0.5',ips:['10.20.0.5','10.30.0.5'],otherIps:['10.30.0.5'],serials:['FOC0000AAAA','FOC0000BBBB'],serial:'FOC0000AAAA',hostname:'stack-01',mainInRange:true,mainIpChanged:{from:'10.20.0.9',at:'2026-11-04T10:00:00Z'},flags:[],status:'ok'};
   const repl={...base,id:'FOC0000CCCC',ip:'',ips:['10.20.0.7'],otherIps:[],serials:['FOC0000CCCC'],hostname:'old-sw',status:'down',flags:['down'],error:'Not seen since 2026-11-01; its IP 10.20.0.7 now answers as stack-02',downSince:'2026-11-01T00:00:00Z',lastSeenOk:'2026-11-01T00:00:00Z',neighbors:[],commands:[],neighborIssues:[]};
