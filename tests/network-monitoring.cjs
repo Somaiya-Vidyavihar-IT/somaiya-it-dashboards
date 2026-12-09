@@ -310,20 +310,48 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.ok(q.includes('asw-09 (10.0.1.9)')&&q.includes('SSH login fails')&&q.includes('stop logging in to this address')&&q.includes('neighbour')&&q.includes('Cisco host'),q);
   assert.equal(f.calls.filter(c=>c.url===API+'/api/v1/forget').pop().body,'{"ip":"10.0.1.9"}');
   const f3=harness(API,routes(3));await f3.connect();vm.runInContext("openDevice('10.0.1.9')",f3.ctx);assert.equal(f3.el('remove-switch').hidden,true,'Not on an API without the endpoint');}
- // Topology diagram: the API's DOT file is laid out by Viz.js (stubbed here) and active SVG content is removed.
+ // Topology diagram: built in the page from the snapshot, laid out by Viz.js (stubbed here); active SVG content is removed.
+ // No institute: the institute map. An institute: its switches, outside neighbours dashed, uplink ports inside the boxes.
  {const removed=[],script={remove(){removed.push('script')}},title={textContent:'10.0.0.1'};
   const node={attributes:[{name:'xlink:href'},{name:'class'}],dataset:{},removeAttribute(n){removed.push(n)},querySelector:s=>s==='title'?title:null};
   const svg={viewBox:{baseVal:{width:400,height:200}},attributes:[{name:'onload'}],setAttribute(){},removeAttribute(n){removed.push(n)},
    querySelectorAll:s=>s==='script,foreignObject'?[script]:s==='*'?[node]:s==='g.node'?[node]:s==='g.edge'?[{}]:[]};
   let laidOut='';h.ctx.window.Viz={instance:async()=>({renderSVGElement(text){laidOut=text;return svg}})};
-  vm.runInContext("setView('topology');setTopoMode('dot')",h.ctx);for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));
+  const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r))};
+  vm.runInContext("document.getElementById('topo-inst').value='';setView('topology');setTopoMode('dot')",h.ctx);await settle();
   assert.equal(h.el('topo-dot-view').hidden,false);assert.equal(h.el('topo-tree-view').hidden,true);
-  assert.ok(h.calls.some(c=>c.url===API+'/api/v1/download/topology.dot'&&c.auth==='Bearer fixture-token'),'Diagram reads the DOT file from the API with the Google token');
-  assert.ok(laidOut.startsWith('graph campus'),'The DOT file text is what gets laid out');
+  assert.ok(!h.calls.some(c=>c.url===API+'/api/v1/download/topology.dot'),'The diagram is drawn from the snapshot, not the DOT file');
+  assert.ok(laidOut.startsWith('digraph map'),'No institute: the institute map');
+  assert.ok(laidOut.includes('"inst:Engineering" [label="Engineering\\n3 switches\\n')&&laidOut.includes('not healthy'),'One box per institute with its counts');
+  assert.ok(laidOut.includes('"inst:Engineering" -> "10.0.0.1" [color="#58595b"]')&&laidOut.includes('{ rank=same; "10.0.0.1" }'),'The core links to the institutes it connects (first half above the core)');
+  {const t=vm.runInContext("(()=>{const s0=snap;snap={...s0,devices:[...s0.devices,{...s0.devices[2],ip:'10.0.5.1',institute:'Arts',role:'access'}]};const t0=mapDot().text;snap=s0;return t0})()",h.ctx);
+   assert.ok(t.includes('"inst:Arts" -> "10.0.0.1" [style=invis]'),'An institute with no core link keeps its row (Arts, above)');
+   assert.ok(t.includes('"10.0.0.1" -> "inst:Engineering" [color="#58595b"]'),'The second half sits below the core');}
+  assert.ok(!laidOut.includes('"10.0.1.1"'),'The map has no access or distribution switches');
   assert.deepEqual(removed.sort(),['onload','script','xlink:href'],'Scripts, event handlers and links are stripped from the SVG');
-  assert.equal(node.dataset.ip,'10.0.0.1','Nodes open switch details');assert.ok(h.el('dot-note').textContent.startsWith('1 switch · 1 link'));
+  assert.equal(node.dataset.ip,'10.0.0.1','Switch nodes open switch details');assert.ok(h.el('dot-note').textContent.startsWith('Institute map · 1 institute · 1 core switch'),h.el('dot-note').textContent);
   assert.ok(h.el('dot-canvas').children[0].style.transform.includes('scale('),'Diagram is fitted to the canvas');
-  vm.runInContext("setTopoMode('tree')",h.ctx);assert.equal(h.el('topo-tree-view').hidden,false);vm.runInContext("setTopoMode('dot')",h.ctx);}
+  // Clicking an institute box opens that institute's diagram.
+  h.el('dot-canvas').listeners.click({target:{closest:s=>s==='[data-map-inst]'?{dataset:{mapInst:'Engineering'}}:null},stopPropagation(){}});await settle();
+  assert.equal(h.el('topo-inst').value,'Engineering');assert.ok(laidOut.startsWith('digraph institute')&&!laidOut.includes('inst:'),'An institute: its own diagram');
+  assert.ok(laidOut.includes('"10.0.1.1" [label="dsw-<img src=x onerror=alert(1)>\\nC9300-48P · 10.0.1.1\\nUnreachable\\nEth1/10 ⇄ Te1/1/4"'),'Uplink ports sit inside the switch box');
+  assert.ok(laidOut.includes('"10.0.0.1" [label="core-01\\ncore\\n10.0.0.1", style="rounded,filled,dashed"'),'The outside core switch is a dashed box');
+  assert.ok(laidOut.includes('"10.0.0.1" -> "10.0.1.1" [color="#58595b"]')&&laidOut.includes('"10.0.1.3" [label='),'Uplinks and unlinked switches are drawn');
+  assert.ok(h.el('dot-note').textContent.startsWith('Engineering · 3 switches'),h.el('dot-note').textContent);
+  // Untrusted names cannot break out of a DOT string.
+  assert.ok(vm.runInContext(`(()=>{const o=snap.devices[1].hostname;snap.devices[1].hostname=${JSON.stringify('q"x\\y\nz')};const t=instDot('Engineering').text;snap.devices[1].hostname=o;return t})()`,h.ctx).includes('[label="q x y z\\n'),'Quotes, backslashes and line breaks are neutralised');
+  // Three or more child switches of one box sit in one grid block with one line; their text is HTML-escaped.
+  // A switch daisy-chained below one of them (a5 below a2) sits right after it in the same block, marked "via a2".
+  {const r=JSON.parse(vm.runInContext(`(()=>{const s0=snap,kid=(i,n)=>({...s0.devices[0],ip:'10.0.7.'+i,hostname:n,institute:'Engineering',role:'access',status:'ok',flags:[]});
+    const up=(a,ap,b,status='up')=>({a,aPort:ap,b,bPort:'Gi24',via:['cdp'],both:true,status,uplink:true,downstream:b});
+    snap={...s0,devices:[...s0.devices,kid(1,'a<1>'),kid(2,'a2'),kid(3,'a3'),kid(4,'a"4&'),kid(5,'a5')],links:[...s0.links,...[1,2,3,4].map(i=>up('10.0.1.1','Gi1/0/'+i,'10.0.7.'+i,i===3?'down':'up')),up('10.0.7.2','Gi52','10.0.7.5')]};
+    const r=instDot('Engineering');snap=s0;return JSON.stringify(r)})()`,h.ctx));
+   assert.deepEqual(r.cells,['10.0.7.4','10.0.7.1','10.0.7.2','10.0.7.5','10.0.7.3'],'Each grid cell maps to its switch (for the click), by name, a chained switch after its parent');
+   assert.ok(r.text.includes('"10.0.1.1" -> "grid:0" [label="5 switches"')&&!r.text.includes('"10.0.7.1" [label'),'One line to the block, no separate boxes');
+   assert.ok(/<TD ID="cell_3" [^>]*>.*?via a2<BR\/>Gi52 ⇄ Gi24<\/TD>/.test(r.text)&&!r.text.includes('-> "grid:0":'),'The chained switch says via its parent; no line inside the block');
+   assert.ok(r.text.includes('<B>a&lt;1&gt;</B>')&&r.text.includes('a&quot;4&amp;')&&!r.text.includes('a<1>'),'Grid text is escaped');
+   assert.ok(/<TD ID="cell_4" PORT="c4" [^>]*COLOR="#ed1c24"/.test(r.text)&&/<TD ID="cell_1" PORT="c1" [^>]*COLOR="#8a8c8e"/.test(r.text),'A down uplink gives the cell a red border');}
+  vm.runInContext("document.getElementById('topo-inst').value='';setTopoMode('tree')",h.ctx);assert.equal(h.el('topo-tree-view').hidden,false);vm.runInContext("setTopoMode('dot')",h.ctx);}
  vm.runInContext('disconnectGoogle()',h.ctx);assert.equal(h.el('account-email').textContent,'Not signed in');assert.ok(!h.el('sw-rows').innerHTML.includes('core-01'),'Disconnect clears network data');assert.equal(h.el('run-now').hidden,true);
  assert.ok(h.el('dot-canvas').innerHTML.includes('No discovery data'),'Disconnect clears the diagram');
 
