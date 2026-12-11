@@ -72,7 +72,26 @@ function totals(years){
   inProgress:n('In progress','Problems to fix','Ready to reconcile','Reconciliation mismatch'),problems:n('Problems to fix','Reconciliation mismatch'),
   files:years.reduce((s,y)=>s+y.files,0),verified:years.reduce((s,y)=>s+y.verified,0)};
 }
-return Object.freeze({SHEET_ID,PROD_ORG,TOOL_URL,STEP_ORDER,normalize,mapStatus,stageOf,signedOffBy,totals});
+// Activity only grows (one appended row per action), so the page reads column A to find the end and then only a window.
+const ACTIVITY_WINDOW=200,ACTIVITY_SHOW=50,ACTIVITY_EVERY_MS=120000;
+const ACT_HEAD=Object.freeze({time:'Time',user:'User',org:'Salesforce org',action:'Action',institute:'Institute',programme:'Programme type',batch:'Batch',year:'Academic year',file:'File',result:'Result'});
+function activityRange(columnA){
+ const last=(columnA||[]).length;
+ if(last<2)return '';
+ return `Activity!A${Math.max(2,last-ACTIVITY_WINDOW+1)}:J${last}`;
+}
+function mapActivity(header,rows){
+ const c=columns(header,ACT_HEAD,'Activity');let otherOrgRows=0;const out=[];
+ (rows||[]).forEach((r,i)=>{
+  if(!r||!r.some(v=>text(v)))return;
+  if(text(r[c.org])!==PROD_ORG){otherOrgRows++;return;}
+  const a={};for(const k of ['time','user','action','institute','programme','batch','year','file','result'])a[k]=text(r[c[k]]);
+  out.push({a,i});
+ });
+ out.sort((x,y)=>y.a.time.localeCompare(x.a.time)||y.i-x.i);
+ return {rows:out.slice(0,ACTIVITY_SHOW).map(x=>x.a),otherOrgRows};
+}
+return Object.freeze({SHEET_ID,PROD_ORG,TOOL_URL,STEP_ORDER,ACTIVITY_WINDOW,ACTIVITY_SHOW,ACTIVITY_EVERY_MS,normalize,mapStatus,stageOf,signedOffBy,totals,activityRange,mapActivity});
 })();
 </script>
 </head><body><main id="main"><h1>Fee Migration</h1></main></body></html>

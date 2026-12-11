@@ -97,5 +97,23 @@ assert.equal(F.totals(ip.years).inProgress,2);
 // Cell text is data: kept verbatim for the UI to escape.
 assert.equal(mapOne([row({inst:'<img src=x onerror=alert(1)>',step:'01',status:'Verified',verified:'1'})]).years[0].institute,'<img src=x onerror=alert(1)>');
 
-console.log('Passed Fee Migration mapping: stage rules, 06a/06b, step 11 duplicates, sign-off, other orgs, headers by name, totals.');
+// ---- Activity: bounded read and mapping.
+assert.equal(F.ACTIVITY_WINDOW,200);assert.equal(F.ACTIVITY_SHOW,50);assert.equal(F.ACTIVITY_EVERY_MS,120000);
+assert.equal(F.activityRange([['Time'],['a'],['b']]),'Activity!A2:J3');
+assert.equal(F.activityRange([['Time']]),'');
+assert.equal(F.activityRange([]),'');
+assert.equal(F.activityRange([['Time'],...Array.from({length:2000},(_,i)=>['t'+i])]),'Activity!A1802:J2001');
+const AHEAD=['Time','User','Salesforce org','Action','Institute','Programme type','Batch','Academic year','File','Result'];
+const arow=(i,org='somaiya-prod')=>[`2026-12-11 ${String(Math.floor(i/60)).padStart(2,'0')}:${String(i%60).padStart(2,'0')}:00`,`op${i}@fixture.example`,org,'verify','16_FIXA','Bachelor Degree','2023-27','2023-24_y1','01_Fee_Heads/f.xlsx','All 3 checked rows are in SF.'];
+const act=F.mapActivity(AHEAD,[...Array.from({length:60},(_,i)=>arow(i)),arow(70,'somaiya-uat'),arow(71,'somaiya-uat')]);
+assert.equal(act.rows.length,50);assert.equal(act.otherOrgRows,2);
+assert.equal(act.rows[0].user,'op59@fixture.example','Newest first');assert.equal(act.rows[49].user,'op10@fixture.example');
+same(Object.keys(act.rows[0]),['time','user','action','institute','programme','batch','year','file','result']);
+const tie=F.mapActivity(AHEAD,[arow(1),[...arow(1).slice(0,1),'later@fixture.example',...arow(1).slice(2)]]);
+assert.equal(tie.rows[0].user,'later@fixture.example','Same time: later sheet row first');
+const rev=[9,8,7,6,5,4,3,2,1,0];
+assert.equal(F.mapActivity(rev.map(i=>AHEAD[i]),[rev.map(i=>arow(5)[i])]).rows[0].user,'op5@fixture.example','Activity headers matched by name');
+assert.throws(()=>F.mapActivity(AHEAD.slice(1),[]),/Activity tab is missing: Time/);
+
+console.log('Passed Fee Migration mapping: stage rules, 06a/06b, step 11 duplicates, sign-off, other orgs, headers by name, totals, activity window.');
 module.exports={html,scripts};
