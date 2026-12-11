@@ -116,4 +116,86 @@ assert.equal(F.mapActivity(rev.map(i=>AHEAD[i]),[rev.map(i=>arow(5)[i])]).rows[0
 assert.throws(()=>F.mapActivity(AHEAD.slice(1),[]),/Activity tab is missing: Time/);
 
 console.log('Passed Fee Migration mapping: stage rules, 06a/06b, step 11 duplicates, sign-off, other orgs, headers by name, totals, activity window.');
-module.exports={html,scripts};
+
+// ---- Page lifecycle (all inline scripts, fake DOM and fake Google).
+assert.ok(!html.includes('localStorage'));assert.ok(!html.includes('sessionStorage'));assert.ok(!html.includes('client_secret'));
+assert.ok(html.includes('shared/session.js?v=')&&html.includes('shared/table-sort.js?v=')&&html.includes('shared/embed.js?v='));
+function page({sheetId='',toolUrl=''}={}){
+ const code=scripts.join('\n').replace("SHEET_ID=''","SHEET_ID="+JSON.stringify(sheetId)).replace("TOOL_URL=''","TOOL_URL="+JSON.stringify(toolUrl));
+ const el=()=>({value:'',textContent:'',innerHTML:'',href:'',hidden:false,disabled:false,title:'',open:false,classList:{toggle(){},add(){},remove(){}},addEventListener(){},showModal(){this.open=true},close(){this.open=false}});
+ const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],el()]));
+ const st={callback:null,subscriber:null,failed:0,failOn:'',tokenRequests:0,requests:[],clears:0,status:null,activity:null,colA:null,win:null};
+ const oauth={initTokenClient(o){st.callback=o.callback;return {requestAccessToken(){st.tokenRequests++}}},hasGrantedAllScopes(){return true}};
+ const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com'},google:{accounts:{oauth2:oauth}},addEventListener(){},SomaiyaSession:{subscribe(fn){st.subscriber=fn},set(){},clear(){st.clears++}}};
+ const ctx={console,window,google:window.google,Intl,Date,URL,Blob,AbortSignal,setInterval(){},setTimeout(){},clearTimeout(){},
+  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){}},
+  fetch:async(url,opts)=>{st.requests.push(decodeURIComponent(url));assert.equal(opts.cache,'no-store');assert.ok(opts.headers.Authorization.startsWith('Bearer '));
+   const u=decodeURIComponent(url);if(st.failed&&(!st.failOn||u.includes(st.failOn)))return {ok:false,status:st.failed};
+   const body=u.includes('userinfo')?{email:'viewer@fixture.example'}:u.includes('Status!A:N')?{values:st.status}:u.includes('Activity!1:1')?{values:[st.activity[0]]}:u.includes('Activity!A:A')?{values:st.colA}:u.includes('/values/Activity!')?{values:st.win}:{};
+   return {ok:true,json:async()=>body};}};
+ vm.createContext(ctx);vm.runInContext(code,ctx);
+ return {st,elements,run:s=>vm.runInContext(s,ctx),E:id=>elements.get(id)};
+}
+const STATUS=[HEAD,
+ row({inst:'<img src=x onerror=alert(1)>',step:'01',status:'Verified',verified:'1'}),row({inst:'<img src=x onerror=alert(1)>',step:'11',status:'Signed off',last:'0 of 5 students differ; signed off by Lead Fixture'}),
+ row({step:'01',status:'Verified',verified:'1'}),row({step:'04',status:'Problems',last:'2 problem(s) in 160 rows'}),row({step:'11',status:'Not run'}),
+ row({batch:'2024-28',step:'01',status:'Verified',verified:'1'}),row({batch:'2024-28',step:'11',status:'Mismatch',last:'=HYPERLINK("x")'}),
+ row({org:'somaiya-uat',step:'01',status:'Problems'})];
+const ACTIVITY=[AHEAD,...Array.from({length:3},(_,i)=>arow(i))];
+const connect=async p=>{p.run('initializeGoogle();connectGoogle()');await p.st.callback({access_token:'fixture-access-token',expires_in:3600});await new Promise(r=>setImmediate(r));};
+const activityReads=p=>p.st.requests.filter(u=>u.includes('Activity!')).length;
+(async()=>{
+ // Not set up: no Sheet ID → no Sheets request at all.
+ const blank=page();Object.assign(blank.st,{status:STATUS,activity:ACTIVITY,colA:ACTIVITY.map(r=>[r[0]]),win:ACTIVITY.slice(1)});
+ await connect(blank);
+ assert.equal(blank.st.requests.filter(u=>u.includes('sheets.googleapis.com')).length,0,'No Sheet requests before the Sheet exists');
+ assert.equal(blank.E('setup-note').hidden,false);assert.ok(blank.E('setup-note').textContent.includes('not set up yet'));
+ assert.equal(blank.E('tool-link').hidden,true);
+
+ // Configured.
+ const p=page({sheetId:'fixture-sheet-id',toolUrl:'https://fee.fixture.example/'});Object.assign(p.st,{status:STATUS,activity:ACTIVITY,colA:ACTIVITY.map(r=>[r[0]]),win:ACTIVITY.slice(1)});
+ await connect(p);
+ assert.equal(p.E('account-email').textContent,'viewer@fixture.example');
+ assert.ok(p.st.requests.some(u=>u.includes('/spreadsheets/fixture-sheet-id/values/Status!A:N')));
+ assert.ok(p.st.requests.some(u=>u.includes('/values/Activity!A2:J4')),'Activity window read');
+ assert.equal(p.E('setup-note').hidden,true);
+ assert.equal(p.E('tool-link').hidden,false);assert.equal(p.E('tool-link').href,'https://fee.fixture.example/');
+ assert.equal(p.run('years.length'),3);
+ assert.ok(p.E('tiles').innerHTML.includes('Signed off'));assert.ok(p.E('tiles').innerHTML.includes('not listed'));
+ assert.ok(p.E('other-org-note').textContent.includes('1 UAT trial row'));assert.equal(p.E('other-org-note').hidden,false);
+ for(const id of ['year-rows','institute-rows']){assert.ok(p.E(id).innerHTML.includes('&lt;img'),id+' escapes cells');assert.ok(!p.E(id).innerHTML.includes('<img src=x'),id+' has no raw HTML');}
+ assert.ok(p.E('year-rows').innerHTML.includes('Problems to fix'));assert.ok(p.E('year-rows').innerHTML.includes('Fee plan'));
+ assert.ok(p.E('activity-list').innerHTML.includes('op2@fixture.example'));
+ // Filters.
+ p.E('filter-stage').value='Problems to fix';assert.equal(p.run('filtered().length'),1);
+ p.E('filter-stage').value='';p.E('search').value='lead fixture';assert.equal(p.run('filtered().length'),1);
+ p.E('search').value='';p.E('filter-institute').value='16_FIXA';assert.equal(p.run('filtered().length'),2);
+ p.E('filter-institute').value='';
+ // Details dialog lists the steps.
+ p.run("showYear(years.find(y=>y.stage==='Problems to fix').key)");assert.ok(p.E('details').open);
+ assert.ok(p.E('detail-body').innerHTML.includes('2 problem(s) in 160 rows'));assert.ok(p.E('detail-body').innerHTML.includes('Fee plan'));
+ // CSV: formula-safe, no auth state.
+ assert.ok(p.run("csvCell('=HYPERLINK(\"x\")')").startsWith('"\''));
+ const csv=p.run('csvText(years)');assert.ok(csv.includes("'=HYPERLINK"));assert.ok(!csv.includes('fixture-access-token'));assert.ok(csv.startsWith('"Institute"'));
+ // Activity at most every 2 minutes.
+ const before=activityReads(p);await p.run('refreshSheet()');assert.equal(activityReads(p),before,'Activity not re-read within 2 minutes');
+ p.run('activityAt=0');await p.run('refreshSheet()');assert.ok(activityReads(p)>before);
+ // An Activity failure does not hide Status.
+ p.run('activityAt=0');Object.assign(p.st,{failed:400,failOn:'Activity!'});await p.run('refreshSheet()');
+ assert.equal(p.run('years.length'),3);assert.ok(p.E('activity-note').textContent.length>0);Object.assign(p.st,{failed:0,failOn:''});
+ // Missing header: clear error, no partial numbers.
+ p.st.status=[HEAD.filter(h=>h!=='Status'),...STATUS.slice(1)];await p.run('refreshSheet()');
+ assert.equal(p.run('years.length'),0);assert.ok(p.E('data-note').textContent.includes('missing: Status'));
+ p.st.status=STATUS;await p.run('refreshSheet()');assert.equal(p.run('years.length'),3);
+ // No access to the Sheet: data cleared, session kept.
+ p.st.failed=403;await p.run('refreshSheet()');assert.equal(p.run('years.length'),0);
+ assert.ok(p.E('data-note').textContent.includes('not available to this account'));assert.equal(p.run('authState.authenticated'),true);assert.equal(p.st.clears,0);
+ p.st.failed=0;await p.run('refreshSheet()');assert.equal(p.run('years.length'),3);
+ // Global logout clears the view; shared session reconnects without a popup.
+ await p.st.subscriber({accessToken:'',expiresAt:0,reason:'Fixture global logout'});assert.equal(p.run('years.length'),0);assert.equal(p.E('details').open,false);
+ await p.st.subscriber({accessToken:'fixture-shared-token',expiresAt:Date.now()+3600000,email:'shared@fixture.example'});await new Promise(r=>setImmediate(r));
+ assert.equal(p.run('years.length'),3);assert.equal(p.st.tokenRequests,1);
+ // Expiry propagates globally.
+ p.st.failed=401;await p.run('refreshSheet()');assert.equal(p.st.clears,1);assert.equal(p.run('years.length'),0);
+ console.log('Passed Fee Migration page: not set up, reads, escaping, filters, details, safe CSV, activity cadence, header errors, access denied, logout, shared session, expiry.');
+})().catch(e=>{console.error(e);process.exitCode=1});
