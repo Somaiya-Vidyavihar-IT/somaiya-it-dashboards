@@ -2,7 +2,12 @@
 
 - The sheet is read with a Google service account (read-only Sheets scope). Its JSON key lives only on the
   collector host (cctv.service_account_file); the sheet is shared with the account's email as Viewer.
-- Only the tabs in cctv.sheet_tabs are read (finished tabs). In each tab the header row is the first row with
+- Which tabs are read: the Email Config tab's Monitor column decides (rows with Monitor = Yes, one tab per site name).
+  1) Monitor column with Yes rows: those tabs. 2) Column but no Yes row: keep the previous list, else cctv.sheet_tabs.
+  3) No Monitor column: cctv.sheet_tabs; if the column was in use before (renamed or deleted), a Sheet problem says so
+  and, while cctv.sheet_tabs is empty, the previous list is kept. 4) Email Config unreadable: keep the previous list,
+  else cctv.sheet_tabs.
+  Names are matched exactly; a name with no tab is skipped and reported as a sheet problem. In each tab the header row is the first row with
   an "IP" cell; the columns used are Location, "Device Type" or "Particulars", IP, and when present Model,
   Serial No., Warranty, Date of Expiry and Status. Rows typed NVR are NVRs; camera/CCTV rows are cameras;
   HDD rows are skipped; anything else, bad IPs and duplicates are reported as sheet problems.
@@ -128,7 +133,7 @@ def read_tabs(sheet_id, tabs, token, http=_http):
         data = http(req)
     except SheetError as exc:
         if "Unable to parse range" in str(exc):
-            raise SheetError(f"A tab in cctv.sheet_tabs does not exist in the sheet ({exc}). Check the names "
+            raise SheetError(f"A monitored tab does not exist in the sheet ({exc}). Check the names "
                              f"{tabs} against the tab names exactly.")
         if " 403" in str(exc) or "answered 403" in str(exc):
             raise SheetError("Google refused the sheet (403). Share it with the service account's email as Viewer "
@@ -138,6 +143,61 @@ def read_tabs(sheet_id, tabs, token, http=_http):
     for tab, vr in zip(tabs, data.get("valueRanges", [])):
         out[tab] = vr.get("values", [])
     return out
+
+
+def list_tabs(sheet_id, token, http=_http):
+    """Titles of every tab in the sheet."""
+    url = SHEETS_API + urllib.parse.quote(sheet_id) + "?fields=sheets.properties.title"
+    data = http(urllib.request.Request(url, headers={"Authorization": "Bearer " + token}))
+    return [s.get("properties", {}).get("title", "") for s in data.get("sheets", [])]
+
+
+def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab, column_seen=False):
+    """(tabs, tabsFrom, problems): which tabs to monitor. email_cfg None = Email Config could not be read;
+    existing None = the sheet's tab names are not known (nothing is filtered out); column_seen = this sheet's
+    Email Config tab had a Monitor column at some earlier read (remembered in the sheet cache)."""
+    problems = []
+
+    def problem(issue, text):
+        problems.append({"tab": email_tab or "Email Config", "row": None, "issue": issue, "text": text})
+
+    def filt(names, monitor):
+        out = []
+        for t in names:
+            if t in out:
+                continue
+            if email_tab and t == email_tab:
+                problem("the Email Config tab cannot be monitored", t)
+            elif existing is not None and t not in existing:
+                problem(f"Monitor = Yes but there is no tab named {t}" if monitor else f"{t} is not a tab in the sheet", t)
+            else:
+                out.append(t)
+        return out
+
+    if email_cfg is not None and email_cfg["monitorColumn"]:
+        ok = filt(email_cfg["monitor"], True)
+        if ok:
+            return ok, "email-config", problems
+        case = "no-yes"
+    elif email_cfg is None:
+        case = "unreadable"
+    else:  # no Monitor column; "gone" = it existed before: header renamed or column deleted
+        case = "gone" if (previous or column_seen) else "no-column"
+    if case in ("no-yes", "unreadable") or (case == "gone" and not config_tabs):
+        candidate, src = (previous, "previous") if previous else (config_tabs, "config")
+    else:
+        candidate, src = config_tabs, "config"
+    tabs = filt(candidate, False)
+    if tabs and case in ("no-yes", "gone"):
+        problem(("no entity is marked Monitor = Yes; " if case == "no-yes"
+                 else "the Email Config tab has no Monitor column any more; ")
+                + ("still monitoring the previous list" if src == "previous"
+                   else "using cctv.sheet_tabs from the VM config"), ", ".join(tabs))
+    if not tabs:
+        why = {"no-yes": "no entity is marked Monitor = Yes",
+               "unreadable": "the Email Config tab could not be read"}.get(case, "the Email Config tab has no Monitor column")
+        problem(f"nothing is monitored: {why} and cctv.sheet_tabs is empty", "")
+    return tabs, (src if tabs else "none"), problems
 
 
 # ---------------------------------------------------------------- parsing
@@ -281,10 +341,19 @@ def check_all(ips, cc, probe=None):
 def default_reader(cfg):
     cc = cfg["cctv"]
 
-    def read():
+    def read(tabs):
         key = load_key(cc["service_account_file"])
-        return read_tabs(cc["sheet_id"], cc["sheet_tabs"], access_token(key))
+        return read_tabs(cc["sheet_id"], tabs, access_token(key))
     return read
+
+
+def default_lister(cfg):
+    cc = cfg["cctv"]
+
+    def lister():
+        key = load_key(cc["service_account_file"])
+        return list_tabs(cc["sheet_id"], access_token(key))
+    return lister
 
 
 def default_email_reader(cfg):
@@ -297,47 +366,74 @@ def default_email_reader(cfg):
     return read
 
 
-def load_sheet(cfg, store, now, reader=None, email_reader=None):
+def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
     """Sheet rows from cache, re-read every cctv.sheet_minutes. A failed read keeps the last good copy.
 
-    Returns (rows, readAt, error, email rows or None, email error)."""
+    Returns {rows, readAt, error, emailRows, emailError, tabs, tabsFrom, tabProblems}."""
+    from .cctv_mail import parse_email_config
     cc = cfg["cctv"]
     cache = store.read(*CACHE_FILE, default={}) or {}
-    fresh = cache.get("tabs") == cc["sheet_tabs"] and cache.get("sheetId") == cc["sheet_id"]
+    same = cache.get("sheetId") == cc["sheet_id"]
+    # A list from the Monitor column does not depend on cctv.sheet_tabs; a cache from before the column (no
+    # configTabs) is compared by its tabs, so the first round after the upgrade needs no extra read.
+    fresh = same and (cache.get("tabsFrom") == "email-config"
+                      or cache.get("configTabs", cache.get("tabs")) == cc["sheet_tabs"])
     last = _utc(cache.get("readAt"))
     error = None
     if not fresh or last is None or (now - last).total_seconds() >= cc["sheet_minutes"] * 60:
         try:
-            rows = (reader or default_reader(cfg))()
-            email_rows, email_error = cache.get("emailRows"), None
-            if cc.get("email_config_tab"):
+            email_tab = cc.get("email_config_tab") or ""
+            # The last good Email Config rows, only of this sheet: another sheet's switches are never used.
+            email_rows = cache.get("emailRows") if same else None
+            email_error, email_cfg = None, {"monitorColumn": False, "monitor": []}
+            if email_tab:
                 try:
                     email_rows = (email_reader or default_email_reader(cfg))()
+                    email_cfg = parse_email_config(email_rows, email_tab)
                 except Exception as exc:  # emails fall back to Off (see cctv_mail); monitoring goes on
                     email_error = str(exc)[:400]
+                    email_cfg = None
                     log.warning("CCTV Email Config tab read failed: %s", email_error)
-            cache = {"sheetId": cc["sheet_id"], "tabs": cc["sheet_tabs"], "readAt": _iso(now), "rows": rows,
+            try:
+                existing = (lister or default_lister(cfg))()
+            except Exception as exc:  # tab names unknown: nothing is filtered, the read itself reports a bad name
+                existing = None
+                log.warning("CCTV sheet tab list failed: %s", str(exc)[:400])
+            previous = cache.get("tabs") if same and cache.get("tabsFrom") in ("email-config", "previous") else None
+            # Remember that the Monitor column existed, so a renamed or deleted column stays reported on every read
+            # (an unreadable Email Config tab keeps what was known).
+            seen = bool(email_tab) and (bool(same and cache.get("monitorColumnSeen"))
+                                        or bool(email_cfg and email_cfg["monitorColumn"]))
+            tabs, tabs_from, tab_problems = resolve_tabs(email_cfg, previous, cc["sheet_tabs"], existing, email_tab,
+                                                         column_seen=seen)
+            rows = (reader or default_reader(cfg))(tabs) if tabs else {}
+            cache = {"sheetId": cc["sheet_id"], "configTabs": cc["sheet_tabs"], "tabs": tabs, "tabsFrom": tabs_from,
+                     "tabProblems": tab_problems, "monitorColumnSeen": seen, "readAt": _iso(now), "rows": rows,
                      "emailRows": email_rows, "emailError": email_error}
             store.write(cache, *CACHE_FILE)
         except Exception as exc:  # keep monitoring with the last good copy
             error = str(exc)[:400]
             log.warning("CCTV sheet read failed: %s", error)
-            if not fresh or "rows" not in cache:
+            if not same or "rows" not in cache:  # any earlier copy of this sheet beats no monitoring at all
                 raise SheetError(f"The CCTV sheet could not be read and there is no earlier copy: {error}")
-    return cache["rows"], cache["readAt"], error, cache.get("emailRows"), cache.get("emailError")
+    # A cache written before the Monitor column has no tabsFrom: its tabs came from cctv.sheet_tabs.
+    return {"rows": cache["rows"], "readAt": cache["readAt"], "error": error, "emailRows": cache.get("emailRows"),
+            "emailError": cache.get("emailError"), "tabs": cache.get("tabs", []), "tabsFrom": cache.get("tabsFrom", "config"),
+            "tabProblems": cache.get("tabProblems", [])}
 
 
-def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None):
+def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None):
     """Snapshot for cctv.json in sheet mode (same shape as SolarWinds mode, plus sheet fields)."""
     from .cctv import institutes, summarize
     from .cctv_mail import parse_email_config
     cc = cfg["cctv"]
     now = now or datetime.now(timezone.utc)
-    rows, read_at, read_error, email_rows, email_error = load_sheet(cfg, store, now, reader, email_reader)
-    devices, problems, skipped = parse(rows)
-    email_cfg = parse_email_config(email_rows, cc.get("email_config_tab") or "Email Config", email_error,
-                                   [t for t in cc["sheet_tabs"] if any(d["tab"] == t for d in devices)])
-    problems = problems + email_cfg["problems"]
+    sheet = load_sheet(cfg, store, now, reader, email_reader, lister)
+    read_at, read_error, tabs = sheet["readAt"], sheet["error"], sheet["tabs"]
+    devices, problems, skipped = parse(sheet["rows"])
+    email_cfg = parse_email_config(sheet["emailRows"], cc.get("email_config_tab") or "Email Config", sheet["emailError"],
+                                   [t for t in tabs if any(d["tab"] == t for d in devices)])
+    problems = sheet["tabProblems"] + problems + email_cfg["problems"]
     results = check_all([d["ip"] for d in devices], cc, probe)
     reach = store.read(*REACH_FILE, default={}) or {}
     seen, down = set(reach.get("seen", [])), dict(reach.get("down", {}))
@@ -370,6 +466,6 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             "summary": dict(summarize(devices, []), sheetProblems=len(problems)), "institutes": institutes(devices),
             "devices": devices, "sheetProblems": problems, "sheetRowsSkipped": skipped, "sheetReadAt": read_at,
             "sheetError": read_error, "emailConfig": email_cfg, "notInSolarWinds": [], "notInSolarWindsAt": None, "notInSolarWindsError": None,
-            "rules": {"source": "sheet", "sheetTabs": cc["sheet_tabs"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],
+            "rules": {"source": "sheet", "sheetTabs": tabs, "tabsFrom": sheet["tabsFrom"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],
                       "checkTries": cc["check_tries"], "escalateHours": limit, "pollMinutes": cc["poll_minutes"],
                       "sheetMinutes": cc["sheet_minutes"], "ipamRanges": []}}

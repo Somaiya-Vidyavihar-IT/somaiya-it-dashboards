@@ -160,10 +160,46 @@ def validate(raw):
     srv.setdefault("python", "")
     srv["network_team"] = sorted({e.strip().lower() for e in srv["network_team"] if e.strip()})
     srv["allowed_domains"] = [d.strip().lower() for d in srv["allowed_domains"] if d.strip()]
+    # cctv.email_team is its own list: it never falls back to server.network_team (dashboard access only).
     cctv = validate_cctv(raw.get("cctv", {}))
-    if not cctv.get("email_team"):
-        cctv["email_team"] = list(srv["network_team"])
-    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv}
+    ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
+    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver}
+
+
+HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+
+
+def validate_ap_saver(raw):
+    """[ap_saver]: the AP power-saving pilot. Off unless enabled = true. Only mode = "log" exists: the collector
+    records which AP ports it WOULD turn off at night and on in the morning, and never changes a switch."""
+    sv = dict(raw or {})
+    sv.setdefault("enabled", False)
+    sv.setdefault("mode", "log")
+    sv.setdefault("ap_subnets", [])
+    sv.setdefault("start", "19:30")      # IST: first check of the evening
+    sv.setdefault("end", "06:00")        # IST: everything back on
+    sv.setdefault("zero_checks", 3)      # this many 0-client checks in a row (10 minutes apart) -> off
+    if not isinstance(sv["enabled"], bool):
+        raise ConfigError("ap_saver.enabled must be true or false")
+    if sv["mode"] != "log":
+        raise ConfigError('ap_saver.mode must be "log": only the log-only pilot exists; nothing is ever '
+                          "changed on a switch")
+    for key in ("start", "end"):
+        if not isinstance(sv[key], str) or not HHMM.fullmatch(sv[key]):
+            raise ConfigError(f'ap_saver.{key} must be a 24-hour time such as "19:30"')
+    if sv["start"] == sv["end"]:
+        raise ConfigError("ap_saver.start and ap_saver.end must differ")
+    if not isinstance(sv["zero_checks"], int) or isinstance(sv["zero_checks"], bool) or not 1 <= sv["zero_checks"] <= 12:
+        raise ConfigError("ap_saver.zero_checks must be a whole number from 1 to 12")
+    try:
+        if not isinstance(sv["ap_subnets"], list):
+            raise ValueError('expected a list such as ["10.20.30.0/24"]')
+        sv["ap_nets"] = [ipaddress.IPv4Network(x, strict=False) for x in sv["ap_subnets"]]
+    except (ValueError, TypeError) as exc:
+        raise ConfigError(f"ap_saver.ap_subnets has an invalid IPv4 subnet: {exc}")
+    if sv["enabled"] and not sv["ap_nets"]:
+        raise ConfigError("ap_saver.ap_subnets must list the pilot APs' subnet(s) when ap_saver is enabled")
+    return sv
 
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -188,7 +224,8 @@ def validate_cctv(raw):
     cc.setdefault("check_timeout_ms", 1000)
     cc.setdefault("check_tries", 2)           # down only after this many failed attempts in one round
     cc.setdefault("check_workers", 64)
-    # Emails (sheet mode). The on/off switch and the recipients are in the sheet's email_config_tab.
+    # Emails (sheet mode). Each entity's Off / Test / On switch (its Emails column) and the recipients are in the
+    # sheet's email_config_tab.
     cc.setdefault("email_config_tab", "Email Config")
     cc.setdefault("mail_from", "itsurveillance@somaiya.edu")
     cc.setdefault("mail_from_name", "Somaiya CCTV Monitoring")
@@ -196,7 +233,9 @@ def validate_cctv(raw):
     cc.setdefault("smtp_port", 587)
     cc.setdefault("smtp_starttls", True)
     cc.setdefault("smtp_username", "")        # blank = relay without login (e.g. Google SMTP relay by IP)
-    cc.setdefault("email_team", [])           # IT Network Team copy / test recipients; blank = server.network_team
+    cc.setdefault("email_team", [])           # Test recipients, urgent/escalation copy; blank = none
+    cc.setdefault("system_to", [])            # system mails To; blank = email_team
+    cc.setdefault("system_cc", [])            # system mails Cc; blank = none
     cc.setdefault("dashboard_url", "https://somaiya-vidyavihar-it.github.io/somaiya-it-dashboards/#cctv-monitoring")
     cc.setdefault("nvr_down_checks", 2)       # NVR down email after this many failed rounds in a row
     cc.setdefault("mass_down_min", 5)         # "many cameras down" email: at least this many cameras ...
@@ -204,6 +243,22 @@ def validate_cctv(raw):
     cc.setdefault("digest_time", "09:00")     # daily site report, IST
     cc.setdefault("escalate_again_days", 7)
     cc.setdefault("urgent_per_site_hour", 4)
+    # Recording check (sheet mode): log in to each NVR read-only and judge whether cameras recorded.
+    cc.setdefault("recording_check", False)       # off until the NVR password is stored (netmon set-password nvr)
+    cc.setdefault("nvr_username", "svvmonitor")   # read-only NVR account; its password is in Credential Manager
+    cc.setdefault("nvr_port", 80)
+    cc.setdefault("recording_minutes", 60)        # run the recording check at most this often
+    cc.setdefault("recording_window_hours", 24)   # look this far back for recordings
+    cc.setdefault("recording_gap_minutes", 120)   # a gap in recording longer than this is a fault
+    cc.setdefault("retention_min_days", 15)       # NVR should keep at least this many days of video
+    cc.setdefault("retention_time", "07:00")      # daily retention check, IST
+    cc.setdefault("retention_search_days", 30)    # how far back to look for the oldest recording
+    cc.setdefault("recording_escalate_days", 7)   # escalate a recording fault after this many days
+    cc.setdefault("clock_tolerance_minutes", 2)   # NVR clock may differ from this server by this much
+    cc.setdefault("recording_workers", 4)         # NVRs checked at the same time
+    cc.setdefault("nvr_timeout_s", 20)            # connect/login/read timeout per NVR request
+    cc.setdefault("nvr_search_timeout_s", 60)     # timeout for one recording search
+    cc.setdefault("report_rows_max", 0)           # rows per recording table in emails; 0 = all
     cc.setdefault("solarwinds_host", "")
     cc.setdefault("solarwinds_port", 17774)
     cc.setdefault("solarwinds_username", "")
@@ -231,8 +286,10 @@ def validate_cctv(raw):
         if not isinstance(tabs, list) or not all(isinstance(t, str) and t.strip() for t in tabs):
             raise ConfigError('cctv.sheet_tabs must be a list of tab names, e.g. ["VTI", "HPC"]')
         cc["sheet_tabs"] = [t.strip() for t in tabs]
-        if cc["enabled"] and not cc["sheet_tabs"]:
-            raise ConfigError("cctv.sheet_tabs is empty: list the finished tabs to monitor")
+        cc["email_config_tab"] = str(cc["email_config_tab"]).strip()
+        if cc["enabled"] and not cc["sheet_tabs"] and not cc["email_config_tab"]:
+            raise ConfigError("cctv.sheet_tabs is empty and there is no email_config_tab: list the tabs to monitor, "
+                              "or add a Monitor column to the Email Config tab")
         if cc["check"] not in ("ping", "tcp"):
             raise ConfigError('cctv.check must be "ping" or "tcp"')
         ports = cc["tcp_ports"]
@@ -244,21 +301,35 @@ def validate_cctv(raw):
                                ("urgent_per_site_hour", 1, 100)):
             if not isinstance(cc[key], int) or not low <= cc[key] <= high:
                 raise ConfigError(f"cctv.{key} must be a whole number from {low} to {high}")
+        for key, low, high in (("nvr_port", 1, 65535), ("recording_minutes", 15, 1440), ("recording_window_hours", 1, 168),
+                               ("recording_gap_minutes", 10, 1440), ("retention_min_days", 1, 365),
+                               ("retention_search_days", 2, 365), ("recording_escalate_days", 1, 60),
+                               ("clock_tolerance_minutes", 1, 60), ("recording_workers", 1, 16),
+                               ("nvr_timeout_s", 5, 120), ("nvr_search_timeout_s", 10, 600), ("report_rows_max", 0, 1000)):
+            if isinstance(cc[key], bool) or not isinstance(cc[key], int) or not low <= cc[key] <= high:
+                raise ConfigError(f"cctv.{key} must be a whole number from {low} to {high}")
+        if cc["retention_search_days"] <= cc["retention_min_days"]:
+            raise ConfigError("cctv.retention_search_days must be more than cctv.retention_min_days")
+        if not isinstance(cc["recording_check"], bool):
+            raise ConfigError("cctv.recording_check must be a bool: true or false")
+        cc["nvr_username"] = str(cc["nvr_username"]).strip()
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cc["retention_time"])):
+            raise ConfigError('cctv.retention_time must be HH:MM (24 h, IST), e.g. "07:00"')
         if not isinstance(cc["mass_down_fraction"], (int, float)) or not 0 < cc["mass_down_fraction"] <= 1:
             raise ConfigError("cctv.mass_down_fraction must be a number above 0 and up to 1, e.g. 0.5")
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cc["digest_time"])):
             raise ConfigError('cctv.digest_time must be HH:MM (24 h, IST), e.g. "09:00"')
-        cc["email_config_tab"] = str(cc["email_config_tab"]).strip()
         if cc["email_config_tab"] in cc["sheet_tabs"]:
             raise ConfigError("cctv.email_config_tab must not also be listed in cctv.sheet_tabs")
         for key in ("mail_from", "smtp_username"):
             cc[key] = str(cc[key]).strip()
         if cc["email_config_tab"] and not EMAIL_RE.fullmatch(cc["mail_from"]):
             raise ConfigError("cctv.mail_from must be one email address, e.g. itsurveillance@somaiya.edu")
-        if not isinstance(cc["email_team"], list) or not all(isinstance(e, str) and EMAIL_RE.fullmatch(e.strip())
-                                                                for e in cc["email_team"]):
-            raise ConfigError('cctv.email_team must be a list of email addresses, e.g. ["a@somaiya.edu"]')
-        cc["email_team"] = sorted({e.strip().lower() for e in cc["email_team"]})
+        for key in ("email_team", "system_to", "system_cc"):
+            if not isinstance(cc[key], list) or not all(isinstance(e, str) and EMAIL_RE.fullmatch(e.strip())
+                                                        for e in cc[key]):
+                raise ConfigError(f'cctv.{key} must be a list of email addresses, e.g. ["a@somaiya.edu"]')
+            cc[key] = sorted({e.strip().lower() for e in cc[key]})
     else:
         cc["enabled"] = bool(cc["solarwinds_host"])
     if cc["source"] == "solarwinds" and cc["enabled"] and "<" in cc["solarwinds_host"]:

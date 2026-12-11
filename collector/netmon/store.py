@@ -9,11 +9,14 @@ REFRESH_STALE_SECONDS = 15 * 60  # one switch: login + about a dozen show comman
 # The uplink task is stopped by Task Scheduler after 9 minutes and starts every 10: a lock older than
 # 9.5 minutes was left by a stopped round, so the next start (about 600 s later) takes it over.
 UPLINKS_STALE_SECONDS = 570
+# The hourly WLC task is stopped by Task Scheduler after 20 minutes; a lock older than 25 was left by a stopped read.
+WLC_STALE_SECONDS = 25 * 60
 WRITE_TRIES, WRITE_RETRY_SECONDS = 5, 0.2
 
 
 def _stale(name):
-    return {"refresh.lock": REFRESH_STALE_SECONDS, "uplinks.lock": UPLINKS_STALE_SECONDS}.get(name, LOCK_STALE_SECONDS)
+    return {"refresh.lock": REFRESH_STALE_SECONDS, "uplinks.lock": UPLINKS_STALE_SECONDS,
+            "wlc.lock": WLC_STALE_SECONDS}.get(name, LOCK_STALE_SECONDS)
 
 
 class Store:

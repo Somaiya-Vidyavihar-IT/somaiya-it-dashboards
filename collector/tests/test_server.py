@@ -155,6 +155,23 @@ class ApiEndToEnd(unittest.TestCase):
             self.assertIn("run-request by=net@somaiya.edu", fh.read())
 
 
+    def test_hourly_wlc_read_is_not_a_switch_refresh(self):
+        """The hourly WLC read holds refresh.lock for its rebuild: status says not refreshing, and a Refresh
+        or Remove pressed then gets a plain 'try again' instead of '<some switch> is being refreshed'."""
+        self.store.write({"records": []}, "state", "last-run.json")
+        self.store.write({"schema": 1, "devices": [{"ip": "10.0.0.1"}]}, "latest.json")
+        self.store.write({"readAt": "2026-12-02T05:20:00Z", "trigger": "hourly", "error": None,
+                          "wlcs": [{"host": "10.0.0.5", "ok": True, "aps": 2, "error": None}]}, "wlc-status.json")
+        self.assertTrue(self.store.acquire({"action": "wlc", "by": "hourly WLC read"}, "refresh.lock"))
+        status = json.loads(self.req("GET", "/api/v1/status", "good")[1])
+        self.assertFalse(status["refreshing"])
+        self.assertEqual(status["wlc"]["readAt"], "2026-12-02T05:20:00Z")
+        resp, body = self.req("POST", "/api/v1/refresh", "good", body={"ip": "10.0.0.1"})
+        self.assertEqual(resp.status, 409)
+        self.assertIn("hourly WLC read", json.loads(body)["error"])
+        self.assertEqual(self.refreshes, [])
+        self.store.release("refresh.lock")
+
     def test_refresh_one_switch(self):
         post = lambda body, token="good": self.req("POST", "/api/v1/refresh", token, body=body)
         self.assertEqual(post({"ip": "10.0.0.1"}, "outsider")[0].status, 403)
@@ -339,3 +356,32 @@ class ApiEndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServeStartsRecording(unittest.TestCase):
+    def serve(self, **cctv):
+        from netmon import server
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg = config.validate({"collector": {"switch_username": "u", "data_dir": tmp.name},
+                               "subnets": [{"cidr": "10.0.0.0/24"}],
+                               "server": {"host": "127.0.0.1", "port": 0, "google_client_id": CLIENT,
+                                          "network_team": ["net@somaiya.edu"]},
+                               "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"],
+                                        "viewers": ["guard@somaiya.edu"], **cctv}})
+        fake = mock.MagicMock()
+        with mock.patch.object(server, "NetmonServer", return_value=fake),                 mock.patch("netmon.cctv_recording_service.RecordingPoller") as poller,                 mock.patch.object(server, "log") as log:
+            server.serve(cfg, dev_http=True)
+        return fake, poller, log
+
+    def test_serve_starts_recording_only_when_on(self):
+        fake, poller, _ = self.serve()
+        fake.cctv.start.assert_called_once()
+        poller.assert_not_called()
+
+    def test_serve_starts_recording_thread_when_on(self):
+        fake, poller, log = self.serve(recording_check=True, recording_minutes=30)
+        poller.assert_called_once()
+        poller.return_value.start.assert_called_once()
+        self.assertIn("CCTV recording check: every %s min", [c.args[0] for c in log.info.call_args_list])
+        self.assertIn(30, [a for c in log.info.call_args_list for a in c.args[1:]])

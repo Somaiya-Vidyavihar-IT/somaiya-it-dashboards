@@ -193,6 +193,29 @@ class ConfigRules(unittest.TestCase):
         self.assertEqual(cc["viewers"], ["a@somaiya.edu"])
         self.assertEqual(cc["solarwinds_cert_sha256"], "ab" * 32)
 
+    def test_email_team_is_its_own_list_and_never_the_network_team(self):
+        base = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "192.0.2.0/24"}],
+                "server": {"network_team": ["net@somaiya.edu"]}}
+        cctv = {"source": "sheet", "sheet_id": "1" + "A" * 43, "viewers": ["v@somaiya.edu"]}
+        blank = config.validate(dict(base, cctv=dict(cctv)))
+        self.assertEqual(blank["cctv"]["email_team"], [])
+        own = config.validate(dict(base, cctv=dict(cctv, email_team=[" Mail@Somaiya.edu "])))
+        self.assertEqual(own["cctv"]["email_team"], ["mail@somaiya.edu"])
+        self.assertEqual(own["server"]["network_team"], ["net@somaiya.edu"])
+
+    def test_system_to_and_cc_lists(self):
+        base = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "192.0.2.0/24"}]}
+        cctv = {"source": "sheet", "sheet_id": "1" + "A" * 43, "viewers": ["v@somaiya.edu"]}
+        blank = config.validate(dict(base, cctv=dict(cctv)))
+        self.assertEqual((blank["cctv"]["system_to"], blank["cctv"]["system_cc"]), ([], []))
+        own = config.validate(dict(base, cctv=dict(cctv, system_to=[" B@Somaiya.edu ", "a@somaiya.edu"],
+                                                     system_cc=["c@somaiya.edu"])))
+        self.assertEqual((own["cctv"]["system_to"], own["cctv"]["system_cc"]),
+                         (["a@somaiya.edu", "b@somaiya.edu"], ["c@somaiya.edu"]))
+        for key, bad in (("system_to", "a@somaiya.edu"), ("system_cc", ["not an address"])):
+            with self.assertRaises(config.ConfigError):
+                config.validate(dict(base, cctv=dict(cctv, **{key: bad})))
+
 
 class FakePoller:
     def __init__(self):

@@ -1,5 +1,5 @@
 # Registers the netmon scheduled tasks on the collector host. Run in an elevated PowerShell.
-# Review before running: it creates four tasks that run as the given service account.
+# Review before running: it creates six tasks that run as the given service account.
 #
 #   .\install-tasks.ps1 -ServiceAccount 'CAMPUS\svc-netmon' -AppDir 'C:\netmon\app\collector' `
 #       -Python 'C:\netmon\venv\Scripts\python.exe' -Config 'C:\netmon\config.toml'
@@ -8,6 +8,8 @@
 #   netmon-full-run   08:00 and 16:30 daily  -> python -m netmon run
 #   netmon-reach      every 15 minutes       -> python -m netmon reach
 #   netmon-uplinks    every 10 minutes       -> python -m netmon uplinks
+#   netmon-wlc        every hour             -> python -m netmon wlc
+#   netmon-apsaver    every 10 minutes       -> python -m netmon apsaver (AP power-saving pilot, log-only)
 #   netmon-api        at startup, restarts   -> python -m netmon serve
 param(
   [Parameter(Mandatory)] [string] $ServiceAccount,
@@ -91,12 +93,28 @@ $uplinkSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInst
 Register-ScheduledTask -TaskName 'netmon-uplinks' -Action (New-NetmonAction 'uplinks') -Trigger $uplinkTrigger -Settings $uplinkSettings `
   -User $ServiceAccount -Password $pw -RunLevel Limited -Description 'Outgoing load of switch uplink ports every 10 minutes (alert at 75%)' -Force | Out-Null
 
+# Aruba WLCs (access points) every hour: the same read-only show commands as a full run, then the snapshot's AP
+# data is rebuilt (no switch logins). Skipped while a full run goes (it reads the WLCs itself). Starts at 00:20
+# so it is clear of the 08:00 / 16:30 full-run start and the uplink rounds' :00 start.
+$wlcTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddMinutes(20)) -RepetitionInterval (New-TimeSpan -Hours 1)
+$wlcSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 20)
+Register-ScheduledTask -TaskName 'netmon-wlc' -Action (New-NetmonAction 'wlc') -Trigger $wlcTrigger -Settings $wlcSettings `
+  -User $ServiceAccount -Password $pw -RunLevel Limited -Description 'Aruba WLC access point read every hour (read-only)' -Force | Out-Null
+
+# AP power-saving pilot, LOG-ONLY: every 10 minutes; it does nothing unless [ap_saver] enabled = true, and
+# outside its night window it only closes the previous night. One read-only 'show ap active' on the pilot APs'
+# WLC(s); it never logs in to a switch.
+$apsaverTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 10)
+$apsaverSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+Register-ScheduledTask -TaskName 'netmon-apsaver' -Action (New-NetmonAction 'apsaver') -Trigger $apsaverTrigger -Settings $apsaverSettings `
+  -User $ServiceAccount -Password $pw -RunLevel Limited -Description 'AP power-saving pilot, log-only: pilot APs client check every 10 minutes at night' -Force | Out-Null
+
 $apiSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
   -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName 'netmon-api' -Action (New-NetmonAction 'serve') -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $apiSettings `
   -User $ServiceAccount -Password $pw -RunLevel Limited -Description 'Campus-only HTTPS API for the hub Network Monitoring page' -Force | Out-Null
 
-Write-Host 'Registered netmon-full-run, netmon-reach, netmon-uplinks and netmon-api.'
+Write-Host 'Registered netmon-full-run, netmon-reach, netmon-uplinks, netmon-wlc, netmon-apsaver and netmon-api.'
 
 # Proof that Windows really launches tasks as this account: start the API and look at LastRunTime.
 # A task that never ran keeps LastRunTime in 1999 and LastTaskResult 267011.

@@ -106,9 +106,11 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
    dev({kind:'camera',matchedBy:'sheet',name:'Lab - Lobby <i>x</i>',ip:'192.0.2.11',institute:'Lab',tab:'Lab',row:3,nvr:'Lab - NVR (192.0.2.10)',status:'down',downSince:'2026-11-10T06:00:00Z',downSinceExact:true,downSinceSource:'observed',downHours:72,escalated:true}),
    dev({kind:'camera',matchedBy:'sheet',name:'Lab - Gate',ip:'192.0.2.12',institute:'Lab',tab:'Lab',row:4,nvr:'Lab - NVR (192.0.2.10)'})],
   sheetProblems:[{tab:'Lab',row:9,issue:'IP missing or not valid',text:'10.1. <b>1</b>.76'}],notInSolarWinds:[],
-  email:{mode:'test',switch:'Test',mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',lastSentAt:'2026-11-13T05:00:00Z',sentToday:2,waiting:1,lastError:'SMTPAuthenticationError: bad <i>password</i>',
-   recipients:{Lab:{to:['spoc@somaiya.edu'],cc:['partner<b>@example.com'],escalation:[]}}},
-  rules:{source:'sheet',sheetTabs:['Lab'],check:'ping',tcpPorts:[80,554],checkTries:2,escalateHours:48,pollMinutes:5,sheetMinutes:15,ipamRanges:[]}};
+  email:{modes:{Lab:'on',Hall:'test',Gym:'off','Pool <b>x</b>':'test'},counts:{live:1,test:1,off:1},monitored:['Gym','Hall','Lab'],anyActive:true,
+   mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',lastSentAt:'2026-11-13T05:00:00Z',sentToday:2,waiting:1,lastError:'SMTPAuthenticationError: bad <i>password</i>',
+   recipients:{Lab:{to:['spoc@somaiya.edu'],cc:['partner<b>@example.com'],escalation:[]},Hall:{to:['hall@somaiya.edu'],cc:[],escalation:[]},
+    Gym:{to:['gym@somaiya.edu'],cc:[],escalation:[]},'Pool <b>x</b>':{to:['pool@somaiya.edu'],cc:[],escalation:[]}}},
+  rules:{source:'sheet',sheetTabs:['Lab'],tabsFrom:'email-config',check:'ping',tcpPorts:[80,554],checkTries:2,escalateHours:48,pollMinutes:5,sheetMinutes:15,ipamRanges:[]}};
  h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  assert.equal(h.el('eyebrow').textContent,'CAMPUS CCTV · FROM THE CCTV SHEET');
  assert.equal(h.el('nav-gap').hidden,true,'No SolarWinds gap tab in sheet mode');assert.equal(h.el('nav-problems').hidden,false);
@@ -119,11 +121,90 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.el('prob-rows').innerHTML.includes('10.1. &lt;b&gt;1&lt;/b&gt;.76'),'Sheet text is escaped');
  assert.ok(h.el('stats').innerHTML.includes('SHEET PROBLEMS')&&!h.el('stats').innerHTML.includes('NOT IN SOLARWINDS'));
  assert.ok(h.el('esc-rows').innerHTML.includes('3 d 0 h')&&!h.el('esc-rows').innerHTML.includes('≥'),'Observed outages are exact');
- assert.ok(h.el('rules').innerHTML.includes('ping (ICMP)'));assert.equal(h.el('poll-now').textContent,'Check now');
- assert.ok(h.el('email-note').textContent.startsWith('Test: emails go only to the IT Network Team'),'Email switch state is shown');
+ assert.ok(h.el('rules').innerHTML.includes('ping (ICMP)'));
+ const rulesCase=async(rules,body,want,note)=>{h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,rules:{...sheetSnap.rules,...rules}}}:viewer(p,m));await h.connect();const t=h.el('rules').innerHTML;assert.ok(t.startsWith('<li>'+want+' Rows whose'),'Rules line exact: '+t.slice(0,160));if(note!==undefined)assert.ok(h.el('prob-note').textContent.startsWith(note),'Problems note: '+h.el('prob-note').textContent)};
+ await rulesCase({tabsFrom:'email-config'},0,'Devices come from the CCTV sheet, tabs Lab (from the Email Config Monitor column).','1 row in Lab not monitored · ');
+ await rulesCase({tabsFrom:'config'},0,'Devices come from the CCTV sheet, tabs Lab (from the VM config).');
+ await rulesCase({tabsFrom:'previous'},0,'Devices come from the CCTV sheet, tabs Lab (previous list kept: see Sheet problems).');
+ await rulesCase({tabsFrom:undefined},0,'Devices come from the CCTV sheet, tabs Lab.');
+ await rulesCase({sheetTabs:[],tabsFrom:'none'},0,'No sheet tab is monitored: see Sheet problems.','1 row not monitored · no tab is monitored · 2 HDD rows skipped · ');
+ h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();assert.equal(h.el('poll-now').textContent,'Check now');
+ assert.ok(h.el('email-note').textContent.startsWith("Per entity: Emails column in the sheet's Email Config tab · Live 1 · Trial (Test) 1 · Trial (Off) 1 · from itsurveillance@somaiya.edu · daily report at 09:00 IST"),'Per-entity counts: '+h.el('email-note').textContent);
  assert.ok(h.el('email-note').textContent.includes('1 waiting to be sent')&&h.el('email-note').textContent.includes('last error: SMTPAuthenticationError'));
+ assert.ok(h.el('email-note').classList.contains('error-note'),'A send error is highlighted');
  assert.ok(h.el('email-rows').innerHTML.includes('partner&lt;b&gt;@example.com')&&h.el('email-rows').innerHTML.includes('spoc@somaiya.edu'),'Recipients are listed, escaped');
+ {const rows=h.el('email-rows').innerHTML.split('</tr>'),row=name=>rows.find(r=>r.includes('<td>'+name+'</td>'))||'';
+  assert.ok(row('Lab').includes('>Live<')&&!row('Lab').includes('Trial'),'On = Live: '+row('Lab'));
+  assert.ok(row('Hall').includes('>Trial (Test)<'),'Test = Trial (Test)');assert.ok(row('Gym').includes('>Trial (Off)<'),'Off = Trial (Off)');
+  assert.ok(row('Pool &lt;b&gt;x&lt;/b&gt;').includes('>Not monitored<'),'An entity that is not monitored is not called Trial');
+  assert.ok(!h.el('email-rows').innerHTML.includes('<b>x</b>'),'Entity names are escaped');
+  assert.ok(row('Lab').indexOf('>Live<')<row('Lab').indexOf('spoc@somaiya.edu'),'The Emails column comes before the recipients');}
+ const emailCase=async email=>{h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,email}}:viewer(p,m));await h.connect();return [h.el('email-note'),h.el('email-rows').innerHTML]};
+ {const [note,rows]=await emailCase({mode:'test',switch:'Test',mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',sentToday:0,waiting:0,lastError:null,recipients:{Lab:{to:['spoc@somaiya.edu'],cc:[],escalation:[]}}});
+  assert.ok(note.textContent.startsWith("Test: emails go only to the IT Network Team · switch in the sheet's Email Config tab"),'Old collector: the old switch note: '+note.textContent);
+  assert.ok(rows.includes('<td>Lab</td><td>—</td>'),'Old collector: no per-entity state');}
+ {const [note,rows]=await emailCase({mode:'error',lastError:'KeyError: <b>x</b>'});
+  assert.ok(note.textContent.startsWith('Email rules failed')&&note.classList.contains('error-note'),'Failed rules: '+note.textContent);
+  assert.ok(rows.includes('No entities in the Email Config tab.'));}
+ h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  h.blobs.length=0;vm.runInContext("downloadCsv('camera')",h.ctx);assert.ok(h.blobs[0].includes('Sheet tab')&&h.blobs[0].includes('Lab - NVR (192.0.2.10)'));
 
- console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode.');
+
+ // Recording check (invented NVR results): columns, tiles, Recording tab, escaping, off and degraded cases.
+ const recSnap=()=>{const r=JSON.parse(JSON.stringify(snapshot));
+  r.devices.find(d=>d.id===1).recordingCheck={status:'ok',error:null,checkedAt:'2026-11-10T05:30:00Z',retentionDays:12,retentionPlus:false,disksOk:true,clockOffsetMin:5.13,shortRetention:true,clockOff:true};
+  r.devices.find(d=>d.id===2).recordingCheck={status:'login-refused',error:'NVR refused the login <b>x</b>',checkedAt:'2026-11-10T05:30:00Z',retentionDays:30,retentionPlus:true,disksOk:false,clockOffsetMin:-1,shortRetention:false,clockOff:false};
+  const cam=(id,o)=>Object.assign(r.devices.find(d=>d.id===id),o);
+  cam(3,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:4,recording:{verdict:'gaps',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:4,places:[['192.0.2.1',4]],coveragePct:63,longestGapMin:180,since:null,faultDays:1,stale:false}});
+  cam(4,{nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:7,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:7,places:[['192.0.2.1',7]],coveragePct:0,longestGapMin:1440,since:null,faultDays:2,stale:true}});
+  cam(5,{recording:{verdict:'not-checked'}});
+  r.devices.push(dev({id:6,name:'Dock cam',ip:'192.0.2.13',institute:'Engineering',nvr:'ENG-NVR-1 (192.0.2.1)',nvrChannel:8,recording:{verdict:'not-recording',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:8,places:[['192.0.2.1',8]],coveragePct:0,longestGapMin:1440,since:null,faultDays:3,stale:false}}));
+  r.summary.recording={notRecording:1,gaps:1,nvrsShortRetention:1,nvrsProblem:1};
+  r.recording={enabled:true,retentionMinDays:20,generatedAt:'2026-11-10T05:30:00Z',stale:false,
+   notOnNvr:[{tab:'Engineering',ip:'192.0.2.12',name:'Camera <img src=x>',row:9}],
+   notInSheet:[{tab:'Engineering',nvr:'192.0.2.1',nvrName:'ENG-NVR-1',channel:9,name:'Chan <img src=y onerror=alert(1)>',ip:'192.0.2.99'}],
+   recordedTwice:[{tab:'Engineering',ip:'192.0.2.10',name:'Lift cam',places:[['192.0.2.1',3],['192.0.2.2',5]]}],
+   seconds:412.3,nvrStatus:{ok:9,partial:1,unreachable:1},
+   problems:[{tab:'Engineering',nvr:'192.0.2.2',issue:'Login refused <i>z</i>'}]};
+  return r};
+ const withSnap=(body)=>(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body}:viewer(p,m);
+ h=harness(API,withSnap(recSnap()));await h.connect();
+ assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('RECORDING GAPS')&&h.el('stats').innerHTML.includes('NVRS UNDER 20 DAYS'),'Retention minimum comes from the snapshot');
+ assert.ok(h.el('cam-rows').innerHTML.includes('Gaps 3 h')&&h.el('cam-rows').innerHTML.includes('(63%)')&&h.el('cam-rows').innerHTML.includes('Not recording'));
+ assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Stale verdicts are marked');
+ assert.ok(h.el('cam-rows').innerHTML.includes('Not on NVR'),'A camera missing on the NVR says so');
+ assert.ok(h.el('cam-rows').innerHTML.includes('192.0.2.1 · ch 4'),'NVR and channel shown');
+ assert.ok(h.el('nvr-rows').innerHTML.includes('12 d')&&h.el('nvr-rows').innerHTML.includes('30+ d')&&h.el('nvr-rows').innerHTML.includes('clock 5.1 min fast'),'NVR retention and clock');
+ assert.ok(h.el('nvr-rows').innerHTML.includes('login-refused')&&h.el('nvr-rows').innerHTML.includes('title="NVR refused the login &lt;b&gt;x&lt;/b&gt;"')&&h.el('nvr-rows').innerHTML.includes('Fault'),'NVR check status with escaped error');
+ assert.equal(h.el('nav-recording').hidden,false);
+ const rr=h.el('rec-rows').innerHTML;
+ assert.ok(rr.includes('Sheet and NVR')&&rr.includes('Recorded twice')&&rr.includes('Not recording')&&rr.includes('Recording gaps')&&rr.includes('NVR problems'));
+ assert.ok(!rr.includes('<img')&&!rr.includes('<i>')&&rr.includes('Chan &lt;img src=y'),'Channel names from the NVR and the sheet are escaped');
+ assert.ok(h.el('rec-problems').innerHTML.includes('Login refused &lt;i&gt;z&lt;/i&gt;'),'Connection lists problems escaped');
+ assert.ok(h.el('rec-status').textContent.includes('On'),'Connection shows recording check on');
+ assert.ok(rr.includes('192.0.2.1 · ch 3, 192.0.2.2 · ch 5')&&!rr.includes('places'),'Recorded twice lists the NVR channels');
+ assert.ok(h.el('rec-last').textContent.endsWith(', took 412 s, NVRs: 9 ok, 1 partial, 1 unreachable'),'Connection shows the round duration and NVR counts: '+h.el('rec-last').textContent);
+ h.el('cam-state').value='recording';vm.runInContext('renderCameras()',h.ctx);assert.equal(h.el('cam-count').textContent,'2 of 4 cameras','Recording filter keeps problem cameras, not the ping-down one');
+ h.el('cam-state').value='';vm.runInContext('renderCameras()',h.ctx);
+ assert.ok(h.el('nvr-rows').innerHTML.includes('&lt; 20 d')&&h.el('rec-rows').innerHTML.includes('minimum 20 d'),'Short-retention text uses the snapshot minimum');
+ assert.ok(!h.el('rec-rows').innerHTML.includes('192.0.2.11'),'A ping-down camera is not in the Recording tab');
+ assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Cameras tab still shows the true verdict');
+ // Stale: a notice replaces the lists.
+ const stale=recSnap();stale.recording.stale=true;stale.recording.problems=[{tab:'',nvr:'',issue:'The recording check has not finished since 09 Nov 10:00 IST'}];
+ h=harness(API,withSnap(stale));await h.connect();
+ assert.ok(h.el('rec-rows').innerHTML.includes('Recording results are out of date')&&h.el('rec-rows').innerHTML.includes('has not finished since 09 Nov')&&!h.el('rec-rows').innerHTML.includes('Recorded twice'));
+ // Summary and retention minimum missing: no crash, counts from the devices (ping-down camera left out), minimum 15.
+ const nosum=recSnap();delete nosum.summary.recording;delete nosum.recording.retentionMinDays;
+ h=harness(API,withSnap(nosum));await h.connect();assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('NVRS UNDER 15 DAYS'));
+ assert.ok(h.el('stats').innerHTML.includes('<strong>1</strong><small>Cameras with no video'),'Fallback count skips the ping-down camera');
+ // Recording off: nothing recording-related is shown.
+ const off=recSnap();off.recording={enabled:false};delete off.summary.recording;
+ h=harness(API,withSnap(off));await h.connect();
+ assert.equal(h.el('nav-recording').hidden,true,'No Recording tab when the check is off');
+ assert.ok(!h.el('stats').innerHTML.includes('NOT RECORDING')&&!h.el('cam-rows').innerHTML.includes('Not recording')&&!h.el('cam-rows').innerHTML.includes('· ch ')&&!h.el('nvr-rows').innerHTML.includes('12 d'));
+ assert.ok(h.el('rec-status').textContent.includes('Off'));
+ // A snapshot from before the feature (no recording key at all) behaves like off.
+ h=harness(API,viewer);await h.connect();assert.equal(h.el('nav-recording').hidden,true);
+
+ console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check.');
 })().catch(e=>{console.error(e);process.exitCode=1});

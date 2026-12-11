@@ -8,8 +8,10 @@
   python -m netmon [--config PATH] serve [--dev-http]
   python -m netmon [--config PATH] capture --ip 10.0.0.1 [--platform auto|cisco_ios|cisco_nxos|cisco_s300] | --wlc 10.0.0.5
   python -m netmon [--config PATH] cctv
-  python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp
+  python -m netmon [--config PATH] apsaver [--report [--nights N]]
+  python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
+  python -m netmon [--config PATH] cctv-recording
   python -m netmon [--config PATH] check-config
   python -m netmon [--config PATH] fingerprint
   python -m netmon [--config PATH] make-cert --host netmon.somaiya.edu [--ip VM_IP]
@@ -33,6 +35,11 @@ def main(argv=None):
     r.add_argument("--by", default="")
     sub.add_parser("reach", help="15-minute TCP/22 reachability check")
     sub.add_parser("uplinks", help="10-minute uplink load check (outgoing rate of switch uplink ports)")
+    sub.add_parser("wlc", help="hourly WLC read: read the Aruba WLCs again and rebuild the snapshot's AP data")
+    sv = sub.add_parser("apsaver", help="AP power-saving pilot, log-only: check the pilot APs' clients (every 10 min "
+                                        "at night) and record which ports would be turned off / on; never changes a switch")
+    sv.add_argument("--report", action="store_true", help="print the summary of the last nights instead of checking")
+    sv.add_argument("--nights", type=int, default=14)
     f = sub.add_parser("refresh", help="re-read one switch from the last full run and rebuild the snapshot")
     f.add_argument("--ip", required=True)
     f.add_argument("--by", default="")
@@ -45,7 +52,8 @@ def main(argv=None):
     fg.add_argument("--by", default="")
     fg.add_argument("--locked", action="store_true", help=argparse.SUPPRESS)  # the API already took refresh.lock
     sub.add_parser("cctv", help="check cameras and NVRs once (the API does this every few minutes)")
-    mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the switch)")
+    sub.add_parser("cctv-recording", help="check what the NVRs record, once (the API does this every recording_minutes)")
+    mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the Emails switches)")
     mt.add_argument("--to", required=True)
     s = sub.add_parser("serve", help="HTTPS API for the hub page")
     s.add_argument("--dev-http", action="store_true", help="local testing only: plain HTTP on 127.0.0.1")
@@ -56,7 +64,7 @@ def main(argv=None):
     c.add_argument("--platform", default="auto", choices=sorted(config_mod.PLATFORMS))
     c.add_argument("--set", dest="cred_set", default="", help="switch credential set to use (default: try each)")
     p = sub.add_parser("set-password", help="store a password in Windows Credential Manager")
-    p.add_argument("kind", choices=["switch", "wlc", "solarwinds", "smtp"])
+    p.add_argument("kind", choices=["switch", "wlc", "solarwinds", "smtp", "nvr"])
     p.add_argument("--set", dest="cred_set", default="", help="switch credential set name from config.toml")
     sub.add_parser("check-config", help="validate config.toml and credentials")
     sub.add_parser("fingerprint", help="read the SSH banner and web page title of every collected switch, per model "
@@ -99,6 +107,17 @@ def main(argv=None):
     if args.cmd == "uplinks":
         from .uplinks import poll
         return poll(cfg)
+    if args.cmd == "wlc":
+        from .run import wlc_run
+        return wlc_run(cfg)
+    if args.cmd == "apsaver":
+        from . import apsaver
+        if args.report:
+            print(apsaver.report(cfg, args.nights))
+            return 0
+        return apsaver.run(cfg)
+    if args.cmd == "cctv-recording":
+        return _cctv_recording(cfg)
     if args.cmd == "cctv-mail-test":
         return _cctv_mail_test(cfg, args.to)
     if args.cmd == "cctv":
@@ -115,7 +134,8 @@ def main(argv=None):
             names = ", ".join(s["name"] for s in cfg["collector"]["switch_credential_sets"])
             raise SystemExit(f"Add --set NAME. Configured switch credential sets: {names}")
         label = {"switch": f"switch set '{args.cred_set}'", "wlc": "WLC", "solarwinds": "SolarWinds (read-only)",
-                 "smtp": f"the CCTV email account {cfg['cctv']['smtp_username']}"}[args.kind]
+                 "smtp": f"the CCTV email account {cfg['cctv']['smtp_username']}",
+                 "nvr": "NVR (read-only svvmonitor)"}[args.kind]
         pw = getpass.getpass(f"Password for {label} (typing is hidden): ")
         if not pw or pw != getpass.getpass("Type it again: "):
             raise SystemExit("Passwords were empty or did not match; nothing stored.")
@@ -150,13 +170,34 @@ def main(argv=None):
         cc = cfg["cctv"]
         if cc["enabled"] and cc["source"] == "sheet":
             sa = cc["service_account_file"]
-            print(f"  CCTV: sheet {cc['sheet_id'][:12]}..., tabs {', '.join(cc['sheet_tabs'])}, {cc['check']} check, "
+            if cc["email_config_tab"]:
+                tabs = (f"tabs from the Email Config Monitor column (VM list: "
+                        f"{', '.join(cc['sheet_tabs']) or 'none'}, used only until that column exists)")
+            else:
+                tabs = f"tabs {', '.join(cc['sheet_tabs'])}"
+            print(f"  CCTV: sheet {cc['sheet_id'][:12]}..., {tabs}, {cc['check']} check, "
                   f"{len(cc['viewers'])} viewer emails, every {cc['poll_minutes']} min")
             print(f"  {'found  ' if os.path.exists(sa) else 'MISSING'} {sa} (service account key for the CCTV sheet)")
             print(f"  CCTV emails: from {cc['mail_from']} via {cc['smtp_host']}:{cc['smtp_port']} "
-                  f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); switch and "
-                  f"recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
+                  f"({'login ' + cc['smtp_username'] if cc['smtp_username'] else 'relay, no login'}); per-entity Emails "
+                  f"column (Off / Test / On) and recipients in the sheet tab '{cc['email_config_tab']}'; team copy: {', '.join(cc['email_team']) or 'NONE'}")
+            print(f"  CCTV system emails: to {', '.join(cc['system_to'] or cc['email_team']) or 'NONE'}"
+                  f"{' (email_team)' if not cc['system_to'] and cc['email_team'] else ''}; cc {', '.join(cc['system_cc']) or '-'}")
             missing += not os.path.exists(sa)
+            if cc["recording_check"]:
+                try:
+                    found = bool(cc["nvr_username"] and creds._lookup(cfg, "nvr", cc["nvr_username"]))
+                except creds.CredentialError:
+                    found = False
+                print(f"  CCTV recording check: on, user {cc['nvr_username']}, password {'found' if found else 'MISSING'}, "
+                      f"every {cc['recording_minutes']} min")
+                missing += not found
+            else:
+                print("  CCTV recording check: off")
+            if not cc["email_team"]:
+                print("  WARNING: cctv.email_team is empty; entities in Test get nothing and the team copy of urgent "
+                      "emails goes to nobody" + ("" if cc["system_to"] else ", nor do system-problem emails (no system_to)")
+                      + ". Add email_team = [\"...\"] under [cctv].")
         elif cc["enabled"]:
             print(f"  CCTV: SolarWinds {cc['solarwinds_host']}:{cc['solarwinds_port']}, {len(cc['viewers'])} viewer emails, "
                   f"{len(cc['camera_ranges_nets'])} camera ranges, every {cc['poll_minutes']} min")
@@ -164,6 +205,12 @@ def main(argv=None):
             print("  CCTV: off (set cctv.sheet_id with source = \"sheet\", or cctv.solarwinds_host)")
         if cc["enabled"] and not cc["viewers"]:
             print("  WARNING: cctv.viewers is empty; nobody can open the CCTV dashboard.")
+        sv = cfg["ap_saver"]
+        if sv["enabled"]:
+            print(f"  AP saver: LOG-ONLY, APs in {', '.join(sv['ap_subnets'])}, checks {sv['start']}-{sv['end']} IST, "
+                  f"off after {sv['zero_checks']} checks with 0 clients (no switch is ever changed)")
+        else:
+            print("  AP saver: off")
         return 1 if missing else 0
 
 
@@ -177,8 +224,8 @@ def _cctv_mail_test(cfg, to):
         ("p", "This is a test from the CCTV monitoring collector. Sent via "
               f"{cc['smtp_host']}:{cc['smtp_port']} as {cc['mail_from']}"
               + (f" (login {cc['smtp_username']})" if cc["smtp_username"] else " (relay, no login)")
-              + ". If you can read this, the mail settings work. The CCTV email switch is in the sheet's "
-              + cc["email_config_tab"] + " tab. The table below is a SAMPLE of the layout, not real devices."),
+              + ". If you can read this, the mail settings work. Each entity's Off / Test / On switch is its Emails "
+              "column in the sheet's " + cc["email_config_tab"] + " tab. The table below is a SAMPLE of the layout, not real devices."),
         ("table", "Sample", [({"kind": "nvr", "ip": "192.0.2.1", "name": "SAMPLE Server room NVR"}, "DOWN",
                               "16 Nov 2026, 10:05 IST (25 min)"),
                              ({"kind": "camera", "ip": "192.0.2.15", "name": "SAMPLE Main gate camera",
@@ -212,8 +259,8 @@ def _cctv(cfg):
     s = snap.get("summary", {})
     cam, nvr = s.get("cameras", {}), s.get("nvrs", {})
     if snap.get("source") == "sheet":
-        print(f"Checked {snap.get('nodesRead')} devices from the CCTV sheet ({', '.join(cfg['cctv']['sheet_tabs'])}) "
-              f"by {cfg['cctv']['check']} in {st.get('seconds')} s.")
+        print(f"Checked {snap.get('nodesRead')} devices from the CCTV sheet ({', '.join(snap.get('rules', {}).get('sheetTabs') or []) or 'no tabs'}, "
+              f"from {snap.get('rules', {}).get('tabsFrom', 'config')}) by {cfg['cctv']['check']} in {st.get('seconds')} s.")
         if snap.get("sheetError"):
             print(f"  WARNING: sheet read failed, using the copy from {snap.get('sheetReadAt')}: {snap['sheetError']}")
         print(f"  Sheet problems (bad/duplicate IPs, unknown types): {s.get('sheetProblems')}")
@@ -227,6 +274,33 @@ def _cctv(cfg):
         print(f"  Live in IPAM CCTV ranges but not in SolarWinds: {s.get('notInSolarWinds')}"
               + (f" (IPAM check failed: {snap.get('notInSolarWindsError')})" if snap.get("notInSolarWindsError") else ""))
     print(f"Saved {store.path('cctv.json')}")
+    return 0
+
+
+def _cctv_recording(cfg):
+    """One recording round over the NVRs in the last cctv.json; read-only on the NVRs."""
+    from datetime import datetime, timezone
+    from . import cctv_recording, creds
+    from .store import Store
+    if not cfg["cctv"]["recording_check"]:
+        raise SystemExit("The CCTV recording check is off: set recording_check = true under [cctv] first")
+    store = Store(cfg["collector"]["data_dir"])
+    try:
+        result = cctv_recording.run_round(cfg, store, datetime.now(timezone.utc))
+    except creds.CredentialError:
+        print("NVR password not stored: run netmon set-password nvr")
+        return 1
+    for n in result["nvrs"].values():
+        verdicts = [c["verdict"] for c in n["channels"]]
+        days = n.get("retentionDays")
+        retention = "-" if days is None else "%g%s d" % (days, "+" if n.get("retentionPlus") else "")
+        clock = n.get("clockOffsetMin")
+        print("%s %s %s %d ch %d ok / %d gaps / %d not-recording retention %s clock %s"
+              % (n["ip"], n.get("tab") or "-", n["status"], len(verdicts), verdicts.count("ok"), verdicts.count("gaps"),
+                 verdicts.count("not-recording"), retention, "-" if clock is None else "%+g min" % clock))
+    for p in result.get("problems") or []:
+        print("  PROBLEM: %s" % p["issue"])
+    print("Saved %s" % store.path(cctv_recording.RESULT_FILE))
     return 0
 
 

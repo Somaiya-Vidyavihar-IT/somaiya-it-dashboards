@@ -97,6 +97,26 @@ def version_nxos(rows):
     }
 
 
+def nxos_vdc_mac(text):
+    """The switch MAC from NX-OS 'show vdc' (vdc_id vdc_name state mac type lc): the first VDC's mac."""
+    m = re.search(r"^\s*\d+\s+\S+\s+\S+\s+([0-9a-fA-F]{2}(?:[:.-]?[0-9a-fA-F]{2}){5})\s", text or "", re.M)
+    return norm_mac(m.group(1)) if m else ""
+
+
+def sprom_mac(text):
+    """NX-OS 'show sprom backplane': the chassis base MAC ("MAC Addresses   : 00-aa-bb-00-00-01")."""
+    m = re.search(r"MAC Addresses\s*:\s*([0-9a-fA-F]{2}(?:[-:.]?[0-9a-fA-F]{2}){5})", text or "")
+    return norm_mac(m.group(1)) if m else ""
+
+
+def stack_mac_sx(text):
+    """SG/CBS 'show stack' (Unit | Model Name | MAC Address | Software | Master | Status): the master unit's
+    MAC, else the first unit's. Seen live on an SG500X in stack mode, whose 'show system' has no MAC."""
+    rows = re.findall(r"^\s*\d+\s+\S+\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+\S+\s+\S+\s+(\S+)", text or "", re.M)
+    best = next((mac for mac, status in rows if status.lower() == "master"), rows[0][0] if rows else "")
+    return norm_mac(best)
+
+
 def version_sx(version_rows, system_rows, system_id_rows, version_text="", system_text="", system_id_text=""):
     """SG/CBS/C1300 identity. Text first (real output, 2026-11-05): SG300 'SW version 1.4.11.5 (date…)',
     CBS 'Active-image… Version: 3.2.1.1', and a per-unit 'Unit  Serial number' table on CBS that the
@@ -639,7 +659,15 @@ def ap_database(rows):
     rows = _up(rows)
     return [{"name": r.get("AP_NAME", ""), "group": r.get("GROUP", ""), "model": r.get("AP_MODEL", ""),
              "ip": r.get("IP_ADDRESS", ""), "status": r.get("STATUS", ""), "mac": norm_mac(r.get("MAC_ADDRESS")),
-             "serial": r.get("SERIAL", ""), "flags": r.get("FLAGS", "")} for r in rows if r.get("AP_NAME")]
+             "serial": r.get("SERIAL", ""), "flags": r.get("FLAGS", ""),
+             "controller": _real_ip(r.get("PRIMARY")), "standby": _real_ip(r.get("STANDBY"))}
+            for r in rows if r.get("AP_NAME")]
+
+
+def _real_ip(value):
+    """A WLC 'Switch IP' / 'Standby IP' value, '' for 0.0.0.0 (no standby) or anything that is not an IPv4."""
+    value = (value or "").strip()
+    return value if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", value) and value != "0.0.0.0" else ""
 
 
 def ap_database_table(rows):
@@ -653,7 +681,9 @@ def ap_database_table(rows):
         out.append({"name": name, "group": get(r, "Group"), "model": get(r, "AP Type", "Model"),
                     "ip": get(r, "IP Address"), "status": get(r, "Status"),
                     "mac": norm_mac(get(r, "Wired MAC Address", "Wired MAC", "MAC Address")),
-                    "serial": get(r, "Serial #", "Serial"), "flags": get(r, "Flags")})
+                    "serial": get(r, "Serial #", "Serial"), "flags": get(r, "Flags"),
+                    # The AP's active controller and its standby (Aruba "Switch IP" / "Standby IP").
+                    "controller": _real_ip(get(r, "Switch IP")), "standby": _real_ip(get(r, "Standby IP"))})
     return out
 
 

@@ -15,6 +15,8 @@ Nothing here writes to devices. Every command is asserted at import time to star
 | `netmon-full-run` | 08:00 and 16:30 IST | `python -m netmon run` |
 | `netmon-reach` | every 15 minutes | `python -m netmon reach` (TCP/22 to known switches and WLCs, no login) |
 | `netmon-uplinks` | every 10 minutes (stopped after 9) | `python -m netmon uplinks` (outgoing load of uplink ports; read-only `show` commands) |
+| `netmon-wlc` | every hour at :20 (stopped after 20 min) | `python -m netmon wlc` (Aruba WLCs read again; the snapshot's AP data is rebuilt, no switch logins) |
+| `netmon-apsaver` | every 10 minutes (stopped after 5 min) | `python -m netmon apsaver` (AP power-saving pilot, log-only; does nothing unless `[ap_saver] enabled = true`) |
 | `netmon-api` | at startup, auto-restart | `python -m netmon serve` |
 | Run now (dashboard) | on demand, IT Network Team | same as the full run; one run at a time |
 | CCTV: SolarWinds read | every `cctv.poll_minutes` (5) inside `netmon-api`, and on demand | `python -m netmon cctv` runs one read by hand |
@@ -31,6 +33,14 @@ Nothing here writes to devices. Every command is asserted at import time to star
 **Neighbour issues.** The "Neighbour issues" tab lists switches whose CDP/LLDP command failed, was rejected, fell back from the template, or returned no neighbours, so a switch that hides the links behind it is easy to spot.
 
 **Known switches, Not answering, Down, Remove.** Every switch the collector has read is remembered in `data\state\known-switches.json` (last-known inventory and uplinks). A known switch that does not answer is shown as "Not answering", and as "Down" after 2 consecutive failed reachability checks (the 15-minute check or a run's own probe; a full run checks the known switches first, before the campus sweep, and two checks less than 5 minutes apart count as one). Down rows stay until a network team member presses **Remove** on the page (`POST /api/v1/forget`, or `C:\netmon\netmon forget --ip 10.0.0.5` by hand). Remove also works on an "SSH failed" row: the collector then stops logging in to that address unless a later run finds it again as a CDP/LLDP neighbour or as a Cisco host in the subnet scan (use it when an address now belongs to another device). Core seeds can never be removed. A known switch whose subnet is no longer in `config.toml` (or is excluded) is not checked or listed. A switch that answers again shows "Answering again (read at the next full run)".
+
+**AP power-saving pilot, log-only (`netmon-apsaver`).** Off unless `[ap_saver] enabled = true`. From `start` to `end` (IST, default 19:30-06:00) each run sends one read-only `show ap active` to the WLC(s) of the pilot APs (the APs in the latest snapshot whose IP is in `ap_subnets`) and counts each AP's clients. An AP with 0 clients on `zero_checks` (3) checks in a row is recorded as "would turn off" with its switch and port; at the first run after `end` every such AP is recorded as "would turn on" and the night's summary (off time, clients that appeared while it would have been off, estimated Wh from the port's PoE reading) goes to `data\ap-saver-history.json` (last 60 nights); `data\state\ap-saver.json` holds tonight. A count that cannot be read (WLC down, AP not active) never counts as 0. The WOULD lines also go to `audit.log`. `C:\netmon\netmon apsaver --report` prints the last 14 nights as text. It never logs in to a switch: `mode` accepts only "log".
+
+**Hourly WLC read (`netmon-wlc`).** `C:\netmon\netmon wlc` sends the same read-only `show ap database long`, `show ap active` and `show ap lldp neighbors` to every WLC as a full run does, then rebuilds the snapshot from `data\state\last-run.json` with the new AP data (like a single-switch refresh, but no switch is logged in to). The snapshot keeps its full-run time; `wlcReadAt` in the snapshot and `data\wlc-status.json` say when the WLCs were read, and the page reloads when that changes. A WLC that fails on an hourly read keeps its last good AP data (so its APs are not shown as "Not in WLC" for an hour) and gets a `wlc-stale` finding; the next good read clears it. Skipped while a full run goes (it reads the WLCs itself). The few-second rebuild takes `state\refresh.lock`, so it never overlaps a switch refresh or removal (it waits up to 3 minutes for one to finish). Needs one full run first (`last-run.json`).
+
+**AP down time, controller and MAC.** The WLC says only "Down", with no time, so after every WLC read (full run and hourly) the collector notes in `data\state\ap-down.json` when it first saw each AP not up; the Wireless APs tab shows "since <time> · <how long>", right to within an hour. An AP that is up again is dropped; one on a WLC that could not be read keeps its time. The first time the file is made, each AP's current down streak is taken from the saved full-run snapshots (up to 60, about a month); an AP already down in the oldest one shows "at least since". The AP's controller is the WLC's "Switch IP" column (its active controller, with "Standby IP" when there is one); the MAC is the WLC's wired MAC.
+
+**Switch MAC.** Read from what the switch already reports: Catalyst `show version` (base Ethernet MAC), SG / CBS / C1300 `show system` (System MAC Address), and on Nexus one extra read-only command, `show vdc` (the VDC MAC; NX-OS `show version` has none). When these give no MAC, one fallback is sent: `show sprom backplane` on Nexus (a Nexus 3548 rejects `show vdc`) and `show stack` on SG / CBS (an SG500X in stack mode has no MAC in `show system`; the master unit's MAC is used). On SG / CBS / C1300, `show system` is asked once more when it times out: it carries the model and the MAC, and a one-off timeout once left both blank on two switches. The details list then shows the timed-out attempt and the second answer. Shown in the Switches table, the switch details, search and the Excel Devices sheet; a Down switch keeps the MAC of its last read.
 
 **Uplink load (`netmon-uplinks`).** `C:\netmon\netmon uplinks` reads the outgoing rate of every uplink port (output rate against the port's bandwidth; a port-channel is shown as the bundle plus its member ports) and writes `data\uplinks.json`. Core and distribution switches are read every 10 minutes, other switches when their last reading is 30 minutes old or more. Task Scheduler stops a round after 9 minutes, so the poller starts no switch after 7 minutes and writes its results as it goes; switches it did not reach are read first in the next round (core and distribution first, then the oldest readings). Task Scheduler history showing LastTaskResult `0x41306` for `netmon-uplinks` means a round was stopped at the time limit. Only the credential set that last worked for that switch is tried (no failed-login attempts added). An uplink at 75 % or more outgoing raises an alert at the first reading and clears when it drops below 75 %. SG / CBS / C1300 switches give byte totals, not a rate (`show interfaces counters`), so the poller reads the link speeds (`show interfaces status`) and then each uplink's counters (`show interfaces counters gi26`, port by port, because an SG300-28 garbles the full table) twice, 30 seconds apart, in one login: the rate is the bytes sent in between divided by the time (network team choice, 2026-11-27). Each such switch keeps a worker busy for about 30 seconds longer. Numbers too wide for their column (C1300) continue on the next line and are joined; a line the reader does not recognise ends the block, so numbers after it are never filed under the wrong heading; a port that is down (no speed), missing from the counters or whose counters were reset between the readings shows "Not read" with the reason. Bundles on these switches are not read yet, so their uplinks are shown as single ports. The page shows this on the "Uplink load" tab, an Overview tile and rows in the switch dialog.
 
@@ -78,7 +88,7 @@ A plain-language, step-by-step guide for the network team is kept in the network
     .\install-tasks.ps1 -ServiceAccount '<VM_NAME>\svc-netmon'
     curl.exe -k https://localhost:8443/api/v1/health
     ```
-    `install-tasks.ps1` registers `netmon-full-run`, `netmon-reach`, `netmon-uplinks` and `netmon-api`. When updating an older install, re-run it elevated so `netmon-uplinks` is created, and restart `netmon-api`.
+    `install-tasks.ps1` registers `netmon-full-run`, `netmon-reach`, `netmon-uplinks`, `netmon-wlc`, `netmon-apsaver` and `netmon-api`. When updating an older install, re-run it elevated so `netmon-uplinks` and `netmon-wlc` are created, and restart `netmon-api`.
 11. **Hub.** Set `netmonApiBase` in `site/config.js` to `https://netmon.somaiya.edu:8443` and publish (`dev` first).
 
 ### Commands added in this release
@@ -86,6 +96,7 @@ A plain-language, step-by-step guide for the network team is kept in the network
 ```powershell
 C:\netmon\netmon fingerprint                  # read-only: SSH banner + web title of every collected switch model -> data\fingerprint.txt
 C:\netmon\netmon uplinks                      # one uplink load round (the netmon-uplinks task runs this)
+C:\netmon\netmon wlc                          # read the WLCs again now (the netmon-wlc task runs this every hour)
 C:\netmon\netmon forget --ip 10.0.0.5         # remove a Down or SSH-failed switch (example address); the page's Remove button does the same
 ```
 
@@ -107,25 +118,26 @@ The CCTV page shows cameras and NVRs up or down, the NVR inventory, and everythi
 
 ### Sheet mode (`source = "sheet"`): the CCTV Google Sheet is the master list
 
-`netmon/cctv_sheet.py` reads the tabs in `sheet_tabs` (only finished tabs) of the sheet `sheet_id` and checks every device itself.
+`netmon/cctv_sheet.py` reads the monitored tabs (only finished tabs) of the sheet `sheet_id`. **Which tabs:** an entity is monitored when its row in the Email Config tab has **Monitor = Yes** (Yes in any case; No or blank = not monitored; anything else = not monitored plus a Sheet problem). The column is found by a header that starts with "Monitor" (for example "Monitor" or "Monitor?") and does not contain "SPOC", "team", "email", "cc" or "escalat", so a column such as "Monitoring SPOC" stays an address column. The list is decided at each sheet read: (1) a Monitor column with at least one Yes gives those tabs, in sheet order; (2) a Monitor column with no Yes keeps the previous list (else `sheet_tabs`) and adds a Sheet problem, so clearing the column by accident never stops monitoring; (3) no Monitor column uses `sheet_tabs` from the VM config; if the column was in use before (header renamed or column deleted) a Sheet problem says so, and while `sheet_tabs` is empty the previous list is kept instead; (4) an unreadable Email Config tab keeps the previous list (else `sheet_tabs`). A Yes row naming a tab that does not exist (or the Email Config tab itself) is skipped with a Sheet problem and the other tabs are still read. `cctv.json` records the result in `rules.sheetTabs` and `rules.tabsFrom` (`email-config`, `previous`, `config`, `none`); the Connection tab and `netmon cctv` show it. `sheet_tabs` is optional when `email_config_tab` is set and is only the fallback until the column exists. The collector checks every device itself.
 
 - **Reading the sheet:** a Google **service account** with the read-only Sheets scope (JWT bearer, no extra packages). Its JSON key is only on the collector host (`service_account_file`, default `C:\netmon\secrets\cctv-sheet.json`, readable by Administrators and the service account); the sheet is shared with the account's email as **Viewer**, and the Google Sheets API is enabled in its project. The sheet is re-read at most every `sheet_minutes` (15); if a read fails, the last good copy is used and the page says so.
-- **Rows:** in each tab the header row is the first row with an `IP` cell. Columns: `Location`, `Device Type` or `Particulars`, `IP`, and when present `Model`, `Serial No.`, `Warranty`, `Date of Expiry`, `Status`. A type containing "NVR" is an NVR; camera/CCTV/dome/bullet/PTZ is a camera; HDD rows are skipped. A camera is linked to the nearest NVR row above it in its tab. The tab name is the site. Rows with a bad or duplicate IP, a blank or unknown type are not monitored and are listed on the page under **Sheet problems** with tab and row.
+- **Rows:** in each tab the header row is the first row with an `IP` cell. Columns: `Location`, `Device Type` or `Particulars`, `IP`, and when present `Model`, `Serial No.`, `Warranty`, `Date of Expiry`, `Status`. A type containing "NVR" is an NVR; camera/CCTV/dome/bullet/PTZ is a camera; HDD rows are skipped. A camera is linked to the nearest NVR row above it in its tab. The tab name is the entity. Rows with a bad or duplicate IP, a blank or unknown type are not monitored and are listed on the page under **Sheet problems** with tab and row.
 - **Up/down:** ICMP echo from the collector (`check = "ping"`; Windows `IcmpSendEcho`, no admin rights needed) or a TCP connect to `tcp_ports` (`check = "tcp"`, default 80 and 554), `check_tries` attempts with `check_timeout_ms` each, `check_workers` in parallel. The collector host needs ICMP (or those ports) to the camera and NVR subnets.
 - **Down since:** the collector's own history (`data\state\cctv-reach.json`): "observed" (exact to one round) when a device that answered earlier stops answering; "at least since" when it was already down the first time it was checked.
-- **Setup:** copy the key to `service_account_file`, set `source`, `sheet_id`, `sheet_tabs` and `viewers` in `[cctv]`, run `C:\netmon\netmon check-config` and `C:\netmon\netmon cctv`, then restart `netmon-api`.
+- **Setup:** copy the key to `service_account_file`, set `source`, `sheet_id` and `viewers` in `[cctv]` (and `sheet_tabs` only if the Email Config tab has no Monitor column yet), run `C:\netmon\netmon check-config` and `C:\netmon\netmon cctv`, then restart `netmon-api`.
 
 ### Emails (sheet mode, `netmon/cctv_mail.py`)
 
-Sent as `mail_from` (itsurveillance@somaiya.edu). **The one switch and all recipients are in the sheet's `email_config_tab`** ("Email Config"), read separately from the camera tabs, so a missing or broken email tab never stops monitoring (emails just count as Off):
+Sent as `mail_from` (itsurveillance@somaiya.edu). **Each entity's switch and all recipients are in the sheet's `email_config_tab`** ("Email Config"), read separately from the camera tabs, so a missing or broken email tab never stops monitoring (emails just count as Off):
 
 ```text
-A1 Emails | B1 Off / Test / On            <- the switch; anything else (blank, typo, unreadable tab) = Off
-Institute Name | IT SPOC | CC | CC | Escalation   <- header row; labels may repeat; one address per cell
-VTI            | spoc@...| cc@...| partner@... | head@...
+Institute Name | Emails | IT SPOC | CC | CC | Escalation   <- header row; labels may repeat; one address per cell
+VTI            | Test   | spoc@...| cc@...| partner@... | head@...
 ```
 
-`Institute Name` is the monitored tab's name. **IT SPOC** cells (any header containing "SPOC") are To, **CC**, **Vendor** or **Partner** cells Cc, **Escalation** cells are added only to escalations; `email_team` (default `server.network_team`) is copied on urgent mails and escalations. **Test** sends every mail only to `email_team`, with "[TEST]" and the would-be recipients in the text. Cells that are not one valid address, columns without a known header, duplicate sites and monitored sites without an IT SPOC are listed as sheet problems (tab "Email Config").
+**Emails** (header `Emails`, also `Email switch`, `Emails switch` or `Email alerts`) is one switch per entity, case and surrounding spaces ignored: **Off** = nothing is sent for that entity (its outages are still remembered, so switching it on later sends no old news, and its mails still waiting are dropped); **Test** = everything only to `email_team`, with "[TEST]" and the would-be recipients in the text; **On** = the real recipients. A blank cell or no Emails column means Test; any other value, or two switch columns that disagree, means Test plus a sheet problem, so a mistake never mails anyone outside the team. An unreadable tab means Off. On the Connection tab an entity is **Live** (On) or **Trial (Test)** / **Trial (Off)**. The old A1 `Emails | On` switch row is no longer used: if it is still there it is ignored and listed as a sheet problem until it is deleted. Switching an entity from Test to On does not resend escalations already sent in Test; its next daily report shows everything down.
+
+`Institute Name` is the monitored tab's name. **IT SPOC** and **Vendor** / **Partner** cells are To; **CC** and **SVV IT SPOC** cells are Cc; a header starting with `To ` or `CC ` decides instead (e.g. `To SVV IT SPOC`); **Escalation** cells are added only to escalations. `email_team` (its own list under `[cctv]`; it never falls back to `server.network_team`, which is only dashboard access) gets every Test mail and is copied on urgent mails and escalations; if it is empty, those go to nobody (check-config warns). The daily system-problem mail and the "stopped checking" mail go To `system_to` (blank = `email_team`) and Cc `system_cc`, never marked [TEST], and are not sent when every entity is Off. Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
 
 | Email | When | To |
 |---|---|---|
@@ -135,10 +147,39 @@ VTI            | spoc@...| cc@...| partner@... | head@...
 | Escalation | once when a device passes `escalate_hours` (48 h) down, once more after `escalate_again_days` (7) | site + Escalation + team |
 | Monitoring problems | with the daily reports, if the sheet could not be re-read or has problems; and once a day after an hour of failed rounds | team |
 
-- **No floods, no repeats:** what was mailed per outage is kept in `data\state\cctv-mail.json`, so restarts never resend. Devices already down when a site is first seen or emails are first evaluated, and anything that happened while the switch was Off, never produce urgent mails; they appear in the next daily report. More than `urgent_per_site_hour` (4) urgent mails for one site in an hour are held for the daily report.
-- **Sending:** SMTP with STARTTLS to `smtp_host:smtp_port`, as `smtp_username` with its password from Credential Manager (`C:\netmon\netmon set-password smtp`, e.g. a Google app password for itsurveillance@somaiya.edu), or without login through a relay that allows this host (`smtp-relay.gmail.com`). Mails that cannot be sent wait in an outbox and are retried each round for 24 hours; the page's Connection tab shows the switch, last sent, waiting mails, the last error and the recipients per site. Switching Off drops anything waiting.
-- **Try the mail route** before turning the switch on: `C:\netmon\netmon cctv-mail-test --to you@somaiya.edu` (ignores the switch).
+- **No floods, no repeats:** what was mailed per outage is kept in `data\state\cctv-mail.json`, so restarts never resend. Devices already down when an entity is first seen or emails are first evaluated, and anything that happened while its entity was Off, never produce urgent mails; they appear in the next daily report. More than `urgent_per_site_hour` (4) urgent mails for one entity in an hour are held for the daily report.
+- **Sending:** SMTP with STARTTLS to `smtp_host:smtp_port`, as `smtp_username` with its password from Credential Manager (`C:\netmon\netmon set-password smtp`, e.g. a Google app password for itsurveillance@somaiya.edu), or without login through a relay that allows this host (`smtp-relay.gmail.com`). Mails that cannot be sent wait in an outbox and are retried each round for 24 hours; the page's Connection tab shows Live / Trial (Test) / Trial (Off) per entity with the counts, last sent, waiting mails, the last error and the recipients per entity. Switching an entity Off (or renaming or deleting its row) drops its mails still waiting, and a mail written for its real recipients is dropped once the entity is no longer On; system mails waiting are dropped only when every entity is Off. "Back up" mails follow only a "down" mail that was actually sent (Test or On).
+- **Try the mail route** before turning an entity to Test or On: `C:\netmon\netmon cctv-mail-test --to you@somaiya.edu` (ignores the Emails switches).
 - Mails are plain text: site, location, device type, NVR, IP, since when, and the dashboard link.
+
+### Recording check (`recording_check`, `netmon/cctv_recording.py`, sheet mode)
+
+Off by default. When on, `netmon-api` runs a second background thread every `recording_minutes` that logs in to each NVR **read-only** (Dahua RPC2; never HTTP Basic, never CGI) and judges whether every camera in the sheet recorded in the last `recording_window_hours`: OK, gaps (longer than `recording_gap_minutes`), not recording, motion only, or outside the recording hours given in the Email Config tab. It also reads each NVR's retention (once a day from `retention_time` IST, looking back `retention_search_days`; the recording searches of all channels go first, retention uses what is left of the NVR's 15-minute budget and goes on in the next round where it stopped, and stops early once a channel holds 30+ days), disk state and clock. The CCTV page shows the result (Cameras and NVRs columns, a Recording tab, three Overview tiles, a Connection block) and the daily report lists it; a fault that lasts `recording_escalate_days` is escalated once.
+
+Config keys under `[cctv]` (all optional; defaults):
+
+| Key | Default |
+|---|---|
+| `recording_check` | `false` |
+| `nvr_username` | `"svvmonitor"` (password: `C:\netmon\netmon set-password nvr`, stored in Credential Manager, never in the config) |
+| `nvr_port` | `80` |
+| `recording_minutes` | `60` |
+| `recording_window_hours` | `24` |
+| `recording_gap_minutes` | `120` |
+| `retention_min_days` | `15` |
+| `retention_time` | `"07:00"` |
+| `retention_search_days` | `30` |
+| `recording_escalate_days` | `7` |
+| `clock_tolerance_minutes` | `2` |
+| `recording_workers` | `4` |
+| `nvr_timeout_s` | `20` |
+| `nvr_search_timeout_s` | `60` |
+| `report_rows_max` | `0` (all rows) |
+
+- **One-off round:** `C:\netmon\netmon cctv-recording` runs one round by hand and prints a summary, for checking a new setup. It is separate from the API: it does **not** share the API's login pause (the in-memory memory of an NVR that refused the password), so run it once, not in a loop; repeated logins with a wrong password could lock the NVR account.
+- **Login refused / paused:** an NVR that refuses the login is paused (no more logins to it) until the stored NVR password changes or `netmon-api` restarts. Fix: check `svvmonitor` on that NVR, then run `C:\netmon\netmon set-password nvr` (or restart `netmon-api` if the password did not change, e.g. the account was only unlocked or its rights fixed on the NVR).
+- **Files written** (in `data\`): `cctv-recording.json` (the last result, merged into `cctv.json` for the page), `cctv-recording-status.json` (last attempt: time, ok, error) and `state\cctv-recording.json` (fault days and daily retention). A result older than 3 x `recording_minutes` is never judged from: every camera shows "not-checked" and the page and the page's Connection tab says since when.
+- **Rollback:** set `recording_check = false` under `[cctv]` and restart `netmon-api`. The page then hides the Recording tab and columns; the data files are left in place and ignored.
 
 ### SolarWinds mode (`source = "solarwinds"`)
 

@@ -26,7 +26,7 @@ PLACEHOLDERS = frozenset({"UNKNOWN", "NA", "NONE", "NOTAVAILABLE"})
 SERIAL_RE = re.compile(r"[A-Z0-9]{6,}")
 # A switch key as forget --id and the API take it: an identity key (first serial seen) or "ip:<address>".
 KEY_RE = re.compile(r"^[A-Za-z0-9:.\-]+$")
-LAST_FIELDS = ("hostname", "model", "version", "platform", "serial")
+LAST_FIELDS = ("hostname", "model", "version", "platform", "serial", "mac")
 
 
 def load(store):

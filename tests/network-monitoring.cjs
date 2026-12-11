@@ -26,7 +26,7 @@ const reach={checkedAt:'2026-11-05T03:00:00Z',results:{'10.0.0.1':{up:true,since
 
 function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false,disabled:false,title:'',open:false,dataset:{},
  classList:{set:new Set(),toggle(c,on){on===undefined?(this.set.has(c)?this.set.delete(c):this.set.add(c)):on?this.set.add(c):this.set.delete(c)},add(c){this.set.add(c)},remove(c){this.set.delete(c)},contains(c){return this.set.has(c)}},
- listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false}};}
+ listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false},click(){this.clicked=true},remove(){}};}
 function harness(apiBase,routes){
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
  const calls=[];let callback,grant=true;
@@ -37,10 +37,12 @@ function harness(apiBase,routes){
   const route=routes(url.replace(apiBase,''),opts.method||'GET',opts.headers?.Authorization);
   if(route instanceof Error)throw route;
   return {ok:route.status<300,status:route.status,json:async()=>route.body,text:async()=>route.body,blob:async()=>({})};};
- const ctx={console,window,google:window.google,Intl,Date,URL,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
-  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){return makeEl('a')},body:{appendChild(){}}}};
+ const blobs=[],links=[];class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
+ class FakeURL extends URL{static createObjectURL(){return 'blob:x'}static revokeObjectURL(){}}
+ const ctx={console,window,google:window.google,Intl,Date,URL:FakeURL,Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
+  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){const a=makeEl('a');links.push(a);return a},body:{appendChild(){}}}};
  vm.createContext(ctx);vm.runInContext(script,ctx);
- return {ctx,el:id=>elements.get(id),calls,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},setGrant(v){grant=v}};
+ return {ctx,el:id=>elements.get(id),calls,blobs,links,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},setGrant(v){grant=v}};
 }
 const progressDone={startedAt:'2026-11-05T02:20:00Z',finishedAt:'2026-11-05T02:30:00Z',phase:'done',items:[
  {ip:'10.0.0.1',kind:'switch',hostname:'core-01',state:'ok',error:null,seconds:4.2,source:'core seed',at:'2026-11-05T02:21:00Z'},
@@ -75,7 +77,24 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  assert.equal(h.el('run-now').hidden,false,'Run now shown to the IT Network Team');assert.equal(h.el('cert-help').hidden,true,'No certificate help once the API answers');
  assert.ok(h.el('data-note').textContent.includes('Last full run'));
  vm.runInContext("document.getElementById('sw-state').value='unreachable';renderSwitches()",h.ctx);assert.ok(h.el('sw-count').textContent.startsWith('1 of 4'));
+ // Switches "Download inventory (CSV)": the rows as filtered, state and flags in words, no login account or token in the file.
+ {const n=h.blobs.length;vm.runInContext("downloadSwitchesCsv()",h.ctx);const csv=h.blobs[n],lines=csv.replace(/^﻿/,'').split('\r\n');
+  assert.ok(csv.startsWith('﻿Switch,Institute,Role,Model,Mgmt IP'),'CSV has a BOM and the header row');
+  assert.equal(lines.length,2,'Only the switches that match the filter are exported');
+  assert.ok(lines[1].startsWith('dsw-<img src=x onerror=alert(1)>,Engineering,distribution,C9300-48P,10.0.1.1')&&lines[1].includes(',Unreachable,')&&lines[1].includes('PoE budget; Err-disabled'),lines[1]);
+  assert.ok(!csv.includes('ro-')&&!csv.includes('set2')&&!csv.includes('fixture-token'),'Exports carry no login account, credential set or token');
+  assert.ok(h.links.at(-1).download==='somaiya-switches-2026-11-05.csv'&&h.links.at(-1).clicked,'The file is offered with a dated name');
+  vm.runInContext("document.getElementById('sw-state').value='';downloadSwitchesCsv();document.getElementById('sw-search').value='nothing-matches';downloadSwitchesCsv();document.getElementById('sw-search').value='';document.getElementById('sw-state').value='unreachable'",h.ctx);
+  assert.equal(h.blobs.length,n+2,'Nothing is downloaded when no switch matches');assert.equal(h.blobs.at(-1).split('\r\n').length,5,'No filter: every switch is exported');}
  vm.runInContext("document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.ok(h.el('ap-rows').innerHTML.includes('ap-hall-09')&&!h.el('ap-rows').innerHTML.includes('ap-lib-01'));
+ // Wireless APs "Download inventory (CSV)": the rows as filtered, formula-looking text neutralised, no token in the file.
+ {const n=h.blobs.length;vm.runInContext("snap.aps[1].group='=HYPERLINK(\"http://x\")';downloadApsCsv()",h.ctx);const csv=h.blobs[n],lines=csv.replace(/^﻿/,'').split('\r\n');
+  assert.ok(csv.startsWith('﻿AP,Institute,Model,Serial,MAC,IP,Group,WLC status'),'CSV has a BOM and the header row');
+  assert.equal(lines.length,2,'Only the APs that match the filter are exported');assert.ok(lines[1].startsWith('ap-hall-09,Engineering,303,CNTEST0009'));
+  assert.ok(lines[1].includes(`"'=HYPERLINK(""http://x"")"`),'Exported text cannot run as a formula');assert.ok(!csv.includes('fixture-token'),'Exports carry no authentication');
+  assert.ok(h.links.at(-1).download==='somaiya-wireless-aps-2026-11-05.csv'&&h.links.at(-1).clicked,'The file is offered with a dated name');
+  vm.runInContext("document.getElementById('ap-state').value='';renderAps();downloadApsCsv();snap.aps[1].group='campus'",h.ctx);assert.equal(h.blobs.at(-1).split('\r\n').length,3,'No filter: every AP is exported');
+  vm.runInContext("document.getElementById('ap-search').value='nothing-matches';downloadApsCsv();document.getElementById('ap-search').value='';document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.equal(h.blobs.length,n+2,'Nothing is downloaded when no AP matches');}
  vm.runInContext("openDevice('10.0.1.1')",h.ctx);assert.equal(h.el('details').open,true);assert.ok(h.el('detail-body').innerHTML.includes('Te1/1/4'));
  {const body=h.el('detail-body').innerHTML;assert.ok(body.includes('<code>show power inline</code>')&&body.includes('Rejected by the switch')&&body.includes('Sent at login'),'Commands sent to the switch are listed with their result');
   assert.ok(body.includes('% Invalid &lt;b&gt;input&lt;/b&gt;')&&!body.includes('<b>input'),'Command output text is escaped');assert.ok(body.includes('1 needs attention'));
@@ -179,6 +198,25 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   vm.runInContext("openDevice('10.0.9.1')",n.ctx);const body=n.el('detail-body').innerHTML;
   assert.ok(body.includes('core-01 Eth1/11 (its Te1/1/1)'),'Shows where it was seen');assert.ok(body.includes('does not answer SSH (tcp/22) from the collector'));
   assert.equal(n.el('refresh-switch').textContent,'Reconnect');assert.ok(n.el('refresh-switch').title.startsWith('Check SSH'));}
+ // Hourly WLC read: a newer wlc.readAt reloads the snapshot once (generatedAt stays); the page says when the WLCs were read.
+ {const at='2026-11-05T05:20:00Z',ws={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false,wlc:{}};
+  let current=snapshot;const w=harness(API,(p,m)=>p==='/api/v1/status'?{status:200,body:{...ws}}:p==='/api/v1/snapshot'?{status:200,body:current}:team(p,m));await w.connect();
+  const snaps=()=>w.calls.filter(c=>c.url===API+'/api/v1/snapshot').length,before=snaps();
+  await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before,'No hourly WLC read yet: no reload');
+  ws.wlc={readAt:at,trigger:'hourly',wlcs:[{host:'10.0.0.5',ok:false,aps:2,error:'SSH timed out'}]};current={...snapshot,wlcReadAt:at};
+  await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before+1,'An hourly WLC read reloads the snapshot');
+  await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before+1,'...only once');
+  assert.ok(w.el('data-note').textContent.includes('WLCs read'),'The status line says when the WLCs were read');
+  vm.runInContext('renderAps()',w.ctx);const apc=w.el('ap-count').textContent;
+  assert.ok(apc.includes('WLCs read')&&apc.includes('(every hour)')&&apc.includes('not read: 10.0.0.5'),apc);
+  // AP MAC, controller (+ standby) and how long a Down AP has been down; the switch MAC.
+  const down=new Date(Date.now()-(2*1440+5*60)*60000).toISOString();
+  current={...snapshot,wlcReadAt:at,aps:snapshot.aps.map((a,i)=>i?{...a,status:'Down',downSince:down,controller:'10.0.0.6',standby:'10.0.0.7'}:{...a,controller:'10.0.0.6'}),devices:snapshot.devices.map(d=>d.ip==='10.0.0.1'?{...d,mac:'00:3a:9c:00:00:01'}:d)};
+  await vm.runInContext('loadAll(true)',w.ctx);vm.runInContext('renderAps();renderSwitches()',w.ctx);const apr=w.el('ap-rows').innerHTML;
+  assert.ok(apr.includes('20:4c:03:00:00:01')&&apr.includes('10.0.0.6')&&apr.includes('standby 10.0.0.7'),'AP MAC, controller and standby are shown');
+  assert.ok(apr.includes('since ')&&apr.includes('2 d 5 h'),'A Down AP shows since when and for how long');
+  assert.ok(w.el('sw-rows').innerHTML.includes('00:3a:9c:00:00:01'),'Switch MAC column');
+  vm.runInContext("openDevice('10.0.0.1')",w.ctx);assert.ok(w.el('detail-body').innerHTML.includes('MAC address'),'Switch MAC in the details');}
  // Refresh / reconnect one switch from its details dialog.
  {const rs={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false};
   const at='2026-11-05T04:00:00Z',refreshed={...snapshot,refreshedAt:at,devices:snapshot.devices.map(d=>d.ip==='10.0.1.3'?{...d,hostname:'asw-03',status:'ok',error:null,flags:[],refreshedAt:at,refreshedBy:'net@somaiya.edu'}:d)};
@@ -272,20 +310,48 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.ok(q.includes('asw-09 (10.0.1.9)')&&q.includes('SSH login fails')&&q.includes('stop logging in to this address')&&q.includes('neighbour')&&q.includes('Cisco host'),q);
   assert.equal(f.calls.filter(c=>c.url===API+'/api/v1/forget').pop().body,'{"ip":"10.0.1.9"}');
   const f3=harness(API,routes(3));await f3.connect();vm.runInContext("openDevice('10.0.1.9')",f3.ctx);assert.equal(f3.el('remove-switch').hidden,true,'Not on an API without the endpoint');}
- // Topology diagram: the API's DOT file is laid out by Viz.js (stubbed here) and active SVG content is removed.
+ // Topology diagram: built in the page from the snapshot, laid out by Viz.js (stubbed here); active SVG content is removed.
+ // No institute: the institute map. An institute: its switches, outside neighbours dashed, uplink ports inside the boxes.
  {const removed=[],script={remove(){removed.push('script')}},title={textContent:'10.0.0.1'};
   const node={attributes:[{name:'xlink:href'},{name:'class'}],dataset:{},removeAttribute(n){removed.push(n)},querySelector:s=>s==='title'?title:null};
   const svg={viewBox:{baseVal:{width:400,height:200}},attributes:[{name:'onload'}],setAttribute(){},removeAttribute(n){removed.push(n)},
    querySelectorAll:s=>s==='script,foreignObject'?[script]:s==='*'?[node]:s==='g.node'?[node]:s==='g.edge'?[{}]:[]};
   let laidOut='';h.ctx.window.Viz={instance:async()=>({renderSVGElement(text){laidOut=text;return svg}})};
-  vm.runInContext("setView('topology');setTopoMode('dot')",h.ctx);for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));
+  const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r))};
+  vm.runInContext("document.getElementById('topo-inst').value='';setView('topology');setTopoMode('dot')",h.ctx);await settle();
   assert.equal(h.el('topo-dot-view').hidden,false);assert.equal(h.el('topo-tree-view').hidden,true);
-  assert.ok(h.calls.some(c=>c.url===API+'/api/v1/download/topology.dot'&&c.auth==='Bearer fixture-token'),'Diagram reads the DOT file from the API with the Google token');
-  assert.ok(laidOut.startsWith('graph campus'),'The DOT file text is what gets laid out');
+  assert.ok(!h.calls.some(c=>c.url===API+'/api/v1/download/topology.dot'),'The diagram is drawn from the snapshot, not the DOT file');
+  assert.ok(laidOut.startsWith('digraph map'),'No institute: the institute map');
+  assert.ok(laidOut.includes('"inst:Engineering" [label="Engineering\\n3 switches\\n')&&laidOut.includes('not healthy'),'One box per institute with its counts');
+  assert.ok(laidOut.includes('"inst:Engineering" -> "10.0.0.1" [color="#58595b"]')&&laidOut.includes('{ rank=same; "10.0.0.1" }'),'The core links to the institutes it connects (first half above the core)');
+  {const t=vm.runInContext("(()=>{const s0=snap;snap={...s0,devices:[...s0.devices,{...s0.devices[2],ip:'10.0.5.1',institute:'Arts',role:'access'}]};const t0=mapDot().text;snap=s0;return t0})()",h.ctx);
+   assert.ok(t.includes('"inst:Arts" -> "10.0.0.1" [style=invis]'),'An institute with no core link keeps its row (Arts, above)');
+   assert.ok(t.includes('"10.0.0.1" -> "inst:Engineering" [color="#58595b"]'),'The second half sits below the core');}
+  assert.ok(!laidOut.includes('"10.0.1.1"'),'The map has no access or distribution switches');
   assert.deepEqual(removed.sort(),['onload','script','xlink:href'],'Scripts, event handlers and links are stripped from the SVG');
-  assert.equal(node.dataset.ip,'10.0.0.1','Nodes open switch details');assert.ok(h.el('dot-note').textContent.startsWith('1 switch · 1 link'));
+  assert.equal(node.dataset.ip,'10.0.0.1','Switch nodes open switch details');assert.ok(h.el('dot-note').textContent.startsWith('Institute map · 1 institute · 1 core switch'),h.el('dot-note').textContent);
   assert.ok(h.el('dot-canvas').children[0].style.transform.includes('scale('),'Diagram is fitted to the canvas');
-  vm.runInContext("setTopoMode('tree')",h.ctx);assert.equal(h.el('topo-tree-view').hidden,false);vm.runInContext("setTopoMode('dot')",h.ctx);}
+  // Clicking an institute box opens that institute's diagram.
+  h.el('dot-canvas').listeners.click({target:{closest:s=>s==='[data-map-inst]'?{dataset:{mapInst:'Engineering'}}:null},stopPropagation(){}});await settle();
+  assert.equal(h.el('topo-inst').value,'Engineering');assert.ok(laidOut.startsWith('digraph institute')&&!laidOut.includes('inst:'),'An institute: its own diagram');
+  assert.ok(laidOut.includes('"10.0.1.1" [label="dsw-<img src=x onerror=alert(1)>\\nC9300-48P · 10.0.1.1\\nUnreachable\\nEth1/10 ⇄ Te1/1/4"'),'Uplink ports sit inside the switch box');
+  assert.ok(laidOut.includes('"10.0.0.1" [label="core-01\\ncore\\n10.0.0.1", style="rounded,filled,dashed"'),'The outside core switch is a dashed box');
+  assert.ok(laidOut.includes('"10.0.0.1" -> "10.0.1.1" [color="#58595b"]')&&laidOut.includes('"10.0.1.3" [label='),'Uplinks and unlinked switches are drawn');
+  assert.ok(h.el('dot-note').textContent.startsWith('Engineering · 3 switches'),h.el('dot-note').textContent);
+  // Untrusted names cannot break out of a DOT string.
+  assert.ok(vm.runInContext(`(()=>{const o=snap.devices[1].hostname;snap.devices[1].hostname=${JSON.stringify('q"x\\y\nz')};const t=instDot('Engineering').text;snap.devices[1].hostname=o;return t})()`,h.ctx).includes('[label="q x y z\\n'),'Quotes, backslashes and line breaks are neutralised');
+  // Three or more child switches of one box sit in one grid block with one line; their text is HTML-escaped.
+  // A switch daisy-chained below one of them (a5 below a2) sits right after it in the same block, marked "via a2".
+  {const r=JSON.parse(vm.runInContext(`(()=>{const s0=snap,kid=(i,n)=>({...s0.devices[0],ip:'10.0.7.'+i,hostname:n,institute:'Engineering',role:'access',status:'ok',flags:[]});
+    const up=(a,ap,b,status='up')=>({a,aPort:ap,b,bPort:'Gi24',via:['cdp'],both:true,status,uplink:true,downstream:b});
+    snap={...s0,devices:[...s0.devices,kid(1,'a<1>'),kid(2,'a2'),kid(3,'a3'),kid(4,'a"4&'),kid(5,'a5')],links:[...s0.links,...[1,2,3,4].map(i=>up('10.0.1.1','Gi1/0/'+i,'10.0.7.'+i,i===3?'down':'up')),up('10.0.7.2','Gi52','10.0.7.5')]};
+    const r=instDot('Engineering');snap=s0;return JSON.stringify(r)})()`,h.ctx));
+   assert.deepEqual(r.cells,['10.0.7.4','10.0.7.1','10.0.7.2','10.0.7.5','10.0.7.3'],'Each grid cell maps to its switch (for the click), by name, a chained switch after its parent');
+   assert.ok(r.text.includes('"10.0.1.1" -> "grid:0" [label="5 switches"')&&!r.text.includes('"10.0.7.1" [label'),'One line to the block, no separate boxes');
+   assert.ok(/<TD ID="cell_3" [^>]*>.*?via a2<BR\/>Gi52 ⇄ Gi24<\/TD>/.test(r.text)&&!r.text.includes('-> "grid:0":'),'The chained switch says via its parent; no line inside the block');
+   assert.ok(r.text.includes('<B>a&lt;1&gt;</B>')&&r.text.includes('a&quot;4&amp;')&&!r.text.includes('a<1>'),'Grid text is escaped');
+   assert.ok(/<TD ID="cell_4" PORT="c4" [^>]*COLOR="#ed1c24"/.test(r.text)&&/<TD ID="cell_1" PORT="c1" [^>]*COLOR="#8a8c8e"/.test(r.text),'A down uplink gives the cell a red border');}
+  vm.runInContext("document.getElementById('topo-inst').value='';setTopoMode('tree')",h.ctx);assert.equal(h.el('topo-tree-view').hidden,false);vm.runInContext("setTopoMode('dot')",h.ctx);}
  vm.runInContext('disconnectGoogle()',h.ctx);assert.equal(h.el('account-email').textContent,'Not signed in');assert.ok(!h.el('sw-rows').innerHTML.includes('core-01'),'Disconnect clears network data');assert.equal(h.el('run-now').hidden,true);
  assert.ok(h.el('dot-canvas').innerHTML.includes('No discovery data'),'Disconnect clears the diagram');
 
@@ -304,6 +370,21 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
 
  // API address not configured yet.
  h=harness('',team);await h.connect();assert.ok(h.el('data-note').textContent.includes('netmonApiBase'));assert.equal(h.el('data-label').textContent,'Campus network API · Not configured');
+
+ // Topology tree: one row per switch under a parent, all its links in that row; a lost link to an old parent joins the current row.
+ {const base=snapshot.devices[0],dev=(ip,hostname,role)=>({...base,ip,hostname,role,institute:'Engineering'});
+  const ln=(a,aPort,b,bPort,status)=>({a,aPort,b,bPort,via:status==='up'?['cdp']:[],both:false,status,uplink:true,downstream:b});
+  const snapTree={...snapshot,devices:[base,dev('10.0.1.1','dsw-01','distribution'),dev('10.0.1.2','asw-02','access'),dev('10.0.1.4','asw-04','access')],
+   links:[ln('10.0.0.1','Eth1/12','10.0.1.1','Te1/1/3','lost'),ln('10.0.0.1','Eth1/10','10.0.1.1','Te1/1/4','up'),
+    ln('10.0.1.1','Gi1/0/11','10.0.1.2','Gi24','lost'),ln('10.0.1.1','Gi1/0/11','10.0.1.2','Gi7','up'),
+    ln('10.0.0.1','Eth1/20','10.0.1.4','Gi25','lost'),ln('10.0.1.1','Gi1/0/5','10.0.1.4','Gi26','up')]};
+  const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:snapTree}:team(p,m));await t.connect();const topo=t.el('topo').innerHTML,count=s=>topo.split(s).length-1;
+  assert.equal(count('data-ip="10.0.1.1"'),1,'dsw-01 has two links to the core but one row');
+  assert.equal(count('data-ip="10.0.1.2"'),1,'asw-02 has a lost and a current link on the same parent port but one row');
+  assert.equal(count('data-ip="10.0.1.4"'),1,'asw-04 moved from core-01 to dsw-01: one row, under dsw-01');
+  assert.ok(topo.indexOf('Gi1/0/11 ⇄ Gi7')<topo.indexOf('Gi1/0/11 ⇄ Gi24')&&topo.includes('link lost'),'Current link first, lost link after it with its badge');
+  assert.ok(topo.includes('was on core-01 Eth1/20 ⇄ Gi25'),'A lost link to an old parent names that parent');
+  assert.ok(topo.includes('(1 downstream)')&&topo.includes('(2 downstream)'),'Downstream counts switches, not links');}
 
  // One row per physical switch: other IPs, serials, warning state, replaced switch, old rows without id.
  {const base=snapshot.devices[0],stack={...base,id:'FOC0000AAAA',ip:'10.20.0.5',ips:['10.20.0.5','10.30.0.5'],otherIps:['10.30.0.5'],serials:['FOC0000AAAA','FOC0000BBBB'],serial:'FOC0000AAAA',hostname:'stack-01',mainInRange:true,mainIpChanged:{from:'10.20.0.9',at:'2026-11-04T10:00:00Z'},flags:[],status:'ok'};

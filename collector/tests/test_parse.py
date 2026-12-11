@@ -163,6 +163,75 @@ class CustomParsers(unittest.TestCase):
             rec = devices.collect("10.0.0.9", "cisco_s300", "u", "p", cfg)
         self.assertEqual((rec["hostname"], rec["model"]), ("dsw-test-sg500x", "SG500X-24"), "hostname from the CLI prompt")
 
+    def test_mac_fallback_only_when_the_usual_commands_give_none(self):
+        """Seen live: an SG500X stack has no MAC in 'show system', a Nexus 3548 rejects 'show vdc'."""
+        from unittest import mock
+        from netmon import config, devices
+        cfg = config.validate({"collector": {"switch_username": "u"}, "subnets": [{"cidr": "10.0.0.0/24"}]})
+        stack = ("Unit Model Name     MAC Address       Software  Master   Status\n"
+                 "---- -------------- ----------------- --------- -------- ------\n"
+                 "1    SG500X-24      00:aa:bb:00:00:11 1.4.11.2  Enabled  master\n")
+        sprom = "Chassis specific block:\n MAC Addresses   : 00-aa-bb-00-00-01\n"
+
+        def run(platform, texts):
+            conn = mock.Mock(base_prompt="sw-test")
+            conn.send_command.side_effect = lambda cmd, **kw: texts.get(cmd, "")
+            with mock.patch.object(devices, "_connect", return_value=conn):
+                rec = devices.collect("10.0.0.9", platform, "u", "p", cfg)
+            return rec, [c[0][0] for c in conn.send_command.call_args_list], {c["command"]: c for c in rec["commands"]}
+        rec, sent, log = run("cisco_s300", {"show version": fx.SG500X_VERSION, "show system": fx.SG500X_SYSTEM,
+                                            "show stack": stack})
+        self.assertEqual(rec["mac"], "00:aa:bb:00:00:11")
+        self.assertEqual((log["show stack"]["purpose"], log["show stack"]["result"]), ("mac", "ok"))
+        self.assertIn("show stack", sent)
+        rec, sent, log = run("cisco_nxos", {"show vdc": "% Incomplete command at '^' marker.", "show sprom backplane": sprom})
+        self.assertEqual(rec["mac"], "00:aa:bb:00:00:01")
+        self.assertEqual(log["show vdc"]["result"], "rejected")
+        # A switch whose usual commands give the MAC gets no extra command.
+        vdc = ("vdc_id  vdc_name   state   mac                 type        lc\n"
+               "------  --------   -----   ----------          ---------   ------\n"
+               "1       sw-test    active  00:aa:bb:00:00:02   Ethernet    m1 f1\n")
+        rec, sent, _ = run("cisco_nxos", {"show vdc": vdc})
+        self.assertEqual(rec["mac"], "00:aa:bb:00:00:02")
+        self.assertNotIn("show sprom backplane", sent)
+
+    def test_show_system_is_asked_again_after_a_timeout(self):
+        """Seen live: 'show system' on a CBS350 and a C1300 timed out once, which blanked model and MAC."""
+        from unittest import mock
+        from netmon import config, devices
+        cfg = config.validate({"collector": {"switch_username": "u"}, "subnets": [{"cidr": "10.0.0.0/24"}]})
+        system = ("System Description:      CBS350-24P-4G 24-Port Gigabit PoE Managed Switch\n"
+                  "System Name:             sw-test\n"
+                  "System MAC Address:      00:aa:bb:00:00:21\n")
+
+        def run(platform, fails, texts):
+            asked = []
+
+            def answer(cmd, **kw):
+                asked.append(cmd)
+                if cmd in fails and asked.count(cmd) <= fails[cmd]:
+                    raise TimeoutError("read timed out")
+                return texts.get(cmd, "")
+            conn = mock.Mock(base_prompt="sw-test")
+            conn.send_command.side_effect = answer
+            with mock.patch.object(devices, "_connect", return_value=conn):
+                rec = devices.collect("10.0.0.9", platform, "u", "p", cfg)
+            return rec, asked, [(c["command"], c["result"]) for c in rec["commands"]]
+        # One timeout: asked again, model and MAC read, no warning left behind.
+        rec, asked, log = run("cisco_s300", {"show system": 1}, {"show system": system})
+        self.assertEqual(asked.count("show system"), 2)
+        self.assertEqual((rec["model"], rec["mac"]), ("CBS350-24P-4G", "00:aa:bb:00:00:21"))
+        self.assertIn(("show system", "failed"), log)
+        self.assertIn(("show system", "ok"), log)
+        self.assertNotIn("show system: SSH timed out", rec["warnings"])
+        # Two timeouts: asked only twice, then logged as failed with the usual warning.
+        rec, asked, log = run("cisco_s300", {"show system": 2}, {})
+        self.assertEqual(asked.count("show system"), 2)
+        self.assertIn("show system: SSH timed out", rec["warnings"])
+        # Other commands are not asked again.
+        rec, asked, _ = run("cisco_s300", {"show cpu utilization": 1}, {"show system": system})
+        self.assertEqual(asked.count("show cpu utilization"), 1)
+
     def test_collect_logs_every_command_and_how_it_was_read(self):
         """The dashboard lists the commands sent to each switch so the team can see which to change."""
         from unittest import mock
@@ -217,6 +286,44 @@ class CustomParsers(unittest.TestCase):
                          [("ap-lib-01", "515", "10.60.0.11", "CNTEST0001", "20:4c:03:00:00:01"),
                           ("ap-hall-09", "303", "10.60.0.19", "CNTEST0009", "20:4c:03:00:00:09")])
         self.assertTrue(aps[0]["status"].startswith("Up"))
+        # Active controller from "Switch IP"; "Standby IP" 0.0.0.0 means no standby.
+        self.assertEqual([(a["controller"], a["standby"]) for a in aps], [("10.0.0.5", ""), ("10.0.0.5", "")])
+
+    def test_ap_controller_and_standby_from_template_rows(self):
+        rows = [{"AP_NAME": "ap-1", "PRIMARY": "10.0.0.6", "STANDBY": "10.0.0.7", "STATUS": "Up 1d", "MAC_ADDRESS": "20:4c:03:00:00:01"},
+                {"AP_NAME": "ap-2", "PRIMARY": "N/A", "STANDBY": "0.0.0.0", "STATUS": "Down"}]
+        self.assertEqual([(a["controller"], a["standby"]) for a in parse.ap_database(rows)], [("10.0.0.6", "10.0.0.7"), ("", "")])
+
+    def test_nxos_vdc_mac(self):
+        # Layout of NX-OS 'show vdc' (vdc_id vdc_name state mac type lc), as in the ntc template; invented values.
+        text = ("Switchwide mode is m1 f1 m1xl f2 m2xl f2e f3 m3\n\n"
+                "vdc_id  vdc_name                          state               mac                 type        lc\n"
+                "------  --------                          -----               ----------          ---------   ------\n"
+                "1       core-test-01                      active              00:3A:9C:00:00:01   Ethernet    m1 f1 m1xl m2xl\n")
+        self.assertEqual(parse.nxos_vdc_mac(text), "00:3a:9c:00:00:01")
+        self.assertEqual(parse.nxos_vdc_mac("% Invalid command at '^' marker."), "")
+
+    def test_sprom_mac(self):
+        # Layout seen live on a Nexus 3548 ('show sprom backplane'); invented values.
+        text = ("DISPLAY backplane sprom contents:\nCommon block:\n Block Signature : 0xabab\n"
+                " Product Number  : N3K-C3548P-10G\n Serial Number   : FOCTEST0001\n"
+                "Chassis specific block:\n Block Signature : 0x6001\n Stackmib OID    : 0\n"
+                " MAC Addresses   : 00-aa-bb-00-00-01\n Number of MACs  : 96\n")
+        self.assertEqual(parse.sprom_mac(text), "00:aa:bb:00:00:01")
+        self.assertEqual(parse.sprom_mac(""), "")
+
+    def test_stack_mac_sx(self):
+        # Layout seen live on an SG500X in stack mode ('show stack'); invented values. The master unit wins.
+        text = ("\nCurrent stack mode is  : native\nTopology is Chain\n\n\n"
+                "Unit Model Name     MAC Address       Software  Master   Status\n"
+                "---- -------------- ----------------- --------- -------- ------\n"
+                "1    SG500X-24      00:aa:bb:00:00:11 1.4.11.2  Enabled  slave\n"
+                "2    SG500X-24      00:aa:bb:00:00:22 1.4.11.2  Enabled  master\n\n\n"
+                "Unit Port  Connected  Port    Administrative Operational\n"
+                "1    S1-XG unknown   down     Auto           N/A\n")
+        self.assertEqual(parse.stack_mac_sx(text), "00:aa:bb:00:00:22")
+        self.assertEqual(parse.stack_mac_sx(text.replace("master", "slave")), "00:aa:bb:00:00:11")
+        self.assertEqual(parse.stack_mac_sx("% Unrecognized command"), "")
 
     def test_merge_neighbors_records_both_protocols(self):
         cdp = [parse._nbr("Te1/0/1", "dsw-test-01.example.local", "10.0.1.1", "Te1/1/4", caps="Router Switch")]

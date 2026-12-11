@@ -26,6 +26,7 @@ COMMANDS = {
         ("ports", "show interface status", True),
         ("errors", "show interface counters errors", False),
         ("cpu", "show system resources", False),
+        ("vdc", "show vdc", False),  # the switch's own MAC (NX-OS show version has none)
     ],
     "cisco_s300": [
         ("version", "show version", True),
@@ -113,6 +114,20 @@ def detect_platform(ip, username, password, cfg):
     return parse.classify_show_version(text) or "cisco_s300"
 
 
+# Commands asked a second time after an SSH timeout. Seen live (2026-12-03 14:00 run): 'show system' on a
+# CBS350 and a C1300 timed out once at 60 s, then answered in about 1 s. It carries the model and the
+# switch's own MAC, and 'show stack' (the MAC fallback) does not help a switch that is not stacked.
+RETRY_ON_TIMEOUT = {("cisco_s300", "system")}
+
+
+def _clear_buffer(conn):
+    """Drop late output from the attempt that timed out, so the retry reads only its own answer."""
+    try:
+        conn.clear_buffer()
+    except Exception:
+        pass
+
+
 def _run(conn, cmd, textfsm, timeout, platform, warnings):
     """Send once, keep the raw text, then try the TextFSM template. A template that meets output it
     does not expect (e.g. NX-OS status 'inactive') raises; we keep the text for fallback parsers
@@ -154,7 +169,15 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
         for key, cmd, textfsm in COMMANDS[platform]:
             started, before = time.monotonic(), len(rec["warnings"])
             try:
-                rows, text = _run(conn, cmd, textfsm, timeout, platform, rec["warnings"])
+                try:
+                    rows, text = _run(conn, cmd, textfsm, timeout, platform, rec["warnings"])
+                except Exception as exc:
+                    if (platform, key) not in RETRY_ON_TIMEOUT or "Timeout" not in exc.__class__.__name__:
+                        raise
+                    _log(rec, cmd, key, "failed", "SSH timed out; asked once more", None, started)
+                    _clear_buffer(conn)
+                    started = time.monotonic()
+                    rows, text = _run(conn, cmd, textfsm, timeout, platform, rec["warnings"])
                 results[key] = (rows, text)
                 if raw_sink is not None:
                     raw_sink[cmd] = text
@@ -176,6 +199,8 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
             # The CLI prompt is the hostname (SG500X stack firmware prints no System Name line).
             rec["hostname"] = prompt.strip()
             rec["warnings"] = [w for w in rec["warnings"] if w != "hostname not parsed"]
+        if not rec["mac"]:
+            mac_fallback(conn, rec, platform, timeout, raw_sink)
         if platform == "cisco_s300":
             lldp_details_sx(conn, rec, timeout, raw_sink)
     finally:
@@ -187,6 +212,39 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
     if not rec["ok"]:
         rec["error"] = "Logged in but no output could be parsed"
     return rec
+
+
+# Sent only when the usual commands gave no MAC (seen live: a Nexus 3548 rejects 'show vdc'; an SG500X in
+# stack mode has no MAC in 'show system').
+MAC_FALLBACK = {
+    "cisco_nxos": ("show sprom backplane", parse.sprom_mac),
+    "cisco_s300": ("show stack", parse.stack_mac_sx),
+}
+for _cmd, _ in MAC_FALLBACK.values():
+    assert _cmd.startswith("show "), _cmd
+
+
+def mac_fallback(conn, rec, platform, timeout, raw_sink=None):
+    """One extra read-only command for the switch's own MAC; logged like the others (purpose "mac")."""
+    if platform not in MAC_FALLBACK:
+        return
+    cmd, reader = MAC_FALLBACK[platform]
+    started = time.monotonic()
+    try:
+        text = conn.send_command(cmd, read_timeout=timeout)
+    except Exception as exc:
+        rec["warnings"].append(f"{cmd}: {_short_error(exc)}")
+        _log(rec, cmd, "mac", "failed", _short_error(exc), None, started)
+        return
+    if raw_sink is not None:
+        raw_sink[cmd] = text
+    rejected = REJECTED.search("\n".join((text or "").splitlines()[:3]))
+    rec["mac"] = "" if rejected else reader(text)
+    if rejected:
+        _log(rec, cmd, "mac", "rejected", rejected.group(0).strip(), text, started)
+    else:
+        _log(rec, cmd, "mac", "ok" if rec["mac"] else "fallback", "collector text parser" if rec["mac"]
+             else "no MAC found in the output", text, started)
 
 
 SX_PORT = re.compile(r"(gi|te|fa|xg|ge)\d+(/\d+){0,2}")
@@ -239,6 +297,8 @@ def _normalise(rec, platform, results):
         rec["lldp"] = parse.fill_missing_ips(parse.lldp_summary_sx(get("lldp")[1]), parse.lldp_textfsm(get("lldp")[0]))
     else:
         rec.update((parse.version_nxos if platform == "cisco_nxos" else parse.version_ios)(get("version")[0]))
+        if platform == "cisco_nxos":
+            rec["mac"] = parse.nxos_vdc_mac(get("vdc")[1]) or rec.get("mac", "")
         # Text parser first: on the live Nexus it read all 33 entries with names and IPs, while the
         # ntc template left names or IPs blank on 18. The template only fills gaps.
         rec["cdp"] = parse.fill_missing_ips(parse.cdp_detail_text(get("cdp")[1]), parse.cdp_textfsm(get("cdp")[0]))

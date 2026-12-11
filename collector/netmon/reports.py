@@ -19,10 +19,10 @@ def write_excel(snapshot, path):
     from openpyxl.styles import Font, PatternFill
 
     sheets = [
-        ("Devices", ["Institute", "Hostname", "Mgmt IP", "Other IPs", "Role", "Platform", "Model", "Serial", "OS version",
+        ("Devices", ["Institute", "Hostname", "Mgmt IP", "Other IPs", "Role", "Platform", "Model", "Serial", "MAC", "OS version",
                      "Uptime", "Status", "Login set", "Login user", "CPU %", "PoE used W", "PoE available W",
                      "Ports connected", "Err-disabled", "Flags", "Error"],
-         [[d["institute"], d["hostname"], d["ip"], d.get("otherIps") or [], d["role"], d["platform"], d["model"], d["serial"], d["version"],
+         [[d["institute"], d["hostname"], d["ip"], d.get("otherIps") or [], d["role"], d["platform"], d["model"], d["serial"], d.get("mac", ""), d["version"],
            d["uptime"], d["status"], d.get("credentialSet", ""), d.get("loginUser", ""), d["cpu"], (d["poe"] or {}).get("usedW"), (d["poe"] or {}).get("availableW"),
            (d["ports"] or {}).get("connected"), (d["ports"] or {}).get("errDisabled"), d["flags"], d["error"]]
           for d in snapshot["devices"]]),
@@ -30,10 +30,11 @@ def write_excel(snapshot, path):
                                  "Uplink", "Status", "First seen", "Last seen"],
          [[l.get("aName"), l["a"], l["aPort"], l.get("bName"), l["b"], l["bPort"], l.get("via"), l.get("both"),
            l.get("uplink"), l["status"], l.get("firstSeen"), l.get("lastSeen")] for l in snapshot["links"]]),
-        ("Access Points", ["Institute", "AP name", "Model", "Serial", "MAC", "IP", "Group", "WLC status", "Clients",
-                           "WLC", "Switch", "Switch IP", "Port", "PoE W", "PoE class", "Seen by"],
-         [[a["institute"], a["name"], a["model"], a["serial"], a["mac"], a["ip"], a["group"], a["status"], a["clients"],
-           a["wlc"], a["switch"], a["switchIp"], a["port"], a["poeW"], a["poeClass"], a["seenBy"]] for a in snapshot["aps"]]),
+        ("Access Points", ["Institute", "AP name", "Model", "Serial", "MAC", "IP", "Group", "WLC status", "Down since", "Clients",
+                           "Controller", "Standby controller", "Read from WLC", "Switch", "Switch IP", "Port", "PoE W", "PoE class", "Seen by"],
+         [[a["institute"], a["name"], a["model"], a["serial"], a["mac"], a["ip"], a["group"], a["status"],
+           (("at least " if a.get("downSinceAtLeast") else "") + a["downSince"]) if a.get("downSince") else "", a["clients"],
+           a.get("controller", ""), a.get("standby", ""), a["wlc"], a["switch"], a["switchIp"], a["port"], a["poeW"], a["poeClass"], a["seenBy"]] for a in snapshot["aps"]]),
         ("Problem Ports", ["Institute", "Hostname", "IP", "Port", "Issue", "Detail", "Neighbour"],
          [[p["institute"], p["hostname"], p["ip"], p["port"], p["issue"], p["detail"], p["neighbor"]]
           for p in snapshot["problemPorts"]]),

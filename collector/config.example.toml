@@ -75,7 +75,8 @@ python = ""                               # interpreter for Run now; blank = the
 [cctv]
 source = "sheet"                          # "sheet" or "solarwinds"
 sheet_id = ""                             # e.g. "<SHEET_ID>" (between /d/ and /edit in its address); blank = off
-sheet_tabs = ["<FINISHED_TAB>"]           # only these tabs are monitored; add tabs as they are finished
+sheet_tabs = ["<FINISHED_TAB>"]           # optional fallback: used only while the Email Config tab has no Monitor column
+                                          # (Monitor = Yes rows there decide which tabs are monitored and override this)
 service_account_file = 'C:\netmon\secrets\cctv-sheet.json'
 sheet_minutes = 15                        # re-read the sheet at most this often
 check = "ping"                            # "ping" (ICMP echo) or "tcp" (connect to tcp_ports)
@@ -83,8 +84,8 @@ tcp_ports = [80, 554]                     # used when check = "tcp"
 check_timeout_ms = 1000
 check_tries = 2                           # down only after this many failed attempts in one round
 check_workers = 64
-# Emails (sheet mode). The switch (A1 "Emails", B1 Off / Test / On) and the recipients per site
-# (Institute Name | IT SPOC | CC | Escalation, one address per cell) are in this tab of the same sheet.
+# Emails (sheet mode). One switch per entity (its Emails column: Off / Test / On; blank = Test) and the
+# recipients (Institute Name | Emails | IT SPOC | CC | Escalation, one address per cell) are in this tab of the same sheet.
 email_config_tab = "Email Config"
 mail_from = "itsurveillance@somaiya.edu"
 mail_from_name = "Somaiya CCTV Monitoring"
@@ -93,13 +94,32 @@ smtp_port = 587
 smtp_starttls = true
 smtp_username = ""                        # e.g. "itsurveillance@somaiya.edu" with an app password
                                           # (netmon set-password smtp); blank = relay without login
-email_team = []                           # copied on urgent mails, gets Test mails; blank = server.network_team
+email_team = []                           # Test mails, urgent/escalation copy; own list (never network_team); blank = none
+system_to = []                            # system-problem mails To; blank = email_team
+system_cc = []                            # system-problem mails Cc; blank = none
 nvr_down_checks = 2                       # NVR down email after this many failed rounds in a row
 mass_down_min = 5                         # "cameras down at once": this many cameras ...
 mass_down_fraction = 0.5                  # ... or this share of a site's cameras in one round
 digest_time = "09:00"                     # daily site report, IST
 escalate_again_days = 7                   # second escalation (the first is escalate_hours)
 urgent_per_site_hour = 4                  # more urgent mails per site in an hour wait for the daily report
+# Recording check: log in to each NVR read-only (account svvmonitor, password: netmon set-password nvr)
+# and judge whether the cameras recorded. Off until recording_check = true.
+# recording_check = false
+# nvr_username = "svvmonitor"
+# nvr_port = 80
+# recording_minutes = 60                  # run the check at most this often (15-1440)
+# recording_window_hours = 24             # look this far back (1-168)
+# recording_gap_minutes = 120             # a gap longer than this is a fault (10-1440)
+# retention_min_days = 15                 # NVR should keep at least this many days (1-365)
+# retention_time = "07:00"                # daily retention check, IST
+# retention_search_days = 30              # how far back to look for the oldest recording (2-365, above retention_min_days)
+# recording_escalate_days = 7             # escalate a recording fault after this many days (1-60)
+# clock_tolerance_minutes = 2             # allowed NVR clock difference (1-60)
+# recording_workers = 4                   # NVRs checked at the same time (1-16)
+# nvr_timeout_s = 20                      # timeout per NVR request (5-120)
+# nvr_search_timeout_s = 60               # timeout per recording search (10-600)
+# report_rows_max = 0                     # rows per recording table in emails; 0 = all (0-1000)
 # --- source = "solarwinds" only ---
 solarwinds_host = ""                      # e.g. "<SOLARWINDS_MAIN_POLLER>"
 solarwinds_port = 17774
@@ -117,3 +137,15 @@ institute_property = "InstituteName"      # else the institute of the matching [
 camera_ranges = []                        # untagged nodes in these CIDRs are cameras, e.g. ["<CAMERA_CIDR>"]
 ipam_ranges = []                          # CCTV subnets in SolarWinds IPAM: live IPs here that SolarWinds
                                           # does not poll are listed as "Not in SolarWinds"
+
+# AP power-saving pilot, LOG-ONLY (`netmon apsaver`, task netmon-apsaver every 10 minutes). From start to end
+# (IST) it reads the client count of the APs whose IP is in ap_subnets ('show ap active' on their WLC only) and
+# records which AP ports it WOULD turn off (0 clients on zero_checks checks in a row) and back on at end.
+# It never logs in to a switch. `netmon apsaver --report` prints the nightly summary.
+[ap_saver]
+enabled = false
+mode = "log"                              # the only mode; nothing is ever changed on a switch
+ap_subnets = []                           # e.g. ["<PILOT_AP_SUBNET>/24"]
+start = "19:30"
+end = "06:00"
+zero_checks = 3
