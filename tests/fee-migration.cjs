@@ -68,6 +68,9 @@ assert.equal(re.years[0].stage,'Problems to fix');assert.equal(re.years[0].insti
 assert.throws(()=>F.mapStatus([HEAD.filter(h=>h!=='Status'),row({step:'01',status:'Verified'})]),/Status tab is missing: Status/);
 assert.throws(()=>F.mapStatus([]),/Status tab is missing/);
 
+// Unexpected step-11 status: not used as a reconciliation result, but warned about.
+const odd11=mapOne([row({step:'01',status:'Verified',verified:'1'}),row({step:'11',status:'Signed Off'})]);
+assert.equal(odd11.years[0].recon.status,'Not run');assert.ok(odd11.warnings.some(w=>w.includes('Signed Off')),'Unexpected step-11 status is warned');
 // Unknown status: kept as written, neither done nor problem, warned.
 const odd=mapOne([row({step:'01',status:'Verified',verified:'1'}),row({step:'04',status:'Paused'}),row({step:'11',status:'Not run'})]);
 assert.equal(odd.years[0].steps[1].status,'Paused');assert.equal(odd.years[0].stage,'In progress');
@@ -120,8 +123,9 @@ console.log('Passed Fee Migration mapping: stage rules, 06a/06b, step 11 duplica
 // ---- Page lifecycle (all inline scripts, fake DOM and fake Google).
 assert.ok(!html.includes('localStorage'));assert.ok(!html.includes('sessionStorage'));assert.ok(!html.includes('client_secret'));
 assert.ok(html.includes('shared/session.js?v=')&&html.includes('shared/table-sort.js?v=')&&html.includes('shared/embed.js?v='));
-function page({sheetId='',toolUrl=''}={}){
- const code=scripts.join('\n').replace("SHEET_ID=''","SHEET_ID="+JSON.stringify(sheetId)).replace("TOOL_URL=''","TOOL_URL="+JSON.stringify(toolUrl));
+function page({sheetId='',toolUrl='',source=scripts.join('\n')}={}){
+ const setConst=(src,name,value)=>{const re=new RegExp(name+"='[^']*'");assert.ok(re.test(src),'Page defines '+name);return src.replace(re,name+'='+JSON.stringify(value));};
+ const code=setConst(setConst(source,'SHEET_ID',sheetId),'TOOL_URL',toolUrl);
  const el=()=>({value:'',textContent:'',innerHTML:'',href:'',hidden:false,disabled:false,title:'',open:false,classList:{toggle(){},add(){},remove(){}},addEventListener(){},showModal(){this.open=true},close(){this.open=false}});
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],el()]));
  const st={callback:null,subscriber:null,failed:0,failOn:'',tokenRequests:0,requests:[],clears:0,status:null,activity:null,colA:null,win:null};
@@ -152,6 +156,10 @@ const activityReads=p=>p.st.requests.filter(u=>u.includes('Activity!')).length;
  assert.equal(blank.E('setup-note').hidden,false);assert.ok(blank.E('setup-note').textContent.includes('not set up yet'));
  assert.equal(blank.E('tool-link').hidden,true);
 
+ // The tests still control the Sheet ID once a real one is filled in.
+ const filled=scripts.join('\n').replace("SHEET_ID=''","SHEET_ID='real-sheet-id'").replace("TOOL_URL=''","TOOL_URL='https://real.example/'");
+ const blank2=page({source:filled});Object.assign(blank2.st,{status:STATUS,activity:ACTIVITY,colA:ACTIVITY.map(r=>[r[0]]),win:ACTIVITY.slice(1)});
+ await connect(blank2);assert.equal(blank2.st.requests.filter(u=>u.includes('sheets.googleapis.com')).length,0,'Blank fixture ID overrides a filled-in Sheet ID');
  // Configured.
  const p=page({sheetId:'fixture-sheet-id',toolUrl:'https://fee.fixture.example/'});Object.assign(p.st,{status:STATUS,activity:ACTIVITY,colA:ACTIVITY.map(r=>[r[0]]),win:ACTIVITY.slice(1)});
  await connect(p);

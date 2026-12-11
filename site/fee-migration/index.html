@@ -47,7 +47,7 @@ function mapStatus(values){
   const g=groups.get(key);
   if(get('updated')>=g.updated){g.updated=get('updated');g.lastBy=get('lastBy');}
   const step=get('step'),status=get('status');
-  if(step==='11'){if(RECON.includes(status))g.recon={status,lastResult:get('lastResult')};continue;}
+  if(step==='11'){if(RECON.includes(status))g.recon={status,lastResult:get('lastResult')};else if(!FILE_STATUS.includes(status))unknown.add(status||'(blank)');continue;}
   if(!FILE_STATUS.includes(status))unknown.add(status||'(blank)');
   g.steps.push({step,name:get('name'),files:Number(get('files'))||0,verified:Number(get('verified'))||0,status,lastResult:get('lastResult')});
  }
