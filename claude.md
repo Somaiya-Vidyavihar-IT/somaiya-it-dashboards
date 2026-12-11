@@ -13,6 +13,7 @@ Start with the relevant files:
 - Production mapper: `site/shared/sheet-data.js`.
 - KOHA UI and mapper: `site/koha-support/index.html`.
 - UAT Observations UI and mapper: `site/uat-observations/index.html` (contract in `AGENTS.md` → Data contracts → UAT Observations).
+- Fee Migration progress UI and mapper: `site/fee-migration/index.html` (contract in `AGENTS.md` → Data contracts → Fee Migration; design in `docs/superpowers/specs/2026-12-11-fee-migration-dashboard-design.md`). The tool itself is a separate campus-server app, not in this repo.
 - Network Monitoring UI: `site/network-monitoring/index.html`. Collector and API: `collector/` (see `collector/README.md` and `AGENTS.md` → Network Monitoring). Its data comes from the campus API, never Sheets; keep real device data out of the repo.
 - CCTV Monitoring UI: `site/cctv-monitoring/index.html`. Same campus API (`/api/v1/cctv/*`, own allowlist), which reads SolarWinds read-only (`collector/netmon/cctv.py`; `AGENTS.md` → CCTV Monitoring).
 - Queue sorting: `site/shared/table-sort.js`.

@@ -32,6 +32,14 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 
 `tests/uat.cjs` adds synthetic mapping, merged dates, filters, rendering, exports, and connection lifecycle checks to `node tests/check.cjs`. Keep the existing Production and KOHA contracts unchanged.
 
+### Fee Migration
+
+`site/fee-migration/index.html` adds a read-only progress view of the Oracle → Salesforce fee migration for management at `#fee-migration`. It reads the **Fee Migration Status** spreadsheet that the Fee Migration tool (a separate, campus-only server app in its own private repository) keeps current: tab **Status** in full every 30 seconds and tab **Activity** at most every 2 minutes, with the same shared Google authorization. Until the Sheet exists, `FeeSheet.SHEET_ID` in the page is blank and the page says the status is not set up yet; `FeeSheet.TOOL_URL` (blank hides it) links to the tool.
+
+Status headers: Key, Salesforce org, Institute, Programme type, Batch, Academic year, Step, Step name, Files, Verified, Status, Last result, Last action by, Updated. Activity headers: Time, User, Salesforce org, Action, Institute, Programme type, Batch, Academic year, File, Result. Columns are matched by name. Only `somaiya-prod` rows are shown; other orgs (the UAT trial) are counted in a note. A batch-year's stage follows the tool's own Progress summary (design: `docs/superpowers/specs/2026-12-11-fee-migration-dashboard-design.md`). Years nobody has started are absent from the Sheet and are not shown as 0 %. The Sheet holds counts and statuses only; student data stays on the tool's server.
+
+`tests/fee-migration.cjs` adds synthetic stage rules, step-11 handling, activity window, rendering, escaping, CSV and connection lifecycle checks to `node tests/check.cjs`.
+
 ### Network Monitoring
 
 `site/network-monitoring/index.html` (`#network-monitoring`) shows the campus switching estate: the Nexus 9K core, the Catalyst / SG / CBS / C1300 distribution and access switches, and the Aruba APs. It covers inventory, a core → distribution → access topology, up/down, lost or down uplinks, err-disabled ports and error bursts, PoE budget, CPU, and an AP inventory that joins WLC data with switch CDP/LLDP and PoE. Excel and Graphviz DOT exports come from the API. **Topology → Diagram (DOT)** draws the same DOT file in the browser (pan, zoom, zoom to an institute, full screen, select a switch for details). Switch details also list every command the collector sent to that switch in the last full run, what it is used for, and whether it was read, needed the fallback parser, was rejected by the switch or failed; the commands themselves are set per platform in `collector/netmon/devices.py` using Viz.js, a WebAssembly build of Graphviz kept in `site/vendor/viz/` and loaded only when the diagram is opened.
@@ -81,6 +89,7 @@ Only the configured tab's cell values are fetched. Spreadsheet metadata locates 
 | Production Support | [KJS Master Tracker](https://docs.google.com/spreadsheets/d/1Slj1cNkj4ZKE1-lXc1Ci-wwaibIEu0-lcRNnxkb7keU/edit) | `All modules Bugs, Issues`; also accepts `All Module Bugs, Issues` |
 | KOHA Library Support | [KOHA responses](https://docs.google.com/spreadsheets/d/1zNrZWjO8hSxGbHCbTuf7K7OEWu85V8Jg9DOse7r7HtA/edit?gid=122111389) | `Form Responses 1` |
 | UAT Observations | [SF-ABACUS UAT](https://docs.google.com/spreadsheets/d/1zUAI44uCROMww_23Jg1Rdm_9sgwaiSY3YRzkI0PM-W4/edit) | `UAT Obervations` (source spelling) |
+| Fee Migration | Fee Migration Status (ID set in the page once the tool creates it) | `Status`, `Activity` (written by the Fee Migration tool) |
 
 ### Production fields
 
@@ -170,6 +179,7 @@ site/
   production-support/index.html   # Production UI and logic
   koha-support/index.html         # KOHA UI, logic, and mapper
   uat-observations/index.html     # UAT Observations UI, logic, and mapper
+  fee-migration/index.html        # Fee Migration progress UI and mapper (tool's status Sheet)
   network-monitoring/index.html   # Network Monitoring UI (data from the campus collector API)
   cctv-monitoring/index.html      # CCTV Monitoring UI (CCTV sheet or SolarWinds, via the campus collector API)
   vendor/viz/                     # Viz.js 3.31.0 (Graphviz in WebAssembly) for the topology diagram; see its README
@@ -180,6 +190,7 @@ tests/
   session.cjs                     # Session handoff, recovery, logout, expiry
   ai-review.cjs                   # Review mapping, escaping, filters, exports
   uat.cjs                         # UAT mapping, merged dates, filters, exports, lifecycle
+  fee-migration.cjs               # Fee Migration stage rules, activity window, escaping, CSV, lifecycle
   network-monitoring.cjs          # Network page access, escaping, filters, Run now, switch refresh, expiry
   cctv-monitoring.cjs             # CCTV page routes, escaping, escalations, CSV, Read now, denial, expiry
   table-sort.cjs                  # Queue sorting, hub accessibility, release token
@@ -187,7 +198,7 @@ tests/
 .github/workflows/pages.yml       # Checks and Pages deployment
 ```
 
-Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-11-27-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
+Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-11-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
 
 ## Local development and checks
 
@@ -206,7 +217,7 @@ node tests/check.cjs
 node tests/browser-flow.cjs
 ```
 
-These use Node.js built-ins and synthetic fixtures; no dependency installation is required. `check.cjs` also invokes the session, AI Review, UAT, table-sort, and KOHA screenshot suites. They cover mapping/date handling, authorization behavior, review safety/filtering, and export generation. They do not perform real Google consent or prove sheet permissions.
+These use Node.js built-ins and synthetic fixtures; no dependency installation is required. `check.cjs` also invokes the session, AI Review, UAT, Fee Migration, table-sort, and KOHA screenshot suites. They cover mapping/date handling, authorization behavior, review safety/filtering, and export generation. They do not perform real Google consent or prove sheet permissions.
 
 For user-visible changes, verify relevant live flows: connection, switching, another tab, reload recovery, refresh, filters/search, details, and affected reports. Never write test records into production sheets. For documentation-only changes, verify accuracy and paths against the repository.
 

@@ -12,6 +12,7 @@ Somaiya IT Dashboards is a read-only GitHub Pages hub for the support team. Goog
 - `site/shared/sheet-data.js`: Production row mapping and date validation.
 - `site/shared/table-sort.js`: display-only, accessible queue column sorting shared by all dashboards.
 - `site/koha-support/index.html`: KOHA UI, application logic, and its separate mapper.
+- `site/fee-migration/index.html`: Fee Migration progress UI and its mapper `FeeSheet` (reads the Fee Migration tool's status Sheet).
 - `site/shared/session.js` and `session-worker.js`: portal-owned and shared in-memory authorization, tab exchange, and recovery.
 - `site/config.js`: public Google OAuth client ID and the campus network API address (`netmonApiBase`).
 - `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API, not Google Sheets.
@@ -68,6 +69,16 @@ Headers: Sr No., Date Marked, Observations, Status, Remarks, Remarks from Somaiy
 Done and Already Done count as Marked Done; Working as expected is separate. All other or blank statuses remain outstanding. These are sheet statuses, never inferred IT acceptance. Vendor/team remarks remain separate escaped text. No owners, module, priorities, closure dates, or acceptance decisions are invented. Daily snapshots group Date Marked using current statuses and remarks; historical pending and daily resolved figures are unavailable. CSV exports follow the current queue and combined filters.
 
 `tests/uat.cjs` adds synthetic mapping, merged dates, filters, rendering, exports, and connection lifecycle checks to `node tests/check.cjs`. Keep the existing Production and KOHA contracts unchanged.
+
+### Fee Migration
+
+`site/fee-migration/index.html` (`#fee-migration`) is read-only progress for management. It reads spreadsheet `FeeSheet.SHEET_ID` (blank until the tool's status Sheet exists; the page then makes no Sheets request), tabs **Status** (`Status!A:N`, every refresh) and **Activity**. Both are written by the Fee Migration tool's `sheets.py` (RAW strings). Columns are matched by name; a missing header is an error that clears the view, not partial numbers.
+
+- Production only: rows whose Salesforce org is not `somaiya-prod` are excluded and counted.
+- Group by Institute, Programme type, Batch, Academic year. File steps are every step except 11, including 06a / 06b. Stage rules mirror the tool's `engine.summary()`; keep them in step with the design doc. Step 11 uses only the row whose Status is `Not run`, `Matched`, `Mismatch` or `Signed off` (the tool can write an extra step-11 row); step 11 never counts in Files.
+- "Signed off by" is parsed from step 11's Last result only when Signed off. There is no sign-off date. Last action by / Updated are per year.
+- Activity grows forever: read `Activity!1:1`, then `Activity!A:A`, then only the last 200 rows; show 50 newest production rows; at most every 2 minutes. An Activity failure keeps the Status view.
+- Absent years are absent; never show them as 0 % or not started. No student data in the Sheet, fixtures or exports.
 
 ## Security and authorization
 
