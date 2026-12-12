@@ -8,6 +8,8 @@ assert.ok(scripts.length>=1,'Page has an inline mapper script');
 const same=(a,b,m)=>assert.equal(JSON.stringify(a),JSON.stringify(b),m);
 const mctx=vm.createContext({console});vm.runInContext(scripts[0],mctx);
 const F=vm.runInContext('FeeSheet',mctx);
+const AHEAD_PRE=['Time','User','Salesforce org','Action','Institute','Programme type','Batch','Academic year','File','Result'];
+const arowPre=(i,org='somaiya-prod')=>['2026-12-11 10:0'+i+':00','op'+i+'@fixture.example',org,'verify','16_FIXA','Bachelor Degree','2023-27','2023-24_y1','f.csv','ok'];
 const HEAD=['Key','Salesforce org','Institute','Programme type','Batch','Academic year','Step','Step name','Files','Verified','Status','Last result','Last action by','Updated'];
 const NAMES={'01':'Fee heads','02':'Category & quota','04':'Fee plan','06a':'Student category & quota (Account)','06b':'Go-ahead: term enrollment','10':'Payments','11':'Reconciliation'};
 const row=(o)=>{const r={org:'somaiya-prod',inst:'16_FIXA',prog:'Bachelor Degree',batch:'2023-27',year:'2023-24_y1',files:'1',verified:'0',last:'',by:'op@fixture.example',updated:'2026-12-11 10:00:00',...o};
@@ -55,6 +57,11 @@ assert.equal(F.signedOffBy('signed off by Lead Fixture','Matched'),'');
 assert.equal(year(['01','Verified'],['11','Signed off']).signedBy,'',"No 'signed off by' text → blank");
 assert.equal(mapOne([row({step:'01',status:'Verified',verified:'1'}),row({step:'11',status:'Signed off',last:'0 of 9 students differ; signed off by Lead Fixture'})]).years[0].signedBy,'Lead Fixture');
 
+// The UAT trial view maps the somaiya-uat rows instead, and counts production rows as the other org.
+assert.equal(F.UAT_ORG,'somaiya-uat');
+const trialView=F.mapStatus([HEAD,row({step:'01',status:'Verified',verified:'1'}),row({org:'somaiya-uat',step:'01',status:'Problems'}),row({org:'somaiya-uat',step:'11',status:'Not run'})],'somaiya-uat');
+assert.equal(trialView.years.length,1);assert.equal(trialView.years[0].stage,'Problems to fix');assert.equal(trialView.otherOrgRows,1);
+assert.equal(F.mapActivity(AHEAD_PRE,[arowPre(1,'somaiya-uat'),arowPre(2)],'somaiya-uat').rows.length,1);
 // Other orgs (UAT trial) excluded and counted.
 const mixed=mapOne([row({step:'01',status:'Verified',verified:'1'}),row({org:'somaiya-uat',step:'01',status:'Problems'}),row({org:'somaiya-uat',step:'11',status:'Not run'})]);
 assert.equal(mixed.years.length,1);assert.equal(mixed.otherOrgRows,2);assert.equal(mixed.years[0].stage,'Ready to reconcile');
@@ -203,6 +210,17 @@ const activityReads=p=>p.st.requests.filter(u=>u.includes('Activity!')).length;
  await p.st.subscriber({accessToken:'',expiresAt:0,reason:'Fixture global logout'});assert.equal(p.run('years.length'),0);assert.equal(p.E('details').open,false);
  await p.st.subscriber({accessToken:'fixture-shared-token',expiresAt:Date.now()+3600000,email:'shared@fixture.example'});await new Promise(r=>setImmediate(r));
  assert.equal(p.run('years.length'),3);assert.equal(p.st.tokenRequests,1);
+ // Production / UAT trial switch: same rows, no new Google request, clear trial label.
+ const reqs=p.st.requests.length;
+ assert.equal(p.E('org-view').value,'prod');assert.equal(p.E('trial-note').hidden,true);
+ p.E('org-view').value='uat';p.run('changeView()');
+ assert.equal(p.st.requests.length,reqs,'switching does not read the Sheet again');
+ assert.equal(p.run('years.length'),1);assert.ok(p.E('year-rows').innerHTML.includes('Problems to fix'));
+ assert.equal(p.E('trial-note').hidden,false);assert.ok(p.E('trial-note').textContent.includes('not real migration progress'));
+ assert.ok(p.E('other-org-note').textContent.includes('production row'));
+ assert.ok(p.run('exportName()').startsWith('fee-migration-uat-trial-'));
+ p.E('org-view').value='prod';p.run('changeView()');assert.equal(p.run('years.length'),3);assert.equal(p.E('trial-note').hidden,true);
+ assert.ok(p.run('exportName()').startsWith('fee-migration-production-'));
  // Expiry propagates globally.
  p.st.failed=401;await p.run('refreshSheet()');assert.equal(p.st.clears,1);assert.equal(p.run('years.length'),0);
  console.log('Passed Fee Migration page: not set up, reads, escaping, filters, details, safe CSV, activity cadence, header errors, access denied, logout, shared session, expiry.');

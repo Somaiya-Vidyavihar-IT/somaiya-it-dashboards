@@ -76,7 +76,9 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 
 `site/fee-migration/index.html` (`#fee-migration`) is read-only progress for management. It reads spreadsheet `FeeSheet.SHEET_ID` (blank until the tool's status Sheet exists; the page then makes no Sheets request), tabs **Status** (`Status!A:N`, every refresh) and **Activity**. Both are written by the Fee Migration tool's `sheets.py` (RAW strings). Columns are matched by name; a missing header is an error that clears the view, not partial numbers.
 
-- Production only: rows whose Salesforce org is not `somaiya-prod` are excluded and counted.
+- One org at a time: "Showing: Production" (default, `somaiya-prod`) or "UAT trial" (`somaiya-uat`, the proof of
+  concept, under a yellow "not real migration progress" notice). Rows of the other org are excluded and counted.
+  Switching re-maps the last rows read; it does not read the Sheet again.
 - Group by Institute, Programme type, Batch, Academic year. File steps are every step except 11, including 06a / 06b. Stage rules mirror the tool's `engine.summary()`; keep them in step with the design doc. Step 11 uses only the row whose Status is `Not run`, `Matched`, `Mismatch` or `Signed off` (the tool can write an extra step-11 row); step 11 never counts in Files.
 - "Signed off by" is parsed from step 11's Last result only when Signed off. There is no sign-off date. Last action by / Updated are per year.
 - Activity grows forever: read `Activity!1:1`, then `Activity!A:A`, then only the last 200 rows; show 50 newest production rows; at most every 2 minutes. An Activity failure keeps the Status view.
