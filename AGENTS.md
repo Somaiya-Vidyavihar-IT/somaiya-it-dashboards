@@ -74,7 +74,7 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 
 ### Fee Migration
 
-`site/fee-migration/index.html` (`#fee-migration`) is read-only progress for management. It reads spreadsheet `FeeSheet.SHEET_ID` (blank until the tool's status Sheet exists; the page then makes no Sheets request), tabs **Status** (`Status!A:N`, every refresh) and **Activity**. Both are written by the Fee Migration tool's `sheets.py` (RAW strings). Columns are matched by name; a missing header is an error that clears the view, not partial numbers.
+`site/fee-migration/index.html` (`#fee-migration`) is read-only progress for management. It reads spreadsheet `FeeSheet.SHEET_ID` = `1cUjvu9ureOg-A6TDXCuZTIDSDLQlnMYMMlXTrD8KJoY` (blank would mean not set up: no Sheets request; a Sheet without a `Status` tab yet answers 400, shown as "no Status tab yet" and the view cleared), tabs **Status** (`Status!A:N`, every refresh) and **Activity**. Both are written by the Fee Migration tool's `sheets.py` (RAW strings). Columns are matched by name; a missing header is an error that clears the view, not partial numbers.
 
 - One org at a time: "Showing: Production" (default, `somaiya-prod`) or "UAT trial" (`somaiya-uat`, the proof of
   concept, under a yellow "not real migration progress" notice). Rows of the other org are excluded and counted.

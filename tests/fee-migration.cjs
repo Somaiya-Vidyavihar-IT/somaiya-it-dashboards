@@ -202,6 +202,12 @@ const activityReads=p=>p.st.requests.filter(u=>u.includes('Activity!')).length;
  p.st.status=[HEAD.filter(h=>h!=='Status'),...STATUS.slice(1)];await p.run('refreshSheet()');
  assert.equal(p.run('years.length'),0);assert.ok(p.E('data-note').textContent.includes('missing: Status'));
  p.st.status=STATUS;await p.run('refreshSheet()');assert.equal(p.run('years.length'),3);
+ // Sheet exists but the app has not written its tabs yet (Google answers 400 for an unknown range): clear note, no stale data.
+ Object.assign(p.st,{failed:400,failOn:'Status!'});await p.run('refreshSheet()');
+ assert.equal(p.run('years.length'),0);assert.equal(p.st.clears,0);
+ assert.ok(p.E('data-note').textContent.includes('no Status tab yet'),p.E('data-note').textContent);
+ assert.ok(!p.E('data-note').textContent.includes('could not be reached'));
+ Object.assign(p.st,{failed:0,failOn:''});await p.run('refreshSheet()');assert.equal(p.run('years.length'),3);
  // No access to the Sheet: data cleared, session kept.
  p.st.failed=403;await p.run('refreshSheet()');assert.equal(p.run('years.length'),0);
  assert.ok(p.E('data-note').textContent.includes('not available to this account'));assert.equal(p.run('authState.authenticated'),true);assert.equal(p.st.clears,0);
