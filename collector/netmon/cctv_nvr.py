@@ -63,6 +63,10 @@ class NvrTimeout(NvrError):
     pass
 
 
+class NvrNotDahua(NvrError):
+    """The device did not answer the Dahua login challenge (another brand); no password was sent."""
+
+
 def md5u(text):
     return hashlib.md5(text.encode("utf-8")).hexdigest().upper()
 
@@ -233,8 +237,8 @@ class NvrClient:
         except NvrTimeout as e:
             raise NvrUnreachable(str(e)) from None
         if data is None:
-            raise NvrError("the NVR did not answer the login challenge with JSON (HTTP %s); no password sent"
-                           % status)
+            raise NvrNotDahua("the NVR did not answer the login challenge with JSON (HTTP %s); no password sent"
+                              % status)
         self._session = data.get("session")
         p = data.get("params") or {}
         enc = p.get("encryption") or "Default"

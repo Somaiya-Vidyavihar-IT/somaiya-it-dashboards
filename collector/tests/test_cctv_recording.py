@@ -6,7 +6,8 @@ from unittest import mock
 
 from netmon import cctv_mail, cctv_recording, cctv_recording_service, config, creds
 from netmon.cctv_mail import IST
-from netmon.cctv_nvr import NvrError, NvrLoginRefused, NvrTimeout, NvrUnreachable
+from netmon.cctv_hik import NvrNotHikvision
+from netmon.cctv_nvr import NvrError, NvrLoginRefused, NvrNotDahua, NvrTimeout, NvrUnreachable
 from netmon.store import Store
 
 NOW = datetime(2026, 1, 7, 6, 30, tzinfo=timezone.utc)          # Wed 12:00 IST
@@ -732,3 +733,74 @@ class Join(RoundBase):
         self.assertEqual([x["ip"] for x in r["notOnNvr"]], ["192.0.2.22"])
         self.assertEqual(r["notInSheet"], [])
         self.assertEqual([c["channel"] for c in r["nvrs"][NVR_A]["channels"]], [1])
+
+
+class Brands(RoundBase):
+    """Hikvision NVRs: found when the Dahua login challenge is not answered, checked with their own account."""
+
+    def setUp(self):
+        super().setUp()
+        self.hik = {NVR_B: Nvr([(1, "192.0.2.31")])}
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")]),
+                     NVR_B: Nvr(login=NvrNotDahua("no JSON (HTTP 404); no password sent"))}
+        self.devices = [nvr(NVR_A, "Hall", 2), nvr(NVR_B, "Lab", 2), cam("192.0.2.21", "Hall", 3),
+                        cam("192.0.2.31", "Lab", 3)]
+
+    def hik_factory(self, now):
+        def make(host):
+            self.calls.append(("hik", host))
+            return FakeClient(host, self.hik[host], self.calls, now)
+        return make
+
+    def run_round(self, now=NOW, hik=True):
+        self.store.write({"devices": self.devices, "emailConfig": {"recordingHours": self.hours}}, "cctv.json")
+        return cctv_recording.run_round(self.cfg, self.store, now, client_factory=self.factory(now),
+                                        paused=self.paused, monotonic=lambda: self.t[0],
+                                        hik_factory=self.hik_factory(now) if hik else None)
+
+    def test_hikvision_nvr_is_checked_and_remembered(self):
+        r = self.run_round()
+        self.assertEqual((r["nvrs"][NVR_B]["status"], r["nvrs"][NVR_B]["brand"]), ("ok", "hikvision"))
+        self.assertEqual(r["nvrs"][NVR_A]["brand"], "dahua")
+        self.assertEqual(r["cameras"]["192.0.2.31"]["verdict"], "ok")
+        self.calls.clear()
+        self.run_round()                                # next round: Hikvision first, no Dahua challenge
+        self.assertIn(("hik", NVR_B), self.calls)
+        self.assertNotIn(("factory", NVR_B), self.calls)
+
+    def test_sheet_model_hint_tries_hikvision_first(self):
+        self.devices[1]["model"] = "Hikvision DS-7P16NI-Q2/16P"
+        self.run_round()
+        self.assertNotIn(("factory", NVR_B), self.calls)
+
+    def test_no_hikvision_password(self):
+        def get(cfg, kind):
+            if kind == "hikvision":
+                raise creds.CredentialError("No hikvision credentials")
+            return "svvmonitor", self.password
+        with mock.patch.object(creds, "get", side_effect=get):
+            r = self.run_round(hik=False)
+        self.assertEqual(r["nvrs"][NVR_A]["status"], "ok")
+        self.assertEqual(r["nvrs"][NVR_B]["status"], "no-password")
+        self.assertEqual([p["issue"] for p in r["problems"]],
+                         ["NVR 192.0.2.11: not checked - " + cctv_recording.NO_HIK_PASSWORD])
+        self.assertEqual(self.paused, {})
+
+    def test_hikvision_refusals_do_not_stop_dahua(self):
+        self.nvrs[NVR_C] = Nvr(login=NvrNotDahua("no JSON; no password sent"))
+        self.hik = {NVR_B: Nvr(login=refuse()), NVR_C: Nvr(login=refuse())}
+        self.devices = [nvr(NVR_B, "Lab", 2), nvr(NVR_C, "Lab", 3), nvr(NVR_A, "Hall", 2)]
+        r = self.run_round()
+        self.assertEqual([r["nvrs"][ip]["status"] for ip in (NVR_B, NVR_C, NVR_A)], ["login-refused", "login-refused", "ok"])
+        self.assertIn("run netmon set-password hikvision", r["problems"][0]["issue"])
+        self.assertEqual(self.paused, {NVR_B: sha(PW), NVR_C: sha(PW)})
+
+    def test_neither_brand_answers(self):
+        self.hik[NVR_B] = Nvr(login=NvrNotHikvision("no Hikvision login challenge (HTTP 404); no password sent"))
+        r = self.run_round()
+        self.assertEqual(r["nvrs"][NVR_B]["status"], "unreachable")
+        self.assertIn("no Dahua or Hikvision login answered", r["nvrs"][NVR_B]["error"])
+
+    def test_hikvision_disk_states(self):
+        self.assertTrue(cctv_recording.disk_ok([{"state": "ok"}, {"state": "idle"}, {"state": "sleeping"}]))
+        self.assertFalse(cctv_recording.disk_ok([{"state": "ok"}, {"state": "error"}]))

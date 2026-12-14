@@ -14,13 +14,16 @@ from datetime import datetime, timedelta, timezone
 
 from . import creds
 from .cctv_mail import IST
-from .cctv_nvr import NvrClient, NvrError, NvrLoginRefused, NvrTimeout, NvrUnreachable
+from .cctv_hik import HikClient, NvrNotHikvision
+from .cctv_nvr import NvrClient, NvrError, NvrLoginRefused, NvrNotDahua, NvrTimeout, NvrUnreachable
 
 log = logging.getLogger("netmon.cctv.recording")
 
 TOUCH = timedelta(seconds=5)
 TOUCH_WINDOWS = timedelta(minutes=5)
-HEALTHY_DISK = ("success", "normal")
+HEALTHY_DISK = ("success", "normal",       # Dahua
+                "ok", "idle", "sleeping")  # Hikvision: idle = healthy disk not being written now (SIRAC hddb,
+                                           # 14 Dec probe); sleeping = spun down
 
 RESULT_FILE = "cctv-recording.json"
 STATE_FILE = ("state", "cctv-recording.json")
@@ -29,9 +32,14 @@ TIMEOUTS_IN_A_ROW = 3                 # search timeouts in a row that end an NVR
 FILE_LIMIT = 5000                     # files per channel and window (hourly files: ~24 a day)
 RANK = ("ok", "motion", "gaps", "not-recording", "no-hours", "not-checked")     # best first
 JUDGED = ("ok", "motion", "gaps", "not-recording")
-PROBLEM_STATUSES = ("unreachable", "login-refused", "paused", "partial", "stopped")
+PROBLEM_STATUSES = ("unreachable", "login-refused", "paused", "partial", "stopped", "no-password")
 STOP_TWO_REFUSALS = "two-login-refusals"
 NO_CHANNELS = "NVR returned no channels (check svvmonitor rights)"
+BRANDS = ("dahua", "hikvision")
+NOT_THIS_BRAND = (NvrNotDahua, NvrNotHikvision)     # raised before any password is sent
+SET_PASSWORD = {"dahua": "netmon set-password nvr", "hikvision": "netmon set-password hikvision"}
+NO_HIK_PASSWORD = ("did not answer the Dahua login; if it is a Hikvision NVR, set hikvision_username under [cctv] "
+                   "and run netmon set-password hikvision")
 
 
 def _iso(dt):
@@ -153,10 +161,29 @@ def _stale_channel(listed, prev):
             "retentionDays": p.get("retentionDays"), "checkedAt": p.get("checkedAt"), "stale": True}
 
 
-class _Round:
-    """Shared state of one round. Worker threads touch only the login gate and `paused`, under self.lock."""
+class _Gate:
+    """Login gate of one NVR account (one per brand): refusals count per account, so a wrong Hikvision password
+    never stops the Dahua NVRs, and the other way round."""
 
-    def __init__(self, cfg, store, now, client_factory, paused, monotonic):
+    def __init__(self, username, password):
+        self.username = username
+        self.pw_hash = _sha(password) if password else None     # in memory only, never written
+        self.lock = threading.Lock()
+        self.accepted, self.refusals, self.stopped = False, 0, False
+
+
+def brand_hint(dev, prev):
+    """The brand to try first: last round's, else the sheet model, else Dahua."""
+    if prev.get("brand") in BRANDS:
+        return prev["brand"]
+    model = str(dev.get("model") or "").strip().lower()
+    return "hikvision" if "hikvision" in model or model.startswith("ds-") else "dahua"
+
+
+class _Round:
+    """Shared state of one round. Worker threads touch only the login gates and `paused`, under self.lock."""
+
+    def __init__(self, cfg, store, now, client_factory, paused, monotonic, hik_factory=None):
         self.cc = cc = cfg["cctv"]
         self.now, self.mono, self.t0 = now, monotonic, monotonic()
         self.today = now.astimezone(IST).date().isoformat()
@@ -168,9 +195,18 @@ class _Round:
         self.state = store.read(*STATE_FILE, default={}) or {}
         self.cam_tab = {d["ip"]: d.get("tab") for d in self.devices if d.get("kind") == "camera"}
         username, password = creds.get(cfg, "nvr")
-        self.pw_hash = _sha(password)          # in memory only: compared with paused[ip], never written
-        self.factory = client_factory or (lambda host: NvrClient(host, cc["nvr_port"], username, password,
-                                                                 cc["nvr_timeout_s"], cc["nvr_search_timeout_s"]))
+        try:
+            hik_user, hik_password = creds.get(cfg, "hikvision")
+        except creds.CredentialError:       # no Hikvision account set up: Hikvision NVRs show "no-password"
+            hik_user, hik_password = cc.get("hikvision_username") or "", None
+        self.gates = {"dahua": _Gate(username, password), "hikvision": _Gate(hik_user, hik_password)}
+        self.factories = {
+            "dahua": client_factory or (lambda host: NvrClient(host, cc["nvr_port"], username, password,
+                                                               cc["nvr_timeout_s"], cc["nvr_search_timeout_s"])),
+            "hikvision": hik_factory or (
+                (lambda host: HikClient(host, cc["nvr_port"], hik_user, hik_password, cc["nvr_timeout_s"],
+                                        cc["nvr_search_timeout_s"], times=cc["hikvision_times"]))
+                if hik_password else None)}
         self.paused = paused
         due_time = now.astimezone(IST).strftime("%H:%M") >= cc["retention_time"]
         self.retention_day = due_time and self.state.get("retentionLast") != self.today
@@ -180,8 +216,7 @@ class _Round:
         self.retention_channels = {
             ip: {k: v for k, v in chs.items() if isinstance(v, dict) and v.get("day") == self.today}
             for ip, chs in (self.state.get("retentionChannels") or {}).items() if isinstance(chs, dict)}
-        self.lock, self.login_lock = threading.Lock(), threading.Lock()
-        self.accepted, self.refusals, self.stopped = False, 0, False
+        self.lock = threading.Lock()
         self.retention_missing = set()      # NVRs whose retention was due but is not finished after this round
         self.listed = {}                    # NVR ip -> camera IPs of its usable channels, when listed this round
 
@@ -193,38 +228,67 @@ class _Round:
     def stamp(self):
         return _iso(self.now + timedelta(seconds=self.mono() - self.t0))
 
-    # ------------------------------------------------------------ login gate
-    def login(self, ip):
-        """(client, None) after an accepted login, else (None, (status, error)).
+    @property
+    def stopped(self):
+        return any(g.stopped for g in self.gates.values())
 
-        Until some NVR accepts a login in this round, logins happen one at a time, so a wrong stored password
-        reaches at most two NVRs before the round stops, whatever the number of workers."""
-        with nullcontext() if self.accepted else self.login_lock:
-            if self.stopped:
-                return None, ("stopped", "not checked: the round stopped after two NVRs refused the login")
+    def paused_here(self, ip):
+        """Paused with a password that is still the stored one (of either account)."""
+        return self.paused.get(ip) in {g.pw_hash for g in self.gates.values() if g.pw_hash}
+
+    # ------------------------------------------------------------ login gate
+    def login(self, ip, first="dahua"):
+        """(client, None, brand) after an accepted login, else (None, (status, error), brand or None).
+
+        Tries the likely brand first; a device that is not that brand says so before any password is sent, and
+        the other brand is tried."""
+        seen = []
+        for brand in (first,) + tuple(b for b in BRANDS if b != first):
+            client, fail, other = self._login_as(brand, ip)
+            if other is None:
+                return client, fail, brand
+            seen.append(other)
+        if self.factories["hikvision"] is None:
+            return None, ("no-password", NO_HIK_PASSWORD), None
+        return None, ("unreachable", "no Dahua or Hikvision login answered (%s)" % "; ".join(seen)), None
+
+    def _login_as(self, brand, ip):
+        """(client, fail, None), or (None, None, reason) when the device is not this brand.
+
+        Until some NVR accepts a login with an account in this round, logins with it happen one at a time, so a
+        wrong stored password reaches at most two NVRs before that account stops, whatever the number of workers."""
+        gate, factory = self.gates[brand], self.factories[brand]
+        if factory is None:                 # no Hikvision account: try the other brand, then say what is missing
+            return None, None, "no Hikvision password stored"
+        with nullcontext() if gate.accepted else gate.lock:
+            if gate.stopped:
+                return None, ("stopped", "not checked: the round stopped after two NVRs refused the login"), None
             try:
-                client = self.factory(ip)
+                client = factory(ip)
                 client.login()
+            except NOT_THIS_BRAND as e:
+                return None, None, str(e)
             except NvrLoginRefused as e:
                 with self.lock:
-                    self.paused[ip] = self.pw_hash
+                    self.paused[ip] = gate.pw_hash
                     if e.password_sent:
-                        self.refusals += 1
-                        if self.refusals >= 2 and not self.accepted:
-                            self.stopped = True
-                return None, ("login-refused", str(e))
-            except Exception as e:      # noqa: BLE001 - NvrUnreachable, no RPC2, anything else: not a refusal
-                return None, ("unreachable", str(e) or type(e).__name__)
+                        gate.refusals += 1
+                        if gate.refusals >= 2 and not gate.accepted:
+                            gate.stopped = True
+                return None, ("login-refused", str(e)), None
+            except Exception as e:      # noqa: BLE001 - NvrUnreachable, odd answer, anything else: not a refusal
+                return None, ("unreachable", str(e) or type(e).__name__), None
             with self.lock:
-                self.accepted = True
+                gate.accepted = True
                 self.paused.pop(ip, None)
-            return client, None
+            return client, None, None
 
     # ------------------------------------------------------------ one NVR
     def check_nvr(self, dev):
         ip = dev["ip"]
         prev = (self.prev.get("nvrs") or {}).get(ip) or {}
-        out = {"ip": ip, "tab": dev.get("tab"), "name": dev.get("name") or ip, "status": None, "error": None,
+        out = {"ip": ip, "tab": dev.get("tab"), "name": dev.get("name") or ip, "brand": prev.get("brand"),
+               "status": None, "error": None,
                "checkedAt": None, "model": prev.get("model"), "firmware": prev.get("firmware"), "clockOffsetMin": None,
                "disks": [], "disksOk": None, "retentionDays": prev.get("retentionDays"),
                "retentionPlus": bool(prev.get("retentionPlus")), "retentionAt": prev.get("retentionAt"), "channels": []}
@@ -235,12 +299,14 @@ class _Round:
             out.update(status="ping-down", error="NVR did not answer ping this round; no login")
             return out
         with self.lock:
-            if self.paused.get(ip) == self.pw_hash:
+            if self.paused_here(ip):
                 out.update(status="paused", error="login refused earlier; paused until the NVR password changes "
                                                     "or netmon-api restarts")
                 return out
             self.paused.pop(ip, None)       # paused with another password: the password changed, try again
-        client, fail = self.login(ip)
+        client, fail, brand = self.login(ip, brand_hint(dev, prev))
+        if brand:
+            out["brand"] = brand
         if fail:
             out.update(status=fail[0], error=fail[1])
             return out
@@ -282,7 +348,8 @@ class _Round:
             return
         listed = [c for c in listed if c.get("enabled") and c.get("ip")]
         if not listed:                      # never "ok" with zero usable channels
-            out.update(status="partial", error=NO_CHANNELS)
+            out.update(status="partial", error=NO_CHANNELS if out["brand"] != "hikvision" else
+                       "NVR returned no channels (check %s rights)" % self.gates["hikvision"].username)
             with self.lock:                 # nothing to search there: it does not hold the retention day open
                 self.retention_missing.discard(out["ip"])
             return
@@ -454,11 +521,13 @@ def _fault_state(st, verdict, now_iso, today, counts=True):
     return st
 
 
-def _issue(n, username):
+def _issue(n, usernames):
     name = n["name"]
-    todo = ("check %s on this NVR, then run netmon set-password nvr (or restart netmon-api if the password did not "
-            "change)" % username)
+    brand = n.get("brand") if n.get("brand") in BRANDS else "dahua"
+    todo = ("check %s on this NVR, then run %s (or restart netmon-api if the password did not change)"
+            % (usernames[brand], SET_PASSWORD[brand]))
     return {"unreachable": "%s: could not be checked for recordings (%s)" % (name, n["error"]),
+            "no-password": "%s: not checked - %s" % (name, n["error"]),
             "login-refused": "%s: login refused (%s) \u2014 %s" % (name, n["error"], todo),
             "paused": "%s: recording check paused after a refused login \u2014 %s" % (name, todo),
             "partial": "%s: recording check incomplete (%s); unchecked channels keep their last result"
@@ -467,12 +536,13 @@ def _issue(n, username):
                        "(the stored NVR password is probably wrong)" % name}[n["status"]]
 
 
-def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.monotonic):
+def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.monotonic, hik_factory=None):
     """One recording round over the NVRs in cctv.json; writes RESULT_FILE and STATE_FILE and returns the result.
 
-    client_factory(host) -> NvrClient (default: from config and the stored NVR password). paused maps NVR ip ->
-    sha256 of the password it refused; it is updated in place and never written to disk."""
-    r = _Round(cfg, store, now, client_factory, {} if paused is None else paused, monotonic)
+    client_factory(host) -> NvrClient and hik_factory(host) -> HikClient (default: from config and the stored
+    passwords; no Hikvision password = Hikvision NVRs are not checked). paused maps NVR ip -> sha256 of the
+    password it refused; it is updated in place and never written to disk."""
+    r = _Round(cfg, store, now, client_factory, {} if paused is None else paused, monotonic, hik_factory)
     nvr_devs = [d for d in r.devices if d.get("kind") == "nvr"]
     with ThreadPoolExecutor(max_workers=r.cc["recording_workers"]) as pool:
         nvrs = list(pool.map(r.check_nvr, nvr_devs))
@@ -503,7 +573,8 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
               "ip": ip, "name": (names[ip].get("name") if ip in names else here[0][1].get("name")),
               "places": [[n["ip"], ch["channel"]] for n, ch in here]}
              for ip, here in places.items() if len(here) > 1]
-    problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, r.cc["nvr_username"])}
+    usernames = {b: g.username for b, g in r.gates.items()}
+    problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, usernames)}
                 for n in nvrs if n["status"] in PROBLEM_STATUSES]
 
     seconds = round(r.mono() - r.t0, 1)

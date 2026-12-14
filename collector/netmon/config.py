@@ -247,6 +247,8 @@ def validate_cctv(raw):
     cc.setdefault("recording_check", False)       # off until the NVR password is stored (netmon set-password nvr)
     cc.setdefault("nvr_username", "svvmonitor")   # read-only NVR account; its password is in Credential Manager
     cc.setdefault("nvr_port", 80)
+    cc.setdefault("hikvision_username", "")       # read-only account on the Hikvision NVRs (netmon set-password hikvision)
+    cc.setdefault("hikvision_times", "local")     # Hikvision search times: "local" (IST written with Z) or "utc"
     cc.setdefault("recording_minutes", 60)        # run the recording check at most this often
     cc.setdefault("recording_window_hours", 24)   # look this far back for recordings
     cc.setdefault("recording_gap_minutes", 120)   # a gap in recording longer than this is a fault
@@ -313,6 +315,9 @@ def validate_cctv(raw):
         if not isinstance(cc["recording_check"], bool):
             raise ConfigError("cctv.recording_check must be a bool: true or false")
         cc["nvr_username"] = str(cc["nvr_username"]).strip()
+        cc["hikvision_username"] = str(cc["hikvision_username"]).strip()
+        if cc["hikvision_times"] not in ("local", "utc"):
+            raise ConfigError('cctv.hikvision_times must be "local" or "utc"')
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(cc["retention_time"])):
             raise ConfigError('cctv.retention_time must be HH:MM (24 h, IST), e.g. "07:00"')
         if not isinstance(cc["mass_down_fraction"], (int, float)) or not 0 < cc["mass_down_fraction"] <= 1:
