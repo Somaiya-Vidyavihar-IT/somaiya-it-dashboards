@@ -9,7 +9,7 @@
   python -m netmon [--config PATH] capture --ip 10.0.0.1 [--platform auto|cisco_ios|cisco_nxos|cisco_s300] | --wlc 10.0.0.5
   python -m netmon [--config PATH] cctv
   python -m netmon [--config PATH] apsaver [--report [--nights N]]
-  python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr
+  python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr | hikvision
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] cctv-recording
   python -m netmon [--config PATH] check-config
@@ -64,7 +64,7 @@ def main(argv=None):
     c.add_argument("--platform", default="auto", choices=sorted(config_mod.PLATFORMS))
     c.add_argument("--set", dest="cred_set", default="", help="switch credential set to use (default: try each)")
     p = sub.add_parser("set-password", help="store a password in Windows Credential Manager")
-    p.add_argument("kind", choices=["switch", "wlc", "solarwinds", "smtp", "nvr"])
+    p.add_argument("kind", choices=["switch", "wlc", "solarwinds", "smtp", "nvr", "hikvision"])
     p.add_argument("--set", dest="cred_set", default="", help="switch credential set name from config.toml")
     sub.add_parser("check-config", help="validate config.toml and credentials")
     sub.add_parser("fingerprint", help="read the SSH banner and web page title of every collected switch, per model "
@@ -135,7 +135,8 @@ def main(argv=None):
             raise SystemExit(f"Add --set NAME. Configured switch credential sets: {names}")
         label = {"switch": f"switch set '{args.cred_set}'", "wlc": "WLC", "solarwinds": "SolarWinds (read-only)",
                  "smtp": f"the CCTV email account {cfg['cctv']['smtp_username']}",
-                 "nvr": "NVR (read-only svvmonitor)"}[args.kind]
+                 "nvr": "NVR (read-only svvmonitor)",
+                 "hikvision": f"Hikvision NVR (read-only {cfg['cctv']['hikvision_username']})"}[args.kind]
         pw = getpass.getpass(f"Password for {label} (typing is hidden): ")
         if not pw or pw != getpass.getpass("Type it again: "):
             raise SystemExit("Passwords were empty or did not match; nothing stored.")
@@ -192,6 +193,16 @@ def main(argv=None):
                 print(f"  CCTV recording check: on, user {cc['nvr_username']}, password {'found' if found else 'MISSING'}, "
                       f"every {cc['recording_minutes']} min")
                 missing += not found
+                hik = False
+                if cc["hikvision_username"]:
+                    try:
+                        hik = bool(creds._lookup(cfg, "hikvision", cc["hikvision_username"]))
+                    except creds.CredentialError:
+                        hik = False
+                    print(f"  CCTV Hikvision NVRs: user {cc['hikvision_username']}, password {'found' if hik else 'MISSING'}, "
+                          f"search times {cc['hikvision_times']}")
+                else:
+                    print("  CCTV Hikvision NVRs: not set up (hikvision_username empty); Hikvision NVRs show no-password")
             else:
                 print("  CCTV recording check: off")
             if not cc["email_team"]:
