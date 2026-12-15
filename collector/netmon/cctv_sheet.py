@@ -366,8 +366,9 @@ def default_email_reader(cfg):
     return read
 
 
-def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
-    """Sheet rows from cache, re-read every cctv.sheet_minutes. A failed read keeps the last good copy.
+def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, force=False):
+    """Sheet rows from cache, re-read every cctv.sheet_minutes, or at once with force (Check now).
+    A failed read keeps the last good copy.
 
     Returns {rows, readAt, error, emailRows, emailError, tabs, tabsFrom, tabProblems}."""
     from .cctv_mail import parse_email_config
@@ -380,7 +381,7 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
                       or cache.get("configTabs", cache.get("tabs")) == cc["sheet_tabs"])
     last = _utc(cache.get("readAt"))
     error = None
-    if not fresh or last is None or (now - last).total_seconds() >= cc["sheet_minutes"] * 60:
+    if force or not fresh or last is None or (now - last).total_seconds() >= cc["sheet_minutes"] * 60:
         try:
             email_tab = cc.get("email_config_tab") or ""
             # The last good Email Config rows, only of this sheet: another sheet's switches are never used.
@@ -422,13 +423,14 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None):
             "tabProblems": cache.get("tabProblems", [])}
 
 
-def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None):
-    """Snapshot for cctv.json in sheet mode (same shape as SolarWinds mode, plus sheet fields)."""
+def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None, force=False):
+    """Snapshot for cctv.json in sheet mode (same shape as SolarWinds mode, plus sheet fields).
+    force: read the sheet now, not the copy of up to cctv.sheet_minutes ago."""
     from .cctv import institutes, summarize
     from .cctv_mail import parse_email_config
     cc = cfg["cctv"]
     now = now or datetime.now(timezone.utc)
-    sheet = load_sheet(cfg, store, now, reader, email_reader, lister)
+    sheet = load_sheet(cfg, store, now, reader, email_reader, lister, force)
     read_at, read_error, tabs = sheet["readAt"], sheet["error"], sheet["tabs"]
     devices, problems, skipped = parse(sheet["rows"])
     email_cfg = parse_email_config(sheet["emailRows"], cc.get("email_config_tab") or "Email Config", sheet["emailError"],

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import urllib.parse
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from netmon import cctv, cctv_sheet, config
 from netmon.store import Store
@@ -355,7 +356,7 @@ class Collect(unittest.TestCase):
         res = cctv_sheet.check_all(["192.0.2.1"], cc, probe=lambda ip: calls.append(ip))
         self.assertEqual((res, len(calls)), ({"192.0.2.1": None}, 3))
         orig = cctv_sheet.collect_sheet
-        cctv_sheet.collect_sheet = lambda cfg, store, now=None: orig(cfg, store, now=now, reader=self.reader, probe=self.probe,
+        cctv_sheet.collect_sheet = lambda cfg, store, now=None, force=False: orig(cfg, store, now=now, reader=self.reader, probe=self.probe,
                                                            email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
         try:
             st = cctv.poll_once(self.cfg, self.store, by="guard@somaiya.edu")
@@ -363,6 +364,24 @@ class Collect(unittest.TestCase):
             cctv_sheet.collect_sheet = orig
         self.assertEqual((st["ok"], st["cameras"], st["nvrs"]), (True, 4, 2))
         self.assertEqual(self.store.read("cctv.json")["source"], "sheet")
+
+    def test_check_now_rereads_the_sheet_at_once(self):
+        """Check now (a person asked) reads the sheet again; the timed rounds keep the 15-minute copy."""
+        patches = [mock.patch.object(cctv_sheet, "default_reader", lambda cfg: self.reader),
+                   mock.patch.object(cctv_sheet, "default_email_reader", lambda cfg: lambda: EMAIL_ROWS),
+                   mock.patch.object(cctv_sheet, "default_lister", lambda cfg: lambda: TABS),
+                   mock.patch.object(cctv_sheet, "ping", lambda ip, timeout_ms: self.probe(ip))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+        def poll(minutes, by=""):
+            st = cctv.poll_once(self.cfg, self.store, by=by, clock=lambda: NOW + timedelta(minutes=minutes))
+            self.assertTrue(st["ok"], st["error"])
+            return self.reads, self.store.read("cctv.json")["sheetReadAt"]
+        self.assertEqual(poll(0), (1, "2026-11-13T06:00:00Z"))
+        self.assertEqual(poll(5), (1, "2026-11-13T06:00:00Z"), "a timed round keeps the copy")
+        self.assertEqual(poll(6, by="guard@somaiya.edu"), (2, "2026-11-13T06:06:00Z"))
 
 
 class ResolveTabs(unittest.TestCase):
@@ -466,7 +485,7 @@ class PollMergesRecording(unittest.TestCase):
         self.cfg = make_cfg(self.tmp.name, recording_check=True)
         self.store = Store(self.tmp.name)
         orig = cctv_sheet.collect_sheet
-        cctv_sheet.collect_sheet = lambda cfg, store, now=None: orig(
+        cctv_sheet.collect_sheet = lambda cfg, store, now=None, force=False: orig(
             cfg, store, now=now, reader=lambda tabs: {t: {"Lab": SIMPLE, "Hall": WIDE}[t] for t in tabs},
             probe=lambda ip: 3, email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
         self.addCleanup(setattr, cctv_sheet, "collect_sheet", orig)

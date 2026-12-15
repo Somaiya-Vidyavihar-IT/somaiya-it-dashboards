@@ -387,7 +387,7 @@ def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
     try:
         if cfg["cctv"]["source"] == "sheet":
             from .cctv_sheet import collect_sheet
-            snap = collect_sheet(cfg, store, now=started)
+            snap = collect_sheet(cfg, store, now=started, force=bool(by))  # asked for by a person: fresh sheet
             _recording(cfg, store, snap, started)
             snap["email"] = _emails(cfg, store, snap, started, mailer)
         else:
