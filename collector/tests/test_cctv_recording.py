@@ -230,16 +230,23 @@ class RoundBase(unittest.TestCase):
             return FakeClient(host, self.nvrs[host], self.calls, now)
         return make
 
-    def run_round(self, now=NOW):
+    def run_round(self, now=NOW, **kw):
         self.store.write({"devices": self.devices, "emailConfig": {"recordingHours": self.hours}}, "cctv.json")
         return cctv_recording.run_round(self.cfg, self.store, now, client_factory=self.factory(now),
-                                        paused=self.paused, monotonic=lambda: self.t[0])
+                                        paused=self.paused, monotonic=lambda: self.t[0], **kw)
 
     def logins(self, host=None):
         return [c for c in self.calls if c[0] == "login" and (host is None or c[1] == host)]
 
 
 class Round(RoundBase):
+    def test_round_reports_each_nvr(self):
+        seen = []
+        r = self.run_round(progress=lambda done, total: seen.append((done, total)))
+        n = len(r["nvrs"])
+        self.assertGreater(n, 0)
+        self.assertEqual(seen, [(i, n) for i in range(n + 1)])
+
     def test_round_writes_verdicts_and_join(self):
         r = self.run_round()
         self.assertEqual(r["cameras"]["192.0.2.21"]["verdict"], "ok")

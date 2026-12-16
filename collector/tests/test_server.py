@@ -383,5 +383,7 @@ class ServeStartsRecording(unittest.TestCase):
         fake, poller, log = self.serve(recording_check=True, recording_minutes=30)
         poller.assert_called_once()
         poller.return_value.start.assert_called_once()
+        self.assertIs(fake.recording, poller.return_value, "the API can start a round on request")
+        self.assertIs(poller.call_args.kwargs["publish"], fake.cctv.refresh_and_wait)
         self.assertIn("CCTV recording check: every %s min", [c.args[0] for c in log.info.call_args_list])
         self.assertIn(30, [a for c in log.info.call_args_list for a in c.args[1:]])

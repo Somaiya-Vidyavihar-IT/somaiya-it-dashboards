@@ -674,7 +674,7 @@ class PollIntegration(Base):
         orig = cctv.__dict__.get("_emails")
         import netmon.cctv_sheet as cs
         real = cs.collect_sheet
-        cs.collect_sheet = lambda cfg, store, now=None, force=False: dict(world.snap(now), schema=1, source="sheet", generatedAt="x",
+        cs.collect_sheet = lambda cfg, store, now=None, **kw: dict(world.snap(now), schema=1, source="sheet", generatedAt="x",
                                                              nodesRead=13, summary={"cameras": {"total": 11}, "nvrs": {"total": 2}})
         try:
             st = cctv.poll_once(self.cfg, self.store, mailer=self.send, clock=lambda: T0)

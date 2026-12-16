@@ -28,7 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 log = logging.getLogger("netmon.cctv.sheet")
@@ -320,8 +320,8 @@ def tcp(ip, ports, timeout_ms):
     return None
 
 
-def check_all(ips, cc, probe=None):
-    """{ip: rtt ms or None}; each device gets cc.check_tries attempts."""
+def check_all(ips, cc, probe=None, progress=None):
+    """{ip: rtt ms or None}; each device gets cc.check_tries attempts. progress(done, total) runs in this thread."""
     if probe is None:
         probe = (lambda ip: ping(ip, cc["check_timeout_ms"])) if cc["check"] == "ping" \
             else (lambda ip: tcp(ip, cc["tcp_ports"], cc["check_timeout_ms"]))
@@ -332,8 +332,16 @@ def check_all(ips, cc, probe=None):
             if rtt is not None:
                 return ip, rtt
         return ip, None
+    progress = progress or (lambda done, total: None)
+    out = {}
     with ThreadPoolExecutor(max_workers=cc["check_workers"]) as pool:
-        return dict(pool.map(one, ips))
+        jobs = [pool.submit(one, ip) for ip in ips]
+        progress(0, len(jobs))
+        for n, job in enumerate(as_completed(jobs), 1):
+            ip, rtt = job.result()
+            out[ip] = rtt
+            progress(n, len(jobs))
+    return out
 
 
 # ---------------------------------------------------------------- one round
@@ -423,20 +431,24 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, for
             "tabProblems": cache.get("tabProblems", [])}
 
 
-def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None, force=False):
+def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None, force=False,
+                  progress=None):
     """Snapshot for cctv.json in sheet mode (same shape as SolarWinds mode, plus sheet fields).
-    force: read the sheet now, not the copy of up to cctv.sheet_minutes ago."""
+    force: read the sheet now, not the copy of up to cctv.sheet_minutes ago. progress(step, done, total)."""
     from .cctv import institutes, summarize
     from .cctv_mail import parse_email_config
     cc = cfg["cctv"]
     now = now or datetime.now(timezone.utc)
+    progress = progress or (lambda step, done, total: None)
+    progress("sheet", 0, 0)
     sheet = load_sheet(cfg, store, now, reader, email_reader, lister, force)
     read_at, read_error, tabs = sheet["readAt"], sheet["error"], sheet["tabs"]
     devices, problems, skipped = parse(sheet["rows"])
     email_cfg = parse_email_config(sheet["emailRows"], cc.get("email_config_tab") or "Email Config", sheet["emailError"],
                                    [t for t in tabs if any(d["tab"] == t for d in devices)])
     problems = sheet["tabProblems"] + problems + email_cfg["problems"]
-    results = check_all([d["ip"] for d in devices], cc, probe)
+    results = check_all([d["ip"] for d in devices], cc, probe, lambda done, total: progress("ping", done, total))
+    progress("finishing", 0, 0)
     reach = store.read(*REACH_FILE, default={}) or {}
     seen, down = set(reach.get("seen", [])), dict(reach.get("down", {}))
     limit = cc["escalate_hours"]

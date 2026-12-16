@@ -375,6 +375,24 @@ def _recording(cfg, store, snap, now):
                                            f"{exc.__class__.__name__}: {exc}"[:300]}]}
 
 
+def _progress_writer(store, status, interval=1.0):
+    """progress(step, done, total) -> status["progress"] in cctv-status.json: a new step, 0 and the last device at
+    once, the rest at most once per interval. Showing progress must never stop a check."""
+    last = {"step": None, "at": 0.0}
+
+    def progress(step, done, total):
+        now = time.monotonic()
+        if step == last["step"] and done != total and now - last["at"] < interval:
+            return
+        last.update(step=step, at=now)
+        status["progress"] = {"step": step, "done": done, "total": total}
+        try:
+            store.write(status, "cctv-status.json")
+        except OSError as exc:
+            log.debug("CCTV progress not written: %s", exc)
+    return progress
+
+
 def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
     """One poll: writes cctv.json (on success) and cctv-status.json. Returns the status dict."""
     started = (clock or (lambda: datetime.now(timezone.utc)))()
@@ -387,7 +405,8 @@ def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
     try:
         if cfg["cctv"]["source"] == "sheet":
             from .cctv_sheet import collect_sheet
-            snap = collect_sheet(cfg, store, now=started, force=bool(by))  # asked for by a person: fresh sheet
+            snap = collect_sheet(cfg, store, now=started, force=bool(by),  # asked for by a person: fresh sheet
+                                 progress=_progress_writer(store, status))
             _recording(cfg, store, snap, started)
             snap["email"] = _emails(cfg, store, snap, started, mailer)
         else:
@@ -406,6 +425,7 @@ def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
                 on_failure(cfg, store, msg, now=started, send=mailer)
             except Exception:
                 log.exception("CCTV failure email could not be prepared")
+    status.pop("progress", None)
     status.update(finishedAt=_iso(datetime.now(timezone.utc)), seconds=round(time.monotonic() - t0, 1))
     store.write(status, "cctv-status.json")
     return status
@@ -418,6 +438,7 @@ class Poller:
         self.cfg, self.store, self.poll = cfg, store, poll
         self.wake, self.lock = threading.Event(), threading.Lock()
         self.busy, self.requested_by = False, ""
+        self.rounds = 0                   # finished rounds, for refresh_and_wait
 
     def request(self, by):
         """Ask for an immediate poll. False when one is already running."""
@@ -427,6 +448,26 @@ class Poller:
             self.requested_by = by
         self.wake.set()
         return True
+
+    def refresh_and_wait(self, timeout=600, step=1.0):
+        """Run one more round and wait for its end, so cctv.json has the recording results written just now.
+        Waits first for a round under way: it may have read the old ones. False when that took too long."""
+        end = time.monotonic() + timeout
+        before = None
+        while before is None:
+            with self.lock:               # idle and the count in one step: the next round to end is a new one
+                if not self.busy:
+                    before = self.rounds
+                    self.wake.set()
+            if before is None:
+                if time.monotonic() >= end:
+                    return False
+                time.sleep(step)
+        while time.monotonic() < end:
+            if self.rounds > before:
+                return True
+            time.sleep(step)
+        return False
 
     def running(self):
         return self.busy
@@ -439,6 +480,7 @@ class Poller:
         finally:
             with self.lock:
                 self.busy = False
+                self.rounds += 1
 
     def loop(self, stop=None):
         interval = self.cfg["cctv"]["poll_minutes"] * 60

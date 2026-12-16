@@ -206,5 +206,31 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  // A snapshot from before the feature (no recording key at all) behaves like off.
  h=harness(API,viewer);await h.connect();assert.equal(h.el('nav-recording').hidden,true);
 
- console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check.');
+ // Progress bars and Check recordings now.
+ {const stat=(o)=>({status:200,body:{poll:{state:'running',startedAt:'2026-11-10T06:05:00Z',by:'guard@somaiya.edu',lastSuccessAt:snapshot.generatedAt},polling:false,pollMinutes:5,recordingCheck:{running:false,startedAt:null,by:'',progress:null,error:null},...o}});
+  const at=async(o,me,body=recSnap())=>{const x=harness(API,(p,m)=>p==='/api/v1/cctv/status'?stat(typeof o==='function'?o():o):p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya.edu',canRefresh:true,canCheckRecordings:true,apiVersion:4,...me}}:withSnap(body)(p,m));await x.connect();return x};
+  const poll=p=>({polling:true,poll:{state:'running',startedAt:'2026-11-10T06:05:00Z',by:'guard@somaiya.edu',lastSuccessAt:snapshot.generatedAt,progress:p}});
+  let x=await at(poll({step:'ping',done:812,total:1988}));
+  assert.equal(x.el('poll-bar').hidden,false);assert.equal(x.el('poll-bar-fill').style.width,'40%');assert.ok(!x.el('poll-bar').classList.contains('busy'));
+  assert.ok(x.el('poll-note').textContent.startsWith('Checking now · 812 of 1,988 devices · requested by guard@somaiya.edu'),x.el('poll-note').textContent);
+  x=await at(poll({step:'sheet',done:0,total:0}));assert.ok(x.el('poll-bar').classList.contains('busy')&&x.el('poll-note').textContent.includes('reading the CCTV sheet'),'No count yet: a moving bar');
+  x=await at(poll(undefined));assert.ok(x.el('poll-bar').classList.contains('busy')&&x.el('poll-note').textContent.startsWith('Checking now · requested by'),'API without progress: a moving bar, the old text');
+  // Idle: no bars, the button is offered and starts a recording check.
+  x=await at({});assert.equal(x.el('poll-bar').hidden,true);assert.equal(x.el('rec-bar').hidden,true);assert.equal(x.el('rec-run').hidden,true);
+  assert.equal(x.el('rec-now').hidden,false);assert.equal(x.el('rec-now').disabled,false);assert.equal(x.el('rec-now').textContent,'Check recordings now');
+  await vm.runInContext('recNow()',x.ctx);assert.ok(x.calls.some(c=>c.url===API+'/api/v1/cctv/recording-check'&&c.method==='POST'));
+  // Running, then finished: text, percentage, toast.
+  let rc={running:true,startedAt:'2026-11-10T06:10:00Z',by:'guard@somaiya.edu',progress:{step:'nvrs',done:14,total:60},error:null};
+  x=await at(()=>({recordingCheck:rc}));
+  assert.equal(x.el('rec-now').disabled,true);assert.equal(x.el('rec-now').textContent,'Checking…');assert.equal(x.el('rec-bar-fill').style.width,'23%');
+  assert.ok(x.el('rec-run').textContent.startsWith('Checking recordings · 14 of 60 NVRs · requested by guard@somaiya.edu · started '),x.el('rec-run').textContent);
+  rc={...rc,progress:{step:'publishing',done:0,total:0}};await vm.runInContext('loadAll()',x.ctx);assert.ok(x.el('rec-bar').classList.contains('busy')&&x.el('rec-run').textContent.includes('updating the page'));
+  rc={running:false,startedAt:'2026-11-10T06:10:00Z',by:'',progress:null,error:null};await vm.runInContext('loadAll()',x.ctx);
+  assert.equal(x.el('toast').textContent,'Recording check finished.');assert.equal(x.el('rec-bar').hidden,true);assert.equal(x.el('rec-now').disabled,false);
+  rc={...rc,running:true};await vm.runInContext('loadAll()',x.ctx);rc={...rc,running:false,error:'RuntimeError: boom'};await vm.runInContext('loadAll()',x.ctx);
+  assert.equal(x.el('toast').textContent,'The recording check failed: RuntimeError: boom');
+  // An API without the button's route: not offered.
+  x=await at({recordingCheck:undefined},{canCheckRecordings:undefined});assert.equal(x.el('rec-now').hidden,true);assert.equal(x.el('rec-bar').hidden,true);}
+
+ console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now.');
 })().catch(e=>{console.error(e);process.exitCode=1});

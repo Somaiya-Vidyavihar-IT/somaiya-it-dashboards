@@ -77,25 +77,70 @@ def merge_recording(snap, rec, cc, now, status=None):
 
 
 class RecordingPoller:
-    """Runs the recording check every recording_minutes inside the API process (first round a minute after start)."""
+    """Runs the recording check every recording_minutes inside the API process (first round a minute after start),
+    and at once when someone presses Check recordings now. publish() then puts the results in cctv.json."""
 
-    def __init__(self, cfg, store, round=run_round, first_delay_s=60, interval_s=None):
-        self.cfg, self.store, self.round = cfg, store, round
+    def __init__(self, cfg, store, round=run_round, first_delay_s=60, interval_s=None, publish=None):
+        self.cfg, self.store, self.round, self.publish = cfg, store, round, publish
         self.first_delay_s = first_delay_s
         self.interval_s = cfg["cctv"]["recording_minutes"] * 60 if interval_s is None else interval_s
         self.paused = {}                  # NVR ip -> sha256 of the password it refused; lives only in memory
+        self.wake, self.lock = threading.Event(), threading.Lock()
+        self.busy, self.by, self.started, self.step, self.error = False, "", None, None, None
+
+    def request(self, by):
+        """Ask for a round now. False when one is running or already asked for. A refused NVR stays paused."""
+        with self.lock:
+            if self.busy or self.wake.is_set():
+                return False
+            self.by = by
+            self.wake.set()
+        return True
+
+    def running(self):
+        with self.lock:
+            return self.busy or self.wake.is_set()
+
+    def state(self):
+        """For the page: running until the results are in cctv.json, who asked ("" = timed), how far it is, and the last
+        finished round's error."""
+        with self.lock:
+            return {"running": self.busy or self.wake.is_set(), "startedAt": self.started, "by": self.by,
+                    "progress": dict(self.step) if self.step else None, "error": self.error}
+
+    def _progress(self, done, total, step="nvrs"):
+        with self.lock:
+            self.step = {"step": step, "done": done, "total": total}
 
     def run_one(self):
         now = datetime.now(timezone.utc)
+        with self.lock:
+            self.busy, self.started = True, now.isoformat(timespec="seconds").replace("+00:00", "Z")
+            self.wake.clear()
+        try:
+            self._round(now)
+            if self.publish:
+                self._progress(0, 0, "publishing")
+                try:
+                    self.publish()
+                except Exception:  # noqa: BLE001 - the next ping round shows the results anyway
+                    log.exception("cctv recording results could not be published")
+        finally:
+            with self.lock:
+                self.busy, self.by, self.step = False, "", None
+
+    def _round(self, now):
         ok, error = True, None
         try:
-            self.round(self.cfg, self.store, now, paused=self.paused)
+            self.round(self.cfg, self.store, now, paused=self.paused, progress=self._progress)
         except creds.CredentialError:
             ok, error = False, NO_PASSWORD
             log.warning("cctv recording: %s", NO_PASSWORD)
         except Exception as exc:  # noqa: BLE001 - a failed round must never end the thread
             ok, error = False, ("%s: %s" % (exc.__class__.__name__, exc))[:300]
             log.exception("cctv recording round failed")
+        with self.lock:
+            self.error = error
         try:
             self.store.write({"at": now.isoformat(timespec="seconds").replace("+00:00", "Z"), "ok": ok, "error": error},
                              STATUS_FILE)
@@ -104,12 +149,11 @@ class RecordingPoller:
 
     def loop(self, stop=None):
         stop = stop or threading.Event()
-        if stop.wait(self.first_delay_s):
-            return
-        while True:
+        self.wake.wait(self.first_delay_s)
+        while not stop.is_set():
             self.run_one()
-            if stop.wait(self.interval_s):
-                return
+            if not stop.is_set():
+                self.wake.wait(self.interval_s)
 
     def start(self):
         threading.Thread(target=self.loop, name="cctv-recording", daemon=True).start()

@@ -257,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path.rstrip("/")
         if path == "/api/v1/cctv/refresh":
             return self._cctv_refresh()
+        if path == "/api/v1/cctv/recording-check":
+            return self._cctv_recording_check()
         if path == "/api/v1/refresh":
             return self._refresh(body)
         if path == "/api/v1/forget":
@@ -383,10 +385,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         store = self.server.store
         if path == "/api/v1/cctv/me":
-            return self._send(200, {"email": email, "canRefresh": True, "apiVersion": API_VERSION})
+            return self._send(200, {"email": email, "canRefresh": True,
+                                    "canCheckRecordings": self.server.recording is not None, "apiVersion": API_VERSION})
         if path == "/api/v1/cctv/status":
             return self._send(200, {"poll": store.read("cctv-status.json", default={}) or {},
                                     "polling": self.server.cctv.running(),
+                                    "recordingCheck": self.server.recording.state() if self.server.recording else None,
                                     "pollMinutes": self.server.cfg["cctv"]["poll_minutes"]})
         if path == "/api/v1/cctv/snapshot":
             return self._file("cctv.json", "application/json")
@@ -399,6 +403,17 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.cctv.request(email):
             return self._error(409, "SolarWinds is being read right now. The page updates when it finishes.")
         self.server.store.audit(f"cctv-refresh-request by={email} from={self.client_address[0]}")
+        self._send(202, {"started": True})
+
+    def _cctv_recording_check(self):
+        email = self._cctv_auth()
+        if not email:
+            return
+        if self.server.recording is None:
+            return self._error(404, "The recording check is off on the campus server.")
+        if not self.server.recording.request(email):
+            return self._error(409, "A recording check is already running. The page updates when it finishes.")
+        self.server.store.audit(f"cctv-recording-request by={email} from={self.client_address[0]}")
         self._send(202, {"started": True})
 
 
@@ -422,6 +437,7 @@ class NetmonServer(ThreadingHTTPServer):
             from .cctv import Poller
             cctv = Poller(cfg, self.store)
         self.cctv = cctv  # None: CCTV routes answer 404 "not set up"
+        self.recording = None  # RecordingPoller, set by serve() when the recording check is on
 
     def _index(self):
         """({ip: row}, {id: row}) of the switches in latest.json, re-read only when the file changes.
@@ -521,7 +537,8 @@ def serve(cfg, dev_http=False):
         cc = cfg["cctv"]
         if cc["source"] == "sheet" and cc["recording_check"]:
             from .cctv_recording_service import RecordingPoller
-            RecordingPoller(cfg, httpd.cctv.store).start()
+            httpd.recording = RecordingPoller(cfg, httpd.cctv.store, publish=httpd.cctv.refresh_and_wait)
+            httpd.recording.start()
             log.info("CCTV recording check: every %s min", cc["recording_minutes"])
     log.info("netmon API listening on %s://%s:%s", "http" if dev_http else "https", srv["host"], srv["port"])
     httpd.serve_forever()

@@ -8,7 +8,7 @@ import hashlib
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
@@ -536,16 +536,22 @@ def _issue(n, usernames):
                        "(the stored NVR password is probably wrong)" % name}[n["status"]]
 
 
-def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.monotonic, hik_factory=None):
+def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.monotonic, hik_factory=None,
+              progress=None):
     """One recording round over the NVRs in cctv.json; writes RESULT_FILE and STATE_FILE and returns the result.
 
     client_factory(host) -> NvrClient and hik_factory(host) -> HikClient (default: from config and the stored
     passwords; no Hikvision password = Hikvision NVRs are not checked). paused maps NVR ip -> sha256 of the
-    password it refused; it is updated in place and never written to disk."""
+    password it refused; it is updated in place and never written to disk. progress(done, total) counts NVRs."""
     r = _Round(cfg, store, now, client_factory, {} if paused is None else paused, monotonic, hik_factory)
     nvr_devs = [d for d in r.devices if d.get("kind") == "nvr"]
+    progress = progress or (lambda done, total: None)
     with ThreadPoolExecutor(max_workers=r.cc["recording_workers"]) as pool:
-        nvrs = list(pool.map(r.check_nvr, nvr_devs))
+        jobs = [pool.submit(r.check_nvr, d) for d in nvr_devs]
+        progress(0, len(jobs))
+        for done, _ in enumerate(as_completed(jobs), 1):
+            progress(done, len(jobs))
+        nvrs = [j.result() for j in jobs]       # sheet order, as before
 
     places = {}
     for n in nvrs:

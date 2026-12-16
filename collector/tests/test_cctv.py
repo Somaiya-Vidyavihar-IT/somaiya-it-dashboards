@@ -231,6 +231,11 @@ class FakePoller:
         return self.busy
 
 
+class FakeRecording(FakePoller):
+    def state(self):
+        return {"running": self.busy, "startedAt": "2026-12-16T05:30:00Z", "by": "guard@somaiya.edu"}
+
+
 class CctvApi(unittest.TestCase):
     """The CCTV routes use their own list: network-team members are not let in, CCTV viewers see only CCTV."""
 
@@ -271,7 +276,7 @@ class CctvApi(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIn("CCTV dashboard list", body["error"])
         self.assertEqual(self.req("GET", "/api/v1/cctv/me", "guard"),
-                         (200, {"email": "guard@somaiya.edu", "canRefresh": True, "apiVersion": 4}))
+                         (200, {"email": "guard@somaiya.edu", "canRefresh": True, "canCheckRecordings": False, "apiVersion": 4}))
         self.assertEqual(self.req("GET", "/api/v1/me", "guard")[0], 403, "a CCTV viewer gets no network data")
         self.assertEqual(self.req("GET", "/api/v1/snapshot", "guard")[0], 403)
         self.assertEqual(self.req("GET", "/api/v1/me", "net")[0], 200)
@@ -290,6 +295,26 @@ class CctvApi(unittest.TestCase):
         with open(self.store.path("audit.log"), encoding="utf-8") as fh:
             self.assertIn("cctv-refresh-request by=guard@somaiya.edu", fh.read())
 
+    def test_recording_check_on_request(self):
+        path = "/api/v1/cctv/recording-check"
+        self.assertEqual(self.req("POST", path, "guard")[0], 404, "the recording check is off")
+        self.assertIsNone(self.req("GET", "/api/v1/cctv/status", "guard")[1]["recordingCheck"])
+        self.httpd.recording = rec = FakeRecording()
+        self.assertTrue(self.req("GET", "/api/v1/cctv/me", "guard")[1]["canCheckRecordings"])
+        self.assertEqual(self.req("POST", path, "net")[0], 403, "only the CCTV list")
+        self.assertEqual(self.req("POST", path)[0], 401)
+        self.assertEqual(rec.requests, [])
+        self.assertEqual(self.req("POST", path, "guard"), (202, {"started": True}))
+        self.assertEqual(rec.requests, ["guard@somaiya.edu"])
+        rec.busy = True
+        status, body = self.req("POST", path, "guard")
+        self.assertEqual(status, 409)
+        self.assertIn("already running", body["error"])
+        self.assertEqual(self.req("GET", "/api/v1/cctv/status", "guard")[1]["recordingCheck"],
+                         {"running": True, "startedAt": "2026-12-16T05:30:00Z", "by": "guard@somaiya.edu"})
+        with open(self.store.path("audit.log"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().count("cctv-recording-request by=guard@somaiya.edu"), 1)
+
     def test_not_set_up(self):
         self.httpd.cctv = None
         status, body = self.req("GET", "/api/v1/cctv/me", "guard")
@@ -298,6 +323,31 @@ class CctvApi(unittest.TestCase):
 
 
 class PollerWake(unittest.TestCase):
+    def test_refresh_and_wait_returns_after_a_round_that_started_later(self):
+        """Used after a recording check: a round already under way may have read the old results."""
+        with tempfile.TemporaryDirectory() as tmp:
+            seen, gate, entered = [], threading.Event(), threading.Event()
+
+            def poll(cfg, store, by=""):
+                seen.append(by)
+                entered.set()
+                if len(seen) == 1:
+                    gate.wait(5)
+            poller = cctv.Poller(make_cfg(tmp), Store(tmp), poll=poll)
+            threading.Thread(target=poller.loop, daemon=True).start()
+            self.assertTrue(entered.wait(5))
+            done = threading.Event()
+            threading.Thread(target=lambda: (poller.refresh_and_wait(step=0.01), done.set()), daemon=True).start()
+            self.assertFalse(done.wait(0.2), "waits for the round under way")
+            gate.set()
+            self.assertTrue(done.wait(5))
+            self.assertEqual(seen, ["", ""], "one more round, not a person's request (no sheet re-read)")
+
+    def test_refresh_and_wait_gives_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            poller = cctv.Poller(make_cfg(tmp), Store(tmp), poll=lambda *a, **k: None)  # loop not started
+            self.assertFalse(poller.refresh_and_wait(timeout=0.05, step=0.01))
+
     def test_request_wakes_the_loop_and_refuses_while_busy(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = make_cfg(tmp)

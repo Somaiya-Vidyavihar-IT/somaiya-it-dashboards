@@ -356,7 +356,7 @@ class Collect(unittest.TestCase):
         res = cctv_sheet.check_all(["192.0.2.1"], cc, probe=lambda ip: calls.append(ip))
         self.assertEqual((res, len(calls)), ({"192.0.2.1": None}, 3))
         orig = cctv_sheet.collect_sheet
-        cctv_sheet.collect_sheet = lambda cfg, store, now=None, force=False: orig(cfg, store, now=now, reader=self.reader, probe=self.probe,
+        cctv_sheet.collect_sheet = lambda cfg, store, now=None, **kw: orig(cfg, store, now=now, reader=self.reader, probe=self.probe,
                                                            email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
         try:
             st = cctv.poll_once(self.cfg, self.store, by="guard@somaiya.edu")
@@ -382,6 +382,29 @@ class Collect(unittest.TestCase):
         self.assertEqual(poll(0), (1, "2026-11-13T06:00:00Z"))
         self.assertEqual(poll(5), (1, "2026-11-13T06:00:00Z"), "a timed round keeps the copy")
         self.assertEqual(poll(6, by="guard@somaiya.edu"), (2, "2026-11-13T06:06:00Z"))
+
+    def test_check_all_reports_every_device(self):
+        seen = []
+        ips = ["192.0.2.%d" % i for i in range(1, 8)]
+        res = cctv_sheet.check_all(ips, self.cfg["cctv"], probe=lambda ip: 3, progress=lambda d, t: seen.append((d, t)))
+        self.assertEqual(sorted(res), ips)
+        self.assertEqual(seen, [(i, 7) for i in range(8)], "0 of 7 first, then one step per device")
+
+    def test_status_file_shows_progress_while_a_round_runs(self):
+        seen = []
+
+        def collect(cfg, store, now=None, force=False, progress=None):
+            for step in (("sheet", 0, 0), ("ping", 0, 900), ("ping", 1, 900), ("ping", 900, 900), ("finishing", 0, 0)):
+                progress(*step)
+                seen.append(self.store.read("cctv-status.json")["progress"])
+            return {"generatedAt": "x", "devices": [], "summary": {"cameras": {"total": 0}, "nvrs": {"total": 0}}}
+        with mock.patch.object(cctv_sheet, "collect_sheet", collect), mock.patch.object(cctv, "_emails", lambda *a: {}):
+            st = cctv.poll_once(self.cfg, self.store, clock=lambda: NOW)
+        self.assertTrue(st["ok"], st["error"])
+        step = lambda s, d=0, t=0: {"step": s, "done": d, "total": t}
+        self.assertEqual(seen, [step("sheet"), step("ping", 0, 900), step("ping", 0, 900), step("ping", 900, 900),
+                                step("finishing")], "a new step and the last device are written at once, the rest once a second")
+        self.assertNotIn("progress", self.store.read("cctv-status.json"), "gone when the round is over")
 
 
 class ResolveTabs(unittest.TestCase):
@@ -485,7 +508,7 @@ class PollMergesRecording(unittest.TestCase):
         self.cfg = make_cfg(self.tmp.name, recording_check=True)
         self.store = Store(self.tmp.name)
         orig = cctv_sheet.collect_sheet
-        cctv_sheet.collect_sheet = lambda cfg, store, now=None, force=False: orig(
+        cctv_sheet.collect_sheet = lambda cfg, store, now=None, **kw: orig(
             cfg, store, now=now, reader=lambda tabs: {t: {"Lab": SIMPLE, "Hall": WIDE}[t] for t in tabs},
             probe=lambda ip: 3, email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
         self.addCleanup(setattr, cctv_sheet, "collect_sheet", orig)

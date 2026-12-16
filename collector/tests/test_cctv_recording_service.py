@@ -170,7 +170,7 @@ class Poller(unittest.TestCase):
         stop = threading.Event()
         calls = []
 
-        def rnd(cfg, store, now, paused=None):
+        def rnd(cfg, store, now, paused=None, progress=None):
             calls.append(paused)
             if len(calls) >= n:
                 stop.set()
@@ -194,6 +194,9 @@ class Poller(unittest.TestCase):
             raise RuntimeError("boom")
         calls = self.run_loop(rounds, 2)
         self.assertIs(calls[0], calls[1])
+        poller = svc.RecordingPoller(self.cfg, self.store, round=lambda *a, **k: rounds(1))
+        poller.run_one()
+        self.assertEqual(poller.state()["error"], "RuntimeError: boom", "the page can say that the check failed")
         st = self.store.read("cctv-recording-status.json")
         self.assertEqual((st["ok"], st["error"]), (False, "RuntimeError: boom"))
 
@@ -209,6 +212,52 @@ class Poller(unittest.TestCase):
     def test_error_truncated(self):
         self.run_loop(lambda i: (_ for _ in ()).throw(ValueError("x" * 500)), 1)
         self.assertEqual(len(self.store.read("cctv-recording-status.json")["error"]), 300)
+
+    def test_request_starts_a_round_now_and_publishes_it(self):
+        entered, gate, published = threading.Event(), threading.Event(), threading.Event()
+
+        def rnd(cfg, store, now, paused=None, progress=None):
+            progress(3, 12)
+            entered.set()
+            gate.wait(5)
+        stop = threading.Event()
+        poller = svc.RecordingPoller(self.cfg, self.store, round=rnd, first_delay_s=60, interval_s=3600,
+                                     publish=published.set)
+        self.assertEqual(poller.state(), {"running": False, "startedAt": None, "by": "", "progress": None, "error": None})
+        self.assertTrue(poller.request("guard@somaiya.edu"))
+        self.assertFalse(poller.request("other@somaiya.edu"), "asked for already, not started yet")
+        t = threading.Thread(target=poller.loop, args=(stop,), daemon=True)
+        t.start()
+        self.assertTrue(entered.wait(5), "does not wait for the first delay or the hour")
+        st = poller.state()
+        self.assertEqual((st["running"], st["by"]), (True, "guard@somaiya.edu"))
+        self.assertTrue(st["startedAt"].endswith("Z"))
+        self.assertEqual(st["progress"], {"step": "nvrs", "done": 3, "total": 12})
+        self.assertFalse(poller.request("other@somaiya.edu"), "one round at a time")
+        self.assertFalse(published.is_set())
+        stop.set()
+        gate.set()
+        self.assertTrue(published.wait(5), "the page gets the results without waiting for the next ping round")
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertFalse(poller.running())
+        self.assertEqual((poller.state()["running"], poller.state()["progress"]), (False, None))
+
+    def test_every_round_is_published_and_a_publish_error_is_survived(self):
+        calls = []
+
+        def publish():
+            calls.append(poller.state())
+            raise RuntimeError("boom")
+        poller = svc.RecordingPoller(self.cfg, self.store, round=lambda *a, **k: None, publish=publish)
+        poller.run_one()
+        self.assertEqual([(c["running"], c["progress"]["step"], c["by"]) for c in calls], [(True, "publishing", "")],
+                         "still shown as running until the page has the results")
+        poller.request("guard@somaiya.edu")
+        poller.run_one()
+        self.assertEqual([c["by"] for c in calls], ["", "guard@somaiya.edu"])
+        self.log.exception.assert_called()
+        self.assertFalse(poller.running())
 
     def test_defaults_and_start(self):
         poller = svc.RecordingPoller(self.cfg, self.store)
