@@ -92,6 +92,36 @@ class BuildSnapshot(unittest.TestCase):
         for t in ("ssh-failed", "cpu", "poe", "ap-not-in-wlc", "ap-down", "no-ssh"):
             self.assertIn(t, types)
 
+    def test_clock_and_ntp_per_switch(self):
+        clk = {"readAt": "2026-11-05T02:20:00Z", "time": "2026-11-05T07:50:00", "zone": "IST", "utcOffsetMin": 330,
+               "zoneAssumed": False, "offsetSec": 120, "source": "NTP", "ntp": "synced",
+               "servers": [{"host": "10.0.0.53", "status": "in use"}], "detail": ""}
+        records = campus()
+        records[0]["clock"] = clk
+        records[1]["clock"] = dict(clk, offsetSec=-121, ntp="not-synced")
+        records[2]["clock"] = dict(clk, time="", offsetSec=None, ntp="unknown", servers=[{"host": "=HYPERLINK(1)", "status": ""}])
+        snap, _, _ = build.build(CFG, records, WLC, now="2026-11-05T02:30:00Z", ssh_closed=frozenset({"10.0.1.50"}))
+        dev = {d["ip"]: d for d in snap["devices"]}
+        self.assertEqual([dev[ip]["clock"]["off"] for ip in ("10.0.0.1", "10.0.1.1", "10.0.1.2")], [False, True, False])
+        self.assertNotIn("clock", dev["10.0.1.3"], "a switch that was not read has no clock")
+        self.assertEqual(snap["summary"]["clock"],
+                         {"limitSec": 120, "synced": 1, "notSynced": 1, "notConfigured": 0, "unknown": 1, "off": 1})
+        self.assertEqual([d["flags"] for d in snap["devices"]], [d["flags"] for d in self.snap["devices"]],
+                         "clock and NTP never change a switch's State")
+        self.assertEqual(len(snap["findings"]), len(self.snap["findings"]))
+        self.assertNotIn("clock", self.snap["summary"], "an older collector's records give no clock summary")
+        self.assertNotIn("off", clk, "the stored record is not changed")
+        import openpyxl
+        with tempfile.TemporaryDirectory() as tmp:
+            xlsx = os.path.join(tmp, "t.xlsx")
+            reports.write_excel(snap, xlsx)
+            wb = openpyxl.load_workbook(xlsx)
+            rows = {r[2]: r for r in wb["Time & NTP"].iter_rows(values_only=True)}
+            wb.close()
+        self.assertEqual(rows["10.0.0.1"][5:11], ("2026-11-05 07:50:00", "IST", 120, "10.0.0.53", "Synced", "NTP"))
+        self.assertEqual(rows["10.0.1.2"][8], "'=HYPERLINK(1)")
+        self.assertEqual(rows["10.0.1.3"][9], "Not read")
+
     def test_login_account_shown_per_switch(self):
         """The dashboard shows which credential set (and its username, never the password) logged in."""
         recs = campus()
@@ -591,6 +621,7 @@ class Config(unittest.TestCase):
         col = config.validate({"collector": {"switch_username": "u"}, "subnets": [{"cidr": "10.0.0.0/24"}]})["collector"]
         self.assertEqual(col["poe_threshold"], 75)
         self.assertEqual(col["uplink_threshold"], 75)
+        self.assertEqual(col["clock_threshold_seconds"], 120)
         self.assertEqual(col["uplink_fast_minutes"], 10)
         self.assertEqual(col["uplink_slow_minutes"], 30)
         self.assertEqual(col["uplink_workers"], 16)
@@ -606,7 +637,7 @@ class Config(unittest.TestCase):
 
     def test_bad_uplink_values_rejected(self):
         for key, bad in (("uplink_threshold", 0), ("uplink_threshold", 101), ("poe_threshold", "x"),
-                         ("uplink_fast_minutes", 0), ("uplink_workers", 0), ("scan_ports", [0]),
+                         ("uplink_fast_minutes", 0), ("clock_threshold_seconds", 0), ("uplink_workers", 0), ("scan_ports", [0]),
                          ("cisco_web_patterns", "cisco")):
             with self.assertRaises(config.ConfigError, msg=key):
                 config.validate({"collector": {"switch_username": "u", key: bad}, "subnets": [{"cidr": "10.0.0.0/24"}]})

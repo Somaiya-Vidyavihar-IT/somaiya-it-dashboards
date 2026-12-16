@@ -2,8 +2,9 @@
 import logging
 import re
 import time
+from datetime import datetime, timezone
 
-from . import parse
+from . import clock, parse
 
 log = logging.getLogger("netmon.devices")
 AUTH_FAILED = "SSH authentication failed"
@@ -203,6 +204,7 @@ def collect(ip, platform, username, password, cfg, raw_sink=None):
             mac_fallback(conn, rec, platform, timeout, raw_sink)
         if platform == "cisco_s300":
             lldp_details_sx(conn, rec, timeout, raw_sink)
+        read_clock_ntp(conn, rec, platform, timeout, raw_sink)
     finally:
         try:
             conn.disconnect()
@@ -245,6 +247,37 @@ def mac_fallback(conn, rec, platform, timeout, raw_sink=None):
     else:
         _log(rec, cmd, "mac", "ok" if rec["mac"] else "fallback", "collector text parser" if rec["mac"]
              else "no MAC found in the output", text, started)
+
+
+def read_clock_ntp(conn, rec, platform, timeout, raw_sink=None):
+    """The switch's clock and NTP servers (clock.COMMANDS), into rec["clock"]. Logged like the others
+    (purposes "clock" and "ntp"). A command that fails ends it: a hung switch is not asked again."""
+    answers, at, problem = {}, datetime.now(timezone.utc), ""
+    for key, cmd in clock.COMMANDS[platform]:
+        if platform == "cisco_s300" and key == "servers" and not clock.wants_config(answers.get("status")):
+            continue
+        purpose = "clock" if key == "clock" else "ntp"
+        started, asked = time.monotonic(), datetime.now(timezone.utc)
+        try:
+            text = clock.drop_keys(conn.send_command(cmd, read_timeout=timeout))
+        except Exception as exc:
+            problem = _short_error(exc)
+            rec["warnings"].append(f"{cmd}: {problem}")
+            _log(rec, cmd, purpose, "failed", problem, None, started)
+            break
+        if key == "clock":  # the middle of the exchange is the best guess of when the switch read its clock
+            at = asked + (datetime.now(timezone.utc) - asked) / 2
+        if raw_sink is not None:
+            raw_sink[cmd] = text
+        rejected = REJECTED.search("\n".join(text.splitlines()[:3]))
+        answers[key] = None if rejected else text
+        if rejected:
+            if key != "clock":
+                problem = "NTP command refused by the switch (account rights, or not supported)"
+            _log(rec, cmd, purpose, "rejected", rejected.group(0).strip(), text, started)
+        else:
+            _log(rec, cmd, purpose, "ok", "collector text parser", text, started)
+    rec["clock"] = clock.build_record(platform, answers, at, problem)
 
 
 SX_PORT = re.compile(r"(gi|te|fa|xg|ge)\d+(/\d+){0,2}")

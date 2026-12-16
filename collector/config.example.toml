@@ -24,6 +24,7 @@ error_delta_threshold = 100               # receive errors per port between runs
 cpu_threshold = 80                        # percent, 1-minute average
 poe_threshold = 75                        # percent of PoE budget used
 uplink_threshold = 75                     # percent of link speed, outgoing rate only, on uplinks
+clock_threshold_seconds = 120             # a switch clock further off than this is highlighted
 uplink_fast_minutes = 10                  # uplink load poll interval for core and distribution switches
 uplink_slow_minutes = 30                  # uplink load poll interval for every other switch
 uplink_workers = 16                       # parallel SSH sessions for uplink polling

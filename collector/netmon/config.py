@@ -51,6 +51,7 @@ def validate(raw):
     col.setdefault("cpu_threshold", 80)
     col.setdefault("poe_threshold", 75)
     col.setdefault("uplink_threshold", 75)      # percent of link speed, outgoing rate only
+    col.setdefault("clock_threshold_seconds", 120)  # switch clock further off than this is highlighted
     col.setdefault("uplink_fast_minutes", 10)   # core and distribution switches
     col.setdefault("uplink_slow_minutes", 30)   # every other switch
     col.setdefault("uplink_workers", 16)
@@ -88,7 +89,7 @@ def validate(raw):
     for key in ("poe_threshold", "uplink_threshold"):
         if isinstance(col[key], bool) or not isinstance(col[key], int) or not 1 <= col[key] <= 100:
             raise ConfigError(f"collector.{key} must be a whole number from 1 to 100")
-    for key in ("uplink_fast_minutes", "uplink_slow_minutes", "uplink_workers"):
+    for key in ("clock_threshold_seconds", "uplink_fast_minutes", "uplink_slow_minutes", "uplink_workers"):
         if isinstance(col[key], bool) or not isinstance(col[key], int) or col[key] < 1:
             raise ConfigError(f"collector.{key} must be a positive integer")
     ports = col["scan_ports"]

@@ -406,6 +406,20 @@ def _import_pfx(cfg, pfx_path):
     return 0
 
 
+def _clean_trace(path):
+    """The login trace holds the whole session: take the MD5 keys of 'show sntp configuration' out of it."""
+    from .clock import drop_keys
+    try:
+        with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+            text = fh.read()
+        clean = drop_keys(text)
+        if clean != text:
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(clean)
+    except FileNotFoundError:
+        pass  # the login never got far enough to write one
+
+
 def _capture(cfg, args):
     from . import creds, devices, wlc
     from .store import Store, stamp
@@ -436,6 +450,7 @@ def _capture(cfg, args):
                 print(f"Credential set {name}: {devices._short_error(exc)}, trying the next one")
                 continue
             rec = devices.collect(args.ip, platform, user, pw, cfg, raw_sink=raw)
+            _clean_trace(cfg["collector"]["_session_log"])
             if not rec["ok"]:
                 errors.append(f"set {name}: {rec['error']}")
                 print(f"Credential set {name}: {rec['error']}, trying the next one")

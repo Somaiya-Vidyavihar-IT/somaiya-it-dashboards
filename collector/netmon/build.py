@@ -246,6 +246,9 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
              "credentialSet": r.get("credentialSet", "") if r["ok"] else "",
              "loginUser": user_of.get(r.get("credentialSet"), "") if r["ok"] else ""}
         d.update({k: r[k] for k in IDENTITY_FIELDS if k in r})
+        if r["ok"] and r.get("clock"):  # records of an older collector have none
+            off = r["clock"].get("offsetSec")
+            d["clock"] = dict(r["clock"], off=off is not None and abs(off) > col["clock_threshold_seconds"])
         if r.get("refreshedAt"):  # re-read on its own from the dashboard after the full run
             d.update(refreshedAt=r["refreshedAt"], refreshedBy=r.get("refreshedBy", ""))
         if not r["ok"]:
@@ -430,6 +433,12 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
         "neighborIssues": sum(bool(d.get("neighborIssues")) for d in devices), "aps": len(aps),
         "apsUp": sum(a["status"].lower().startswith("up") for a in aps), "findings": len(findings),
     }
+    clocks = [d["clock"] for d in devices if d.get("clock")]
+    if clocks:
+        states = [c["ntp"] for c in clocks]
+        summary["clock"] = {"limitSec": col["clock_threshold_seconds"], "synced": states.count("synced"),
+                            "notSynced": states.count("not-synced"), "notConfigured": states.count("not-configured"),
+                            "unknown": states.count("unknown"), "off": sum(c["off"] for c in clocks)}
     institutes = defaultdict(lambda: {"switches": 0, "failed": 0, "aps": 0, "apsDown": 0, "problems": 0})
     for d in devices:
         i = institutes[d["institute"]]

@@ -91,6 +91,24 @@ class Cli(unittest.TestCase):
         detect.assert_not_called()
         self.assertEqual(calls, [("cisco_s300", "u2")], "learned driver and learned account first")
 
+    def test_capture_removes_ntp_keys_from_the_login_trace(self):
+        import types
+
+        def collect(ip, platform, user, pw, cfg, raw_sink=None):
+            self.trace = cfg["collector"]["_session_log"]
+            with open(self.trace, "w", encoding="utf-8") as fh:
+                fh.write("sw#show sntp configuration\nMD5 Authentication Keys\n---\n2  FakeKeyAlpha\n---\nUnicast Clients: enabled\nsw#\n")
+            return {"ok": False, "error": "x"}
+        args = types.SimpleNamespace(wlc=None, ip="10.0.0.9", platform="cisco_s300", cred_set="")
+        with mock.patch("netmon.creds.switch_sets", return_value=[("set1", "u1", "p1")]), \
+                mock.patch("netmon.devices.collect", side_effect=collect), mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit):  # cleaned even when the capture fails
+                cli._capture(self.cfg, args)
+        with open(self.trace, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertNotIn("FakeKey", text)
+        self.assertIn("Unicast Clients: enabled", text)
+
     def test_fingerprint_reads_only_banners_and_titles(self):
         from netmon.store import Store
         store = Store(self.cfg["collector"]["data_dir"])

@@ -95,6 +95,26 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.ok(h.links.at(-1).download==='somaiya-wireless-aps-2026-11-05.csv'&&h.links.at(-1).clicked,'The file is offered with a dated name');
   vm.runInContext("document.getElementById('ap-state').value='';renderAps();downloadApsCsv();snap.aps[1].group='campus'",h.ctx);assert.equal(h.blobs.at(-1).split('\r\n').length,3,'No filter: every AP is exported');
   vm.runInContext("document.getElementById('ap-search').value='nothing-matches';downloadApsCsv();document.getElementById('ap-search').value='';document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.equal(h.blobs.length,n+2,'Nothing is downloaded when no AP matches');}
+ // Time & NTP: an older snapshot says so; with data, "could not read" is never "not configured" and device text is escaped.
+ {assert.ok(h.el('clk-rows').innerHTML.includes('Listed after the next full run'));
+  const clk=o=>({readAt:'2026-11-05T02:20:00Z',time:'2026-11-05T07:50:00',zone:'IST',utcOffsetMin:330,zoneAssumed:false,offsetSec:1,off:false,source:'NTP',ntp:'synced',servers:[{host:'10.0.0.53',status:'in use'}],detail:'',...o});
+  const base=structuredClone(snapshot),mk=(i,o)=>{base.devices[i].clock=clk(o)};base.summary.clock={limitSec:120,synced:1,notSynced:0,notConfigured:1,unknown:0,off:1};
+  mk(0,{});mk(1,{time:'2000-01-01T04:12:00',zone:'UTC',utcOffsetMin:0,offsetSec:-847058880,off:true,ntp:'not-configured',servers:[]});
+  base.devices.push({...base.devices[0],ip:'10.0.0.2',hostname:'core-02',clock:clk({offsetSec:-360,off:true,ntp:'unknown',servers:[{host:'=x<b>',status:''}],detail:'NTP command refused <i>'})});
+  const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:base}:team(p,m));await t.connect();
+  const rows=t.el('clk-rows').innerHTML;
+  assert.ok(rows.includes('under 5 s')&&rows.includes('27 years slow')&&rows.includes('6 min slow')&&rows.includes('time zone is not IST'),rows);
+  assert.ok(rows.includes('=x&lt;b&gt;')&&rows.includes('refused &lt;i&gt;')&&!rows.includes('<b>')&&!rows.includes('<i>'),'Server names and details are escaped');
+  assert.ok(t.el('clk-count').textContent.startsWith('5 of 5 switches')&&t.el('clk-count').textContent.includes('Not configured: 1')&&t.el('clk-count').textContent.includes('Could not read: 1')&&t.el('clk-count').textContent.includes('Switch not read: 2')&&t.el('clk-count').textContent.endsWith('Wrong time: 2'),t.el('clk-count').textContent);
+  assert.ok(t.el('clk-note').textContent.includes('more than 2 minutes off'));
+  const filter=(id,v)=>vm.runInContext(`for(const i of ['clk-search','clk-inst','clk-ntp','clk-time'])document.getElementById(i).value='';document.getElementById('${id}').value='${v}';renderClock()`,t.ctx);
+  for(const [id,v,n] of [['clk-ntp','not-configured',1],['clk-ntp','unknown',1],['clk-ntp','not-read',2],['clk-time','off',2],['clk-time','zone',1],['clk-inst','Engineering',3],['clk-search','10.0.0.53',1]]){filter(id,v);assert.ok(t.el('clk-count').textContent.startsWith(n+' of 5'),id+' '+v+': '+t.el('clk-count').textContent)}
+  filter('clk-ntp','unknown');vm.runInContext('downloadClockCsv()',t.ctx);const lines=t.blobs.at(-1).replace(/^\ufeff/,'').split('\r\n');
+  assert.equal(lines.length,2,'Only the filtered switches are exported');assert.ok(lines[1].includes(",-360,Wrong time,'=x<b>,Could not read,"),lines[1]);
+  assert.equal(t.links.at(-1).download,'somaiya-switch-time-ntp-2026-11-05.csv');
+  vm.runInContext("openDevice('10.0.1.1')",t.ctx);assert.ok(t.el('detail-body').innerHTML.includes('<b>NTP</b>')&&t.el('detail-body').innerHTML.includes('Not configured'));
+  vm.runInContext("setView('clock')",t.ctx);assert.equal(t.el('clock-view').classList.contains('hidden'),false);
+  assert.ok(t.el('sw-rows').innerHTML.includes('core-01')&&vm.runInContext("stateOf(snap.devices[0])",t.ctx)==='ok','Clock problems do not change the State');}
  vm.runInContext("openDevice('10.0.1.1')",h.ctx);assert.equal(h.el('details').open,true);assert.ok(h.el('detail-body').innerHTML.includes('Te1/1/4'));
  {const body=h.el('detail-body').innerHTML;assert.ok(body.includes('<code>show power inline</code>')&&body.includes('Rejected by the switch')&&body.includes('Sent at login'),'Commands sent to the switch are listed with their result');
   assert.ok(body.includes('% Invalid &lt;b&gt;input&lt;/b&gt;')&&!body.includes('<b>input'),'Command output text is escaped');assert.ok(body.includes('1 needs attention'));
