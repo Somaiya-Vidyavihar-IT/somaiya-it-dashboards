@@ -8,6 +8,15 @@ const preview=/\/dev\/(index\.html)?$/.test(location.pathname),siteTitle=(previe
 const routes={'production-support':'Production Support','koha-support':'KOHA Library Support','uat-observations':'UAT Observations','fee-migration':'Fee Migration','network-monitoring':'Network Monitoring','cctv-monitoring':'CCTV Monitoring'};
 let lastSlug='';function route(){const slug=location.hash.slice(1);const tabs=document.getElementById('dash-tabs');tabs.hidden=!routes[slug];document.body.classList.toggle('in-dashboard',!!routes[slug]);tabs.querySelectorAll('a').forEach(a=>a.getAttribute('href')==='#'+slug?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
 if(routes[slug]){const entering=lastSlug!==slug;lastSlug=slug;home.hidden=true;frame.hidden=false;back.hidden=false;const url=new URL(slug+'/',location.href);url.searchParams.set('v','2026-12-12-2');if(frame.src!==url.href)frame.src=url.href;frame.title=routes[slug];document.title=routes[slug]+' · '+siteTitle;if(entering)frame.focus();}else{const leaving=lastSlug;lastSlug='';home.hidden=false;frame.hidden=true;back.hidden=true;document.title=siteTitle;if(leaving)(document.querySelector(`.card a[href="${leaving}/"]`)||home).focus();}}
+// Prototypes are linked only from the dev preview (and a local copy), never from the live hub, even after a merge to main.
+if(preview||location.hostname==='127.0.0.1'){
+ routes['seo-monitoring']='SEO Monitoring (prototype)';
+ const tab=document.createElement('a');tab.href='#seo-monitoring';tab.textContent='SEO';document.getElementById('dash-tabs').append(tab);
+ const card=document.querySelector('.card').cloneNode(true),link=card.querySelector('a');card.setAttribute('aria-labelledby','card-seo');
+ card.querySelector('.tag').textContent='PROTOTYPE · DEV PREVIEW ONLY';card.querySelector('h2').id='card-seo';card.querySelector('h2').textContent='SEO Monitoring';
+ card.querySelector('p').textContent='Proposal and clickable prototype: search performance and technical checks for every Somaiya website.';
+ link.setAttribute('href','seo-monitoring/');link.setAttribute('aria-label','Open SEO Monitoring prototype');document.querySelector('.grid').append(card);
+}
 document.querySelectorAll('.card a').forEach(a=>a.onclick=e=>{e.preventDefault();location.hash=a.getAttribute('href').replace(/\/$/,'');});
 back.onclick=()=>{location.hash='';};disconnect.onclick=()=>{window.SomaiyaSession?.forget?.();window.SomaiyaSession?.clear('Disconnected across all dashboards.');};
 window.SomaiyaSession?.subscribe(session=>{const connected=!!session.accessToken&&session.expiresAt>Date.now();note.textContent=connected?session.email+' · Shared Google connection':session.reason||'Connect inside a dashboard';disconnect.hidden=!connected;});

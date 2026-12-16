@@ -43,6 +43,7 @@ require('./ai-review.cjs');
 
 require('./uat.cjs');
 require('./fee-migration.cjs');
+require('./seo-monitoring.cjs');
 
 
 require('./table-sort.cjs');

@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SEO Monitoring (prototype) · Somaiya IT</title><script src="../shared/embed.js?v=2026-12-12-2"></script>
+<style>
+:root{color-scheme:light;--red:#b7202e;--ink:#231f20;--mute:#5e5a5c;--line:#e3dfe0;--soft:#fbebed;--bg:#f7f7f7;--warn:#7a4b00;--warnbg:#fff4dc}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:120px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Arial,Helvetica,sans-serif;border-top:4px solid var(--red);overflow-x:clip}
+::selection{background:var(--red);color:#fff}:focus-visible{outline:3px solid #ed1c24;outline-offset:2px;border-radius:3px}
+header{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:8px max(16px,calc((100vw - 1240px)/2))}
+header img{width:150px;height:44px;object-fit:contain}
+nav{display:flex;gap:4px;flex:1;overflow-x:auto}nav a{flex:none;color:var(--mute);text-decoration:none;font-size:14px;font-weight:bold;padding:12px 14px;border-radius:6px}nav a:hover{background:var(--bg)}nav a[aria-current=page]{color:var(--red);background:var(--soft)}nav a:focus-visible{outline-offset:-3px}
+.badge{background:var(--ink);color:#fff;font-size:13px;font-weight:bold;padding:5px 9px;border-radius:4px}
+main{max-width:1272px;margin:auto;padding:28px 16px 64px}
+h1{font-size:36px;line-height:1.1;letter-spacing:-.02em;color:var(--red);margin:0 0 14px;text-wrap:balance;max-width:20ch;overflow-wrap:anywhere}.tool h1{font-size:26px;max-width:none;margin-bottom:8px}
+h2{font-size:22px;line-height:1.25;margin:0 0 8px;text-wrap:balance}h3{font-size:17px;margin:0 0 4px}p{margin:0 0 12px;max-width:68ch}a{color:var(--red);text-underline-offset:3px}
+small,.mute{color:var(--mute);font-size:14px}.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+[hidden]{display:none!important}.band{margin-top:48px}.panel{background:#fff;border:1px solid var(--line);border-radius:9px;padding:20px;margin-top:16px}
+.lead{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:40px;align-items:center}.lead p{font-size:17px}
+.sites{display:grid;grid-template-columns:repeat(auto-fill,minmax(32px,1fr));gap:5px}.sites a{display:block;aspect-ratio:1;border-radius:4px;background:#d3cdcf}.sites a.on{background:var(--red)}.sites a:hover{outline:2px solid var(--ink);outline-offset:1px}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:14px;font-size:15px}.key b{font-size:22px;font-variant-numeric:tabular-nums}.key i{display:inline-block;width:14px;height:14px;border-radius:3px;background:#d3cdcf;margin-right:7px}.key i.on{background:var(--red)}
+#tip{min-height:1.55em;margin-top:6px;font-size:14px;color:var(--mute);overflow-wrap:anywhere}
+.bars{display:grid;gap:2px}.bars>div{display:grid;grid-template-columns:minmax(0,22rem) minmax(0,1fr) 3.2rem;gap:14px;align-items:center;padding:8px 0;border-bottom:1px solid #eee}.bars>div:last-child{border:0}.track{background:#f1edee;height:12px;border-radius:0 4px 4px 0}.track i{display:block;height:100%;background:var(--red);border-radius:0 4px 4px 0}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-size:14px;color:var(--mute);background:#faf8f9}th,td{padding:11px 12px;border-bottom:1px solid #eee;vertical-align:top}th.num{text-align:right}td{overflow-wrap:anywhere}td.num{overflow-wrap:normal}tr:last-child td{border-bottom:0}
+th button{all:unset;cursor:pointer;font-weight:bold}th button:focus-visible{outline:3px solid #ed1c24}th button::after{content:" ↕";opacity:.45}th[aria-sort=ascending] button::after{content:" ▲";opacity:1}th[aria-sort=descending] button::after{content:" ▼";opacity:1}
+.chip{display:inline-block;border-radius:5px;padding:3px 8px;font-size:13px;font-weight:bold;white-space:nowrap;background:#efeeee;color:#4d494b}.chip.Error{background:#f7e4e7;color:#a11c2b}.chip.Warning,.chip.sample{background:var(--warnbg);color:var(--warn)}.chip.real{background:#e8f5ed;color:#21633b}
+.yes{color:#21633b;font-weight:bold}.no{color:#a11c2b;font-weight:bold}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}.two .panel{margin-top:0}.band.two{margin-top:48px}
+.plan{list-style:none;margin:16px 0 0;padding:0;display:grid}.plan li{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:16px;padding:14px 0;border-top:1px solid var(--line)}.plan li.ask>b{color:var(--red)}.plan p{margin:0}
+.need li{margin-bottom:10px;max-width:72ch}.need{padding-left:20px;margin:12px 0 0}
+.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.filters label{display:grid;gap:5px;font-size:14px;flex:1 1 180px}.filters .wide{flex:2 1 260px}input,select,.btn{font:inherit;font-size:16px;min-height:44px;border:1px solid #918a8d;border-radius:6px;background:#fff;color:var(--ink);padding:8px 12px;width:100%}.btn{width:auto;cursor:pointer;font-weight:bold;color:var(--red);border-color:#c9c3c5}.btn:hover{background:var(--soft)}input::placeholder{color:#6d686a}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:9px;overflow:hidden;margin-top:16px}.facts.three{grid-template-columns:repeat(3,minmax(0,1fr))}.facts.pair{grid-template-columns:repeat(2,minmax(0,1fr))}.facts div{background:#fff;padding:14px 16px}.facts b{display:block;font-size:26px;line-height:1.2;font-variant-numeric:tabular-nums}.facts span{font-size:14px;color:var(--mute)}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;align-items:start}.note{background:#fff6e7;border:1px solid #f0dcb4;border-radius:6px;padding:11px 14px;margin:14px 0 0;max-width:none;font-size:15px}
+.hosts{font-weight:bold}.sub{display:block;font-size:14px;color:var(--mute);font-weight:normal}
+details{border-top:1px solid var(--line);padding:4px 0}.head+details,#plist>details:first-of-type{border-top:0}summary{cursor:pointer;display:grid;grid-template-columns:5.6rem minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 4px;min-height:44px;list-style:none}summary::-webkit-details-marker{display:none}summary:hover{background:#faf8f9}summary .chip{justify-self:start}summary>b{font-variant-numeric:tabular-nums}summary>b::after{content:"";display:inline-block;width:7px;height:7px;border:solid var(--mute);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 3px 12px}details[open]>summary>b::after{transform:rotate(225deg);margin-bottom:-1px}
+.inside{padding:4px 4px 16px}.inside ul{margin:8px 0 0;padding-left:20px}.inside li{margin-bottom:6px;overflow-wrap:anywhere}.cols{columns:3 240px;column-gap:28px}
+svg text{font:13px Arial,sans-serif;fill:#5e5a5c}#chart{display:block;width:100%;height:240px;touch-action:pan-y}#read{font-size:15px;min-height:1.55em;margin:0 0 6px}
+footer{margin-top:48px;border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--mute)}footer p{max-width:90ch}
+@media(max-width:860px){.lead,.two{grid-template-columns:minmax(0,1fr)}.lead{gap:24px}.facts,.facts.three{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:32px}}
+@media(max-width:600px){header{gap:2px 10px;justify-content:space-between}header img{width:128px;height:38px}nav{order:3;flex-basis:100%}nav a{padding:12px 11px}main{padding-top:20px}.panel{padding:14px}.bars>div{grid-template-columns:minmax(0,1fr) 2.6rem;gap:6px 10px}.bars .track{grid-column:1/-1;grid-row:2}.plan li{grid-template-columns:minmax(0,1fr);gap:2px}summary{grid-template-columns:minmax(0,1fr) auto}summary .chip{grid-column:1/-1;justify-self:start}
+.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid #e9e5e6}.stack tr:last-child{border:0}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mute);font-size:14px;font-weight:normal}.stack td.first{padding-inline-start:0}.stack td.first::before{content:none}.stack td:empty{display:none}.plain td,.plain td.first{padding-inline-start:0}.plain td::before{content:none}
+#tbl tr{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}#tbl .first{grid-column:1/-1}#tbl td:not(.first){padding-inline-start:0}#tbl td:not(.first)::before{float:none;display:block;width:auto;margin:0}}
+@media(prefers-reduced-motion:no-preference){nav a,.btn{transition:background-color .15s}}
+.acct{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}.acct .btn{font-size:14px;padding:8px 14px}.btn.primary{background:var(--red);border-color:var(--red);color:#fff}.btn:disabled{opacity:.55;cursor:default}
+#gate{max-width:640px;margin:40px auto}.kind{font-weight:bold}
+html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header img,html.embedded #account-email,html.embedded #disconnect{display:none}
+</style></head><body>
+<header><img alt="Somaiya Vidyavihar University" src="../assets/somaiya-university.svg"><nav aria-label="SEO Monitoring screens"><a href="#proposal">Proposal</a><a href="#overview">All sites</a><a href="#site">One site</a><a href="#problems">Problems</a></nav><span class="badge">Prototype</span><div class="acct"><span id="account-email"></span><button class="btn primary" type="button" id="google-connect">Connect with Google</button><button class="btn" type="button" id="refresh" hidden>Refresh</button><button class="btn" type="button" id="disconnect" hidden>Disconnect</button></div></header>
+<main>
+<section class="panel" id="gate"><h1 style="font-size:26px">SEO Monitoring</h1><p>This prototype reads a private Google Sheet. Connect with a Google account the Sheet is shared with.</p><p id="gate-note" role="status" class="mute"></p><button class="btn primary" type="button" id="gate-connect">Connect with Google</button></section>
+
+<section id="v-proposal" hidden>
+ <div class="lead"><div id="p-intro"></div><div>
+  <div class="sites" id="grid" role="group" aria-label="Every website checked"></div>
+  <div class="key"><span><i class="on"></i><b id="have"></b> monitored today</span><span><i></i><b id="rest"></b> not monitored</span></div>
+  <div id="tip" role="status">Each square is one website. Choose one to open it.</div>
+ </div></div>
+ <div class="band"><h2>One quick check already found problems worth fixing</h2>
+  <p>The home page and sitemap of every website were read once, on 16 December 2026. Many of the sites share the same code, so one fix can often correct a problem on many of them.</p>
+  <div class="panel bars" id="found"></div><div id="p-finding"></div></div>
+ <div class="band"><h2>What changes</h2><div class="panel"><table class="stack" id="p-compare"></table></div><div id="p-note"></div></div>
+ <div class="band"><h2>The plan</h2><ol class="plan" id="p-plan"></ol></div>
+ <div class="band two"><div class="panel"><h2>Cost</h2><table class="stack plain"><tbody id="p-cost"></tbody></table></div><div class="panel"><h2>What we need to start</h2><ul class="need" id="p-need"></ul></div></div>
+</section>
+
+<section class="tool" id="v-overview" hidden>
+ <h1>All sites</h1>
+ <p class="mute">Problems are real, from a check of each home page and sitemap on 16 December 2026. Search visits are monthly estimates from the tool used today. The real dashboard will show Google’s own clicks for every site.</p>
+ <div class="panel"><div class="filters"><label class="wide">Search sites<input id="q" type="search" placeholder="Name or address"></label><label>Group<select id="grp"><option value="">All groups</option><option>Institute</option><option>Admissions</option><option>Event</option><option>Other</option></select></label><label>Monitored today<select id="sem"><option value="">All sites</option><option value="y">Monitored</option><option value="n">Not monitored</option></select></label></div>
+ <p class="mute" id="count" role="status" style="margin:14px 0 6px"></p>
+ <table class="stack" id="tbl"><thead><tr><th data-k="h"><button type="button">Site</button></th><th data-k="g"><button type="button">Group</button></th><th class="num" data-k="v"><button type="button">Search visits</button></th><th class="num" data-k="c"><button type="button">Change</button></th><th class="num" data-k="n"><button type="button">Problems</button></th></tr></thead><tbody></tbody></table>
+ <p style="margin:14px 0 0"><button class="btn" type="button" id="more"></button></p></div>
+</section>
+
+<section class="tool" id="v-site" hidden>
+ <div class="head"><div style="flex:1 1 300px"><h1 id="s-h"></h1><p class="mute" id="s-t"></p></div><label style="flex:0 1 320px;font-size:14px">Choose a site<select id="pick"></select></label></div>
+ <div id="s-body"></div>
+</section>
+
+<section class="tool" id="v-problems" hidden>
+ <h1>Problems across all sites</h1>
+ <p class="mute">Open a problem to see how to fix it and which sites have it.</p>
+ <div class="panel"><h2>All sites: home page and sitemap</h2><div id="plist"></div></div>
+ <div class="panel"><h2>Deeper check: KJSCE, KJSIT and ITI</h2><p class="mute">Up to 200 pages on each. The real dashboard does this for every site.</p><div id="dlist"></div></div>
+</section>
+
+<footer id="foot" hidden><p><b>About this prototype.</b> Website problems are real results from 16 December 2026. Search visits are estimates from the tool used today. Anything marked “Sample data” is made up to show the layout. The deeper check of KJSCE, KJSIT and ITI left out staff profiles and publications.</p></footer>
+</main>
+<script src="../config.js"></script><script src="../shared/session.js?v=2026-12-12-2"></script><script src="https://accounts.google.com/gsi/client" async defer onload="window.gsiReady?.()"></script>
+<script>
+// Pure mapper for the prototype Sheet (no DOM, no network). Cells are untrusted text: the page escapes them.
+const SeoSheet=(()=>{
+const SHEET_ID='1aEcp8TXRde4yWRwdvWxj8WcjemKj1psAqZOqw5DjuQY',TABS=Object.freeze({proposal:'Proposal',sites:'Sites',checked:'Checked',problems:'Problems',pages:'Problem pages',sample:'Sample data'});
+const text=v=>String(v??'').trim(),num=v=>v===''||v==null||!Number.isFinite(Number(v))?null:Number(v);
+function table(values,tab,names){
+ const head=(values?.[0]||[]).map(v=>text(v).toLowerCase()),at=names.map(n=>head.indexOf(n.toLowerCase())),miss=names.filter((n,i)=>at[i]<0);
+ if(miss.length)throw new Error(`${tab} tab is missing: ${miss.join(', ')}`);
+ return values.slice(1).filter(r=>r&&text(r[at[0]])).map(r=>at.map(i=>r[i]??''));
+}
+function map(v){
+ const codes=c=>text(c).split(',').map(x=>x.trim()).filter(Boolean);
+ const sites=table(v.sites,TABS.sites,['Address','Title','Group','Visits estimate','Change %','Problems']).map(([h,t,g,n,c,b])=>({h:text(h).toLowerCase(),t:text(t),g:text(g)||'Other',v:num(n),c:num(c),b:codes(b)}));
+ const deep={},sample={};
+ for(const [h,s,n,m] of table(v.checked,TABS.checked,['Address','Score','Addresses checked','More remain']))deep[text(h)]={score:num(s)??0,checked:num(n)??0,more:text(m)==='Yes',problems:[]};
+ for(const [h,k,n,w] of table(v.problems,TABS.problems,['Address','Check','Count','Whole site']))deep[text(h)]?.problems.push({k:text(k),n:num(n)??0,site:text(w)==='Yes',ex:[]});
+ for(const [h,k,u,d] of table(v.pages,TABS.pages,['Address','Check','Page','Detail']))if(/^https:\/\//.test(text(u)))deep[text(h)]?.problems.find(p=>p.k===text(k))?.ex.push({u:text(u),d:text(d)});
+ for(const [h,kind,l,n,p] of table(v.sample,TABS.sample,['Address','Kind','Label','Value','Position'])){const m=sample[text(h)]??={s:[],top:[],win:[]},k=text(kind);if(k==='Month')m.s.push(num(n)??0);else if(k==='Top search')m.top.push([text(l),num(n)??0,num(p)??0]);else if(k==='Easy win')m.win.push([text(l),num(n)??0,num(p)??0]);}
+ const proposal={};for(const [s,a,b,c] of table(v.proposal,TABS.proposal,['Section','Heading','Text','More']))(proposal[text(s)]??=[]).push([text(a),text(b),text(c)]);
+ return {sites,deep,sample,proposal};
+}
+return Object.freeze({SHEET_ID,TABS,map});
+})();
+</script>
+<script>{
+let SITES=[],DEEP={},SAMPLE={},PROP={},byId={},ready=false;
+const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),nf=n=>Number(n).toLocaleString('en-IN');
+const id=h=>'site-'+h.replace(/\./g,'-'),VIEWS=['proposal','overview','site','problems'];
+const C={
+ soft404:['Warning','Missing pages answer “OK”','Make the shared “page not found” screen answer with code 404. Google then stops treating dead addresses as real pages.'],
+ sitemap:['Warning','No page list at the usual sitemap address','Publish the list of pages at /sitemap.xml and name it in robots.txt. Some sites keep one elsewhere, where Google may not look.'],
+ desc:['Warning','Home page has no description','Write one or two sentences, up to about 160 characters, saying what the site offers. Google often shows it under the title.'],
+ canon:['Warning','Home page does not state its main address','Add a canonical link so Google knows which version of the address to show.'],
+ h1:['Warning','Home page has no main heading','Give the page one main heading (h1) that names the institute or service.'],
+ smhost:['Warning','Sitemap lists a different address','Replace the addresses in the sitemap with this site’s own.'],
+ title:['Warning','Home page has no title','Add a title with the institute’s name. It is the headline shown in Google.'],
+ missing:['Error','Missing pages still linked or listed','Correct or remove the links, or forward the old address to the right page.'],
+ server:['Error','Pages that failed to load','Check the server log for these addresses.'],
+ p_title:['Warning','Pages with no title','Add a title that says what the page is about.'],
+ p_duptitle:['Warning','Pages sharing the same title','Give each page its own title, for example with the course or department name.'],
+ p_desc:['Warning','Pages with no description','Write a short description for each page, starting with courses and admissions.'],
+ p_dupdesc:['Warning','Pages sharing the same description','Write a separate description for each page.'],
+ p_h1:['Warning','Pages with no main heading','Give each page one main heading (h1).'],
+ p_canon:['Warning','Pages that do not state their main address','Add a canonical link in the shared page header.'],
+ p_canonhost:['Warning','Pages pointing Google to another site','Point the canonical link at this site’s own address.'],
+ p_smredir:['Warning','Sitemap lists forwarded addresses','List the final addresses instead.'],
+ p_longtitle:['Notice','Titles over 60 characters','Shorten them so Google is less likely to cut them off.'],
+ p_longdesc:['Notice','Descriptions over 160 characters','Shorten them so the main point is visible.'],
+ p_multih1:['Notice','Pages with several main headings','Keep one main heading and make the others subheadings.'],
+ p_alt:['Notice','Pages with images that have no alternative text','Describe each meaningful image, and mark decorative ones as empty.'],
+ p_slow:['Notice','Pages slower than 3 seconds','Check large images and slow database queries on these pages.']};
+const known=k=>Object.hasOwn(C,k);
+const RANK={Error:0,Warning:1,Notice:2},ORDER=['soft404','sitemap','desc','canon','h1','smhost','title'],cnt=k=>SITES.filter(s=>s.b.includes(k)).length,chip=l=>`<span class="chip ${l}">${l}</span>`,fix=k=>`<p><b>How to fix:</b> ${C[k][2]}</p>`;
+const chg=c=>c==null?'':c===0?'No change':(c>0?'▲ ':'▼ ')+Math.abs(c).toFixed(1)+'%';
+
+/* Proposal */
+const tip=e=>{const a=e.target.closest('a');if(a)$('#tip').textContent=a.getAttribute('aria-label')};$('#grid').addEventListener('pointerover',tip);$('#grid').addEventListener('focusin',tip);
+const yn=v=>v==='Yes'?'<span class="yes">Yes</span>':v==='No'?'<span class="no">No</span>':esc(v),rows=k=>PROP[k]||[];
+function renderProposal(){
+ $('#p-intro').innerHTML=rows('Intro').map(([h,t])=>(h?`<h1>${esc(h)}</h1>`:'')+`<p>${h?esc(t):'<b>'+esc(t)+'</b>'}</p>`).join('');
+ $('#grid').innerHTML=SITES.map(s=>`<a href="#${id(s.h)}" class="${s.v!=null?'on':''}" aria-label="${esc(s.h)}, ${s.v!=null?'monitored today':'not monitored'}"></a>`).join('');
+ $('#have').textContent=SITES.filter(s=>s.v!=null).length;$('#rest').textContent=SITES.filter(s=>s.v==null).length;
+ $('#found').innerHTML=ORDER.map(k=>`<div><span>${C[k][1]}</span><span class="track"><i style="width:${SITES.length?cnt(k)/SITES.length*100:0}%"></i></span><b class="num">${cnt(k)}</b></div>`).join('');
+ $('#p-finding').innerHTML=rows('Finding').map(([h,t])=>`<p class="note"><b>${esc(h)}</b> ${esc(t)}</p>`).join('');
+ $('#p-note').innerHTML=rows('Note').map(([,t])=>`<p class="note">${esc(t)}</p>`).join('');
+ const [head,...body]=rows('Compare');$('#p-compare').innerHTML=head?`<thead><tr>${head.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${body.map(([a,b,c])=>`<tr><td class="first"><b>${esc(a)}</b></td><td data-l="${esc(head[1])}">${yn(b)}</td><td data-l="${esc(head[2])}">${yn(c)}</td></tr>`).join('')}</tbody>`:'';
+ $('#p-plan').innerHTML=rows('Plan').map(([a,b,c])=>`<li class="${/approve/i.test(a)?'ask':''}"><b>${esc(a)}</b><div><h3>${esc(b)}</h3><p>${esc(c)}</p></div></li>`).join('');
+ $('#p-cost').innerHTML=rows('Cost').map(([a,b])=>`<tr><td class="first"><b>${esc(a)}</b></td><td>${esc(b)}</td></tr>`).join('');
+ $('#p-need').innerHTML=rows('Need').map(([a,b])=>`<li><b>${esc(a)}</b> ${esc(b)}</li>`).join('');
+}
+
+/* All sites */
+let sort='v',dir=-1,all=false;
+function table(){
+ const q=$('#q').value.trim().toLowerCase(),g=$('#grp').value,m=$('#sem').value;
+ const rows=SITES.filter(s=>(!q||(s.h+' '+s.t).toLowerCase().includes(q))&&(!g||s.g===g)&&(!m||(m==='y')===(s.v!=null)));
+ const val=s=>sort==='n'?s.b.length:s[sort];
+ rows.sort((a,b)=>{const x=val(a),y=val(b);if(x==null||y==null)return (x==null)-(y==null)||a.h.localeCompare(b.h);return (typeof x==='number'?x-y:x.localeCompare(y))*dir||a.h.localeCompare(b.h)});
+ const show=all?rows:rows.slice(0,20);
+ $('#count').textContent=rows.length?`${rows.length} site${rows.length===1?'':'s'}`:'No sites match. Clear the search or choose another group.';
+ $('#tbl tbody').innerHTML=show.map(s=>`<tr><td class="first"><a class="hosts" href="#${id(s.h)}">${esc(s.h)}</a><span class="sub">${esc(s.t)||'No title on the home page'}</span></td><td data-l="Group">${esc(s.g)}</td><td class="num" data-l="Search visits">${s.v!=null?nf(s.v):'<span class="mute">Not monitored</span>'}</td><td class="num" data-l="Change">${chg(s.c)}</td><td class="num" data-l="Problems">${s.b.length}</td></tr>`).join('');
+ $('#more').hidden=rows.length<=20;$('#more').textContent=all?'Show fewer':`Show all ${rows.length} sites`;
+ document.querySelectorAll('#tbl th').forEach(t=>t.dataset.k===sort?t.setAttribute('aria-sort',dir>0?'ascending':'descending'):t.removeAttribute('aria-sort'));
+}
+['q','grp','sem'].forEach(i=>$('#'+i).addEventListener('input',table));$('#more').addEventListener('click',()=>{all=!all;table()});
+document.querySelectorAll('#tbl th').forEach(t=>t.querySelector('button').addEventListener('click',()=>{const k=t.dataset.k;if(sort===k)dir=-dir;else{sort=k;dir=k==='h'||k==='g'?1:-1}table()}));
+
+/* Problems */
+function renderProblems(){
+$('#plist').innerHTML=ORDER.map(k=>`<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b>${cnt(k)} sites</b></summary><div class="inside">${fix(k)}<ul class="cols">${SITES.filter(s=>s.b.includes(k)).map(s=>`<li><a href="#${id(s.h)}">${esc(s.h)}</a></li>`).join('')}</ul></div></details>`).join('');
+const sum={};for(const [h,d] of Object.entries(DEEP))for(const p of d.problems)(sum[p.k]??=[]).push([h,p.n]);
+const tot=k=>sum[k].reduce((n,x)=>n+x[1],0);
+$('#dlist').innerHTML=Object.keys(sum).filter(k=>k!=='soft404'&&k!=='sitemap').sort((a,b)=>RANK[C[a][0]]-RANK[C[b][0]]||tot(b)-tot(a)).map(k=>`<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b>${nf(tot(k))} page${tot(k)===1?'':'s'}</b></summary><div class="inside">${fix(k)}<ul>${sum[k].map(([h,n])=>`<li><a href="#${id(h)}">${esc(h)}</a>: ${nf(n)}</li>`).join('')}</ul></div></details>`).join('');
+
+}
+
+/* One site */
+const opt=s=>`<option value="${id(s.h)}">${esc(s.h)}</option>`;
+const renderPick=()=>{$('#pick').innerHTML=`<optgroup label="Checked in depth">${SITES.filter(s=>DEEP[s.h]).map(opt).join('')}</optgroup><optgroup label="Home page only">${SITES.filter(s=>!DEEP[s.h]).sort((a,b)=>a.h.localeCompare(b.h)).map(opt).join('')}</optgroup>`};
+$('#pick').addEventListener('change',e=>{location.hash=e.target.value});
+let series=null;const MON=['Sep 25','Oct','Nov','Dec','Jan 26','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov'],FULL=['September 2025','October 2025','November 2025','December 2025','January 2026','February 2026','March 2026','April 2026','May 2026','June 2026','July 2026','August 2026','September 2026','October 2026','November 2026'];
+function draw(at=null){
+ const svg=$('#chart');if(!svg||!series)return;const W=svg.clientWidth,H=240,L=58,R=20,T=12,B=30,n=series.length-1;if(!W)return;
+ const raw=Math.max(...series),st=[250,500,1000,2000,2500,5000,10000].find(s=>raw/s<=4)||20000,max=Math.ceil(raw/st)*st,x=i=>L+i*(W-L-R)/n,y=v=>T+(1-v/max)*(H-T-B);
+ let o='';for(let v=0;v<=max;v+=st)o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${v?'#ece8e9':'#bdb7b9'}"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${nf(v)}</text>`;
+ const step=W<520?4:2;series.forEach((v,i)=>{if(i%step===0)o+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle">${MON[i]}</text>`});
+ o+=`<polyline points="${series.map((v,i)=>x(i)+','+y(v)).join(' ')}" fill="none" stroke="#b7202e" stroke-width="2" stroke-linejoin="round"/>`;
+ const i=at??n;if(at!=null)o+=`<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H-B}" stroke="#8b8587"/>`;
+ o+=`<circle cx="${x(i)}" cy="${y(series[i])}" r="5" fill="#b7202e" stroke="#fff" stroke-width="2"/>`;svg.innerHTML=o;
+ $('#read').innerHTML=`<b>${FULL[i]}:</b> ${nf(series[i])} clicks`;
+ svg.onpointermove=e=>{const r=svg.getBoundingClientRect();draw(Math.max(0,Math.min(n,Math.round((e.clientX-r.left-L)/((W-L-R)/n)))))};svg.onpointerleave=()=>draw();
+ svg.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();draw(Math.max(0,Math.min(n,i+d)))}};
+}
+const ro=new ResizeObserver(()=>draw());
+const stag='<span class="chip sample">Sample data</span>',rtag='<span class="chip real">Real results</span>';
+const short=u=>u.replace(/^https:\/\/[^/]+/,'')||'/';
+const searches=(rows,win)=>{const l=win?'Times shown':'Clicks';return `<table class="stack"><thead><tr><th>Search</th><th class="num">${l}</th><th class="num">Position</th></tr></thead><tbody>${rows.map(r=>`<tr><td class="first">${esc(r[0])}</td><td class="num" data-l="${l}">${nf(r[1])}</td><td class="num" data-l="Position">${r[2].toFixed(1)}</td></tr>`).join('')}</tbody></table>`};
+function site(s){
+ const d=DEEP[s.h],m=SAMPLE[s.h];$('#s-h').textContent=s.h;$('#s-t').textContent=s.t||'No title on the home page';$('#pick').value=id(s.h);series=null;ro.disconnect();
+ if(!d){$('#s-body').innerHTML=`<div class="facts ${s.v!=null?'three':'pair'}"><div><b>${s.b.length}</b><span>problems on the home page and sitemap</span></div><div><b>${s.v!=null?nf(s.v):'None'}</b><span>${s.v!=null?'search visits a month, estimate':'search figures: not monitored today'}</span></div>${s.v!=null?`<div><b>${chg(s.c)}</b><span>change in search visits</span></div>`:''}</div>
+ <div class="panel"><div class="head"><h2>Problems and how to fix them</h2>${rtag}</div>${s.b.map(k=>`<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b></b></summary><div class="inside">${fix(k)}</div></details>`).join('')}</div>
+ <p class="note">Only the home page and sitemap were checked for this site. To see the full view, open <a href="#${id('kjsce.somaiya.edu')}">KJSCE</a>, <a href="#${id('kjsit.somaiya.edu.in')}">KJSIT</a> or <a href="#${id('iti.somaiya.edu.in')}">ITI</a>.</p>`;return}
+ const lv=l=>d.problems.filter(p=>C[p.k][0]===l).reduce((n,p)=>n+p.n,0);
+ $('#s-body').innerHTML=`<div class="facts"><div><b>${d.score} / 100</b><span>health score for the pages checked</span></div><div><b>${nf(d.checked)}</b><span>addresses checked${d.more?', more remain':''}</span></div><div><b>${nf(lv('Error'))}</b><span>errors</span></div><div><b>${nf(lv('Warning'))}</b><span>warnings</span></div></div>
+ <div class="panel"><div class="head"><h2>Problems and how to fix them</h2>${rtag}</div>${d.problems.map(p=>`<details><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}</span><b>${p.site?'Whole site':nf(p.n)}</b></summary><div class="inside">${fix(p.k)}${p.ex.length?`<ul>${p.ex.map(e=>`<li><a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(short(e.u))}</a>${e.d?`<span class="sub">${esc(e.d)}</span>`:''}</li>`).join('')}</ul>${p.n>p.ex.length?`<p class="mute" style="margin:8px 0 0">Showing ${p.ex.length} of ${nf(p.n)}. The real dashboard lists up to 100.</p>`:''}`:''}</div></details>`).join('')}</div>
+ <div class="panel"><div class="head"><h2>Clicks from Google each month</h2>${stag}</div><p id="read"></p><svg id="chart" role="img" tabindex="0" aria-label="Sample monthly clicks, September 2025 to November 2026. Use the left and right arrow keys to read each month."></svg></div>
+ <div class="two"><div class="panel"><div class="head"><h2>Top searches</h2>${stag}</div><p class="mute">The searches that bring the most people to this site.</p>${searches(m.top)}</div><div class="panel"><div class="head"><h2>Easy wins</h2>${stag}</div><p class="mute">Shown often, but just below the top results.</p>${searches(m.win,1)}</div></div>`;
+ series=m.s;ro.observe($('#chart'));
+}
+let first=true;
+function route(){
+ if(!ready)return;
+ const h=location.hash.slice(1),v=VIEWS.includes(h)?h:byId[h]?'site':'proposal';
+ for(const n of VIEWS)$('#v-'+n).hidden=n!==v;
+ if(v==='site'){const s=byId[h]||SITES.find(s=>DEEP[s.h])||SITES[0];if(s){site(s);draw();}}
+ document.querySelectorAll('nav a').forEach(a=>a.getAttribute('href')==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ if(!first)scrollTo(0,0);first=false;
+}
+addEventListener('hashchange',route);
+
+/* Connection: the hub's shared, in-memory Google session. Same read-only scopes as every other page. */
+const SHEETS='https://www.googleapis.com/auth/spreadsheets.readonly',EMAIL='https://www.googleapis.com/auth/userinfo.email',shared=window.SomaiyaSession;
+let token='',expires=0,email='',busy=false,pending=false,run=0,client=null;
+const say=t=>{$('#gate-note').textContent=t||''};
+function buttons(){
+ const on=!!token,last=shared?.lastAccount?.()||'';$('#google-connect').hidden=on;$('#refresh').hidden=!on;$('#disconnect').hidden=!on;$('#gate-connect').hidden=on;$('#account-email').textContent=email;
+ for(const b of ['#google-connect','#gate-connect']){$(b).disabled=pending;$(b).textContent=last?'Reconnect':'Connect with Google';$(b).title=last?'Reconnect as '+last:''}
+ $('#refresh').disabled=busy;$('#refresh').textContent=busy?'Refreshing…':'Refresh';
+}
+function clear(note){
+ run++;token='';expires=0;email='';pending=false;wipe();say(note);buttons();
+}
+function wipe(){
+ SITES=[];DEEP={};SAMPLE={};PROP={};byId={};ready=false;series=null;for(const n of VIEWS)$('#v-'+n).hidden=true;
+ for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#dlist','#pick','#s-body'])$(x).innerHTML='';
+ for(const x of ['#s-h','#s-t','#have','#rest','#count'])$(x).textContent='';
+ $('#foot').hidden=true;$('#gate').hidden=false;
+}
+async function read(url){
+ const res=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(20000)});
+ if(!res.ok){const e=new Error({401:'Google authorization expired. Connect again.',403:'This account cannot open the prototype Sheet. Ask its owner to share it with you.',404:'This account cannot open the prototype Sheet, or it no longer exists.',429:'Google is busy. Try Refresh in a minute.'}[res.status]||'Google Sheets could not be reached. Try again.');e.status=res.status;throw e}
+ return res.json();
+}
+async function load(){
+ if(busy||!token)return;if(Date.now()>=expires){shared?.clear('Google authorization expired. Connect with Google again.');clear('Google authorization expired. Connect again.');return}
+ busy=true;const mine=run;buttons();if(!ready)say('Reading the Sheet…');
+ try{
+  const keys=Object.keys(SeoSheet.TABS),q=keys.map(k=>'ranges='+encodeURIComponent(`'${SeoSheet.TABS[k]}'!A:G`)).join('&');
+  const d=await read(`https://sheets.googleapis.com/v4/spreadsheets/${SeoSheet.SHEET_ID}/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&${q}`);if(mine!==run)return;
+  const m=SeoSheet.map(Object.fromEntries(keys.map((k,i)=>[k,d.valueRanges?.[i]?.values||[]])));
+  SITES=m.sites.sort((a,b)=>(b.v??-1)-(a.v??-1)||a.h.localeCompare(b.h));SITES.forEach(s=>{s.b=s.b.filter(known)});DEEP=m.deep;for(const x of Object.values(DEEP))x.problems=x.problems.filter(p=>known(p.k));
+  SAMPLE=m.sample;PROP=m.proposal;byId=Object.fromEntries(SITES.map(s=>[id(s.h),s]));ready=true;say('');$('#gate').hidden=true;$('#foot').hidden=false;
+  renderProposal();table();renderProblems();renderPick();const y=scrollY,f=first;first=true;route();if(!f)scrollTo(0,y);
+ }catch(e){if(mine!==run)return;
+  const t=e.name==='TimeoutError'?'Google took too long to answer. Try again.':e.message;
+  if(e.status===401){shared?.clear('Google authorization expired. Connect with Google again.');clear(t)}else{wipe();say(t)}
+ }finally{busy=false;buttons();if(mine!==run&&token)load()}
+}
+function initGoogle(){
+ const id=window.SOMAIYA_CONFIG?.googleClientId||'';if(client||!id||!window.google?.accounts?.oauth2)return;
+ client=google.accounts.oauth2.initTokenClient({client_id:id,scope:SHEETS+' '+EMAIL,include_granted_scopes:false,callback:received,error_callback:()=>{pending=false;say('The Google window was closed or blocked. Try connecting again.');buttons()}});
+}
+let asked=0;
+function connect(){
+ initGoogle();if(pending)return;if(!client){say('Google sign-in is still loading. Try again in a moment.');return}
+ pending=true;asked=run;buttons();const hint=shared?.lastAccount?.()||'';client.requestAccessToken(hint?{prompt:'',login_hint:hint}:{prompt:'select_account'});
+}
+async function received(r){
+ pending=false;if(asked!==run){buttons();return}
+ if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,SHEETS,EMAIL)){say('Google permission was not granted. Try connecting again.');buttons();return}
+ token=r.access_token;expires=Date.now()+Number(r.expires_in||0)*1000;const mine=run;
+ try{const who=await read('https://www.googleapis.com/oauth2/v2/userinfo');if(mine!==run)return;if(!who.email)throw new Error('Google did not provide the account email.');email=who.email;shared?.set({accessToken:token,expiresAt:expires,email});buttons();await load()}
+ catch(e){if(mine===run)clear(e.message)}
+}
+window.gsiReady=initGoogle;initGoogle();
+$('#google-connect').addEventListener('click',connect);$('#gate-connect').addEventListener('click',connect);$('#refresh').addEventListener('click',load);
+$('#disconnect').addEventListener('click',()=>{shared?.forget?.();shared?.clear('Disconnected across all dashboards.');clear('Disconnected. Connect with Google to see the prototype again.')});
+buttons();
+shared?.subscribe(s=>{
+ const on=!!s.accessToken&&s.expiresAt>Date.now();
+ if(on&&s.accessToken===token)return;
+ if(!on){if(token||s.reason)clear(s.reason||'');return}
+ clear('');token=s.accessToken;expires=s.expiresAt;email=s.email||'';buttons();load();
+});
+}</script></body></html>

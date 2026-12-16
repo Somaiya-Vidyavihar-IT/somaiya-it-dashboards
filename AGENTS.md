@@ -15,6 +15,7 @@ Somaiya IT Dashboards is a read-only GitHub Pages hub for the support team. Goog
 - `site/fee-migration/index.html`: Fee Migration progress UI and its mapper `FeeSheet` (reads the Fee Migration tool's status Sheet).
 - `site/shared/session.js` and `session-worker.js`: portal-owned and shared in-memory authorization, tab exchange, and recovery.
 - `site/config.js`: public Google OAuth client ID and the campus network API address (`netmonApiBase`).
+- `site/seo-monitoring/index.html`: SEO Monitoring **prototype**, linked only from the dev preview. Findings, figures and proposal text stay in its private Sheet, never in this public repository.
 - `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API, not Google Sheets.
 - `site/cctv-monitoring/index.html`: CCTV Monitoring UI. Same campus API (`/api/v1/cctv/*`); device list from the CCTV Google Sheet (collector pings each device) or SolarWinds; separate access list.
 - `site/vendor/viz/`: unmodified Viz.js (Graphviz in WebAssembly), the one approved browser dependency. Required to lay out the topology DOT file; loaded only by the Topology diagram. Update it only from the npm tarball with a checked integrity hash (see its README).

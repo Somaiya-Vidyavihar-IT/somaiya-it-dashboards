@@ -40,6 +40,10 @@ Status headers: Key, Salesforce org, Institute, Programme type, Batch, Academic 
 
 `tests/fee-migration.cjs` adds synthetic stage rules, step-11 handling, activity window, rendering, escaping, CSV and connection lifecycle checks to `node tests/check.cjs`.
 
+### SEO Monitoring (prototype, dev preview only)
+
+`site/seo-monitoring/index.html` (`#seo-monitoring`) is a clickable prototype and proposal for monitoring search performance and technical problems on every Somaiya website. The hub links to it only on `/dev/` (and on `127.0.0.1`), never on the live site. It reads one private Sheet (`SeoSheet.SHEET_ID`; tabs Proposal, Sites, Checked, Problems, Problem pages, Sample data) with the shared Google sign-in, on connecting and on **Refresh** only. The Sheet's "Sample data" tab is made up and labelled so on the page. `tests/seo-monitoring.cjs` covers it.
+
 ### Network Monitoring
 
 `site/network-monitoring/index.html` (`#network-monitoring`) shows the campus switching estate: the Nexus 9K core, the Catalyst / SG / CBS / C1300 distribution and access switches, and the Aruba APs. It covers inventory, a core → distribution → access topology, up/down, lost or down uplinks, err-disabled ports and error bursts, PoE budget, CPU, and an AP inventory that joins WLC data with switch CDP/LLDP and PoE. Excel and Graphviz DOT exports come from the API. **Topology → Diagram (DOT)** draws the same DOT file in the browser (pan, zoom, zoom to an institute, full screen, select a switch for details). Switch details also list every command the collector sent to that switch in the last full run, what it is used for, and whether it was read, needed the fallback parser, was rejected by the switch or failed; the commands themselves are set per platform in `collector/netmon/devices.py` using Viz.js, a WebAssembly build of Graphviz kept in `site/vendor/viz/` and loaded only when the diagram is opened.
