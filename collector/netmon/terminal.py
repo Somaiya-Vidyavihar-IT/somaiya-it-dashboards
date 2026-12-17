@@ -67,11 +67,12 @@ EXPIRED_NOTE = "The password for this account has expired on this switch. The sw
 
 
 class Refused(Exception):
-    """A request that is not carried out: the HTTP status and a message for the user."""
+    """A request that is not carried out: the HTTP status, a message for the user, and whether the same
+    request may simply be sent again."""
 
-    def __init__(self, status, message):
+    def __init__(self, status, message, retry=False):
         super().__init__(message)
-        self.status = status
+        self.status, self.retry = status, retry
 
 
 def _login_failure(exc):
@@ -208,7 +209,7 @@ class Session:
                 return
             if self.ended:
                 raise Refused(409, self._message)
-            raise Refused(409, "The switch is not taking input right now.")
+            raise Refused(409, "The switch is not taking input right now.", retry=True)
 
     def alive(self, expires):
         """The browser is still there. `expires`: when its Google sign-in ends (epoch seconds)."""

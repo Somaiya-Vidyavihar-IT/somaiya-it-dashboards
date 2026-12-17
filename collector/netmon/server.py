@@ -3,7 +3,8 @@
 Access: the page sends the hub's Google access token. We confirm it with Google tokeninfo (issued to
 the hub's client ID, verified email, allowed domain) and require the email on the dashboard's own
 allowlist: the IT Network Team list for /api/v1/*, the CCTV viewer list ([cctv] viewers) for
-/api/v1/cctv/*. Tokens are never logged or stored; only a hash is cached for at most five minutes.
+/api/v1/cctv/*. /api/v1/terminal/* also needs the terminal list ([terminal] users) and an allowed Origin.
+Tokens are never logged or stored; only a hash is cached for at most five minutes.
 """
 import gzip
 import hashlib
@@ -11,6 +12,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -21,9 +23,10 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config as config_mod, known
+from . import config as config_mod, creds, known
 from .identity import KEY_RE
 from .store import Store
+from .terminal import Manager, Refused
 
 log = logging.getLogger("netmon.server")
 TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
@@ -42,6 +45,13 @@ def _wlc_holds(store):
 
 NETWORK_REFUSAL = "This account is not on the IT Network Team list for the network dashboard."
 CCTV_REFUSAL = "This account is not on the CCTV dashboard list. Ask the IT Network Team to add it."
+
+TERMINAL = "/api/v1/terminal/"
+TERMINAL_ROUTE = re.compile(TERMINAL + "([0-9a-f]{32})/(output|input|alive|resize|close)")
+TERMINAL_REFUSAL = "This account may not use the switch terminal."
+BEAT_SECONDS = 10  # a line in the terminal's output when nothing else is sent; also finds a browser that is gone
+# The id of a terminal in the request log: what follows /terminal/, or looks like an id anywhere else.
+LOGGED_ID = re.compile(r"(/terminal/+[^/?#\s]{6})[^/?#\s]*|([0-9a-f]{6})[0-9a-f]{26}", re.I)
 
 
 def google_tokeninfo(token):
@@ -135,22 +145,39 @@ class FileCache:
         return raw, packed
 
 
+def _posted(body):
+    """The JSON object in a request body. ValueError for anything else."""
+    try:
+        posted = json.loads(body)
+    except RecursionError:  # "[[[[..."
+        raise ValueError("nested too deep") from None
+    if not isinstance(posted, dict):
+        raise ValueError("not an object")
+    return posted
+
+
+def _window(posted):
+    """(cols, rows) of a terminal window, moved to the nearest limit. ValueError when not whole numbers."""
+    cols, rows = posted.get("cols"), posted.get("rows")
+    if type(cols) is not int or type(rows) is not int:  # not isinstance: true is an int too
+        raise ValueError("size")
+    return min(max(cols, 20), 300), min(max(rows, 5), 120)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "netmon"
     sys_version = ""
     protocol_version = "HTTP/1.1"
     timeout = 30  # idle keep-alive connections release their thread
+    disable_nagle_algorithm = True  # answers go out in small pieces; waiting between them would slow down typing
 
     # ---- plumbing ----
     def _origin_allowed(self):
         origin = self.headers.get("Origin")
         return origin if origin and origin in self.server.cfg["server"]["allowed_origins"] else None
 
-    def _send(self, code, payload=b"", ctype="application/json", headers=None, packed=None):
-        body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-        if packed is not None and "gzip" in self.headers.get("Accept-Encoding", ""):
-            body = packed
-            headers = dict(headers or {}, **{"Content-Encoding": "gzip"})
+    def _start(self, code, ctype):
+        """The status line and the headers that every answer has."""
         self.send_response(code)
         origin = self._origin_allowed()
         if origin:
@@ -160,6 +187,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Type", ctype)
+
+    def _send(self, code, payload=b"", ctype="application/json", headers=None, packed=None):
+        body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        if packed is not None and "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = packed
+            headers = dict(headers or {}, **{"Content-Encoding": "gzip"})
+        self._start(code, ctype)
         self.send_header("Content-Length", str(len(body)))
         for k, v in (headers or {}).items():
             self.send_header(k, v)
@@ -167,16 +201,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _error(self, code, message):
-        self._send(code, {"error": message})
+    def _error(self, code, message, **more):
+        self._send(code, {"error": message, **more})
 
     def log_message(self, fmt, *args):  # request line only; never headers (they carry the token)
-        log.info("%s %s", self.client_address[0], fmt % args)
+        log.info("%s %s", self.client_address[0], LOGGED_ID.sub(r"\1\2", fmt % args))
+
+    def _token(self):
+        header = self.headers.get("Authorization", "")
+        return header[7:].strip() if header.startswith("Bearer ") else ""
 
     def _auth(self, team=None, refusal=NETWORK_REFUSAL):
-        header = self.headers.get("Authorization", "")
-        token = header[7:].strip() if header.startswith("Bearer ") else ""
-        status, email, message = self.server.verifier.check(token, team, refusal)
+        status, email, message = self.server.verifier.check(self._token(), team, refusal)
         if status != 200:
             if email:
                 log.info("denied %s (%s)", email, status)
@@ -215,6 +251,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, "Not found")
         if path.startswith("/api/v1/cctv/"):
             return self._cctv_get(path)
+        if (path + "/").startswith(TERMINAL):
+            return self._terminal(path)
         email = self._auth()
         if not email:
             return
@@ -270,6 +308,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._refresh(body)
         if path == "/api/v1/forget":
             return self._forget(body)
+        if (path + "/").startswith(TERMINAL):
+            return self._terminal(path, body)
         if path != "/api/v1/run":
             return self._error(404, "Not found")
         email = self._auth()
@@ -378,6 +418,108 @@ class Handler(BaseHTTPRequestHandler):
         store.audit(f"forget-request ip={who} by={email} status={status or 'not-listed'} from={self.client_address[0]}")
         self._send(202, {"started": True, "ip": who})
 
+    # ---- switch terminal: admin sessions on the switches (terminal.py), for the [terminal] list only ----
+    def _terminal(self, path, body=None):
+        """Every terminal request. body: None for a GET. The permission checks come before anything else."""
+        if not self._origin_allowed():  # unlike the other requests, also when there is none
+            return self._error(403, "Origin not allowed")
+        email = self._auth()
+        if not email:
+            return
+        if email not in self.server.cfg["terminal"]["users"]:
+            log.info("denied %s (403, terminal)", email)
+            return self._error(403, TERMINAL_REFUSAL)
+        try:
+            if path == TERMINAL + "open" and body is not None:
+                return self._terminal_open(email, body)
+            route = TERMINAL_ROUTE.fullmatch(path)
+            if not route or (route[2] == "output") != (body is None):
+                return self._error(404, "Not found")
+            session = self.server.terminals.get(route[1], email)
+            if body is None:
+                return self._terminal_output(session)
+            self._terminal_do(session, route[2], body)
+        except Refused as exc:
+            self._error(exc.status, str(exc), **({"retry": True} if exc.retry else {}))
+
+    def _terminal_open(self, email, body):
+        """Log in to one switch. Body {"ip": any IP of the switch, "cols", "rows"}; the addresses, the platform
+        and the login come from the switch's row in the dashboard data, never from the request."""
+        try:
+            posted = _posted(body)
+            cols, rows = _window(posted)
+            ip = posted.get("ip")
+            ip = str(ipaddress.IPv4Address(ip if isinstance(ip, str) else ""))
+        except ValueError:
+            return self._error(400, "That is not a valid switch IP address and window size.")
+        server, cfg = self.server, self.server.cfg
+        row = server.switch_row(ip=ip)
+        if row is None:
+            return self._error(404, "This address is not a switch from the last full discovery run.")
+        if row["status"] != "ok" or not row["credentialSet"]:
+            return self._error(409, "The dashboard cannot log in to this switch. Use Reconnect first.")
+        ips = [i for i in dict.fromkeys([row["ip"], *row["ips"]]) if config_mod.in_scope(cfg, i)]  # main IP first
+        if not ips:
+            return self._error(409, f"Every IP of {ip}'s switch is now out of scope or excluded.")
+        try:
+            logins = {name: (user, password) for name, user, password in creds.switch_sets(cfg)}
+        except creds.CredentialError as exc:
+            log.warning("terminal: %s", exc)
+            logins = {}
+        login = logins.get(row["credentialSet"])
+        if login is None:
+            return self._error(409, "The password for this switch's login is not stored on the campus server.")
+        try:
+            sid = server.terminals.open(email, self.client_address[0], row, ips, row["credentialSet"], login,
+                                        row["platform"], cols, rows, server.verifier.expires_at(self._token()))
+        except OSError as exc:  # the audit log cannot be written
+            log.error("terminal: not opened: %s", exc)
+            return self._error(500, "The terminal could not be started on the server.")
+        self._send(202, {"id": sid})
+
+    def _terminal_do(self, session, action, body):
+        """input {"seq", "data"}, resize {"cols", "rows"}, alive and close (their body does not matter)."""
+        if action == "input":
+            try:
+                posted = _posted(body)
+                seq, data = posted.get("seq"), posted.get("data")
+                if type(seq) is not int or seq < 1 or not isinstance(data, str):
+                    raise ValueError("seq or data")
+            except ValueError:
+                return self._error(400, "That is not valid typing.")
+            session.type(seq, data)
+        elif action == "resize":
+            try:
+                size = _window(_posted(body))
+            except ValueError:
+                return self._error(400, "That is not a valid window size.")
+            session.resize(*size)
+        elif action == "alive":
+            session.alive(self.server.verifier.expires_at(self._token()))
+        else:
+            session.end("user")
+        self._send(200, {"ok": True})
+
+    def _terminal_output(self, session):
+        """One long answer: a JSON line for every event, until the session ends. When a line cannot be written
+        (the write fails, or takes longer than `timeout`), the browser is gone and the session ends."""
+        session.attach()
+        last = None
+        try:
+            self._start(200, "application/x-ndjson")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while last != "end":
+                for event in session.events(BEAT_SECONDS) or [{"t": "beat"}]:
+                    line = json.dumps(event).encode() + b"\n"
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
+                    last = event["t"]
+            self.wfile.write(b"0\r\n\r\n")
+        except OSError:
+            pass
+        finally:
+            session.end("browser-gone")  # does nothing when the session has ended already
 
     # ---- CCTV dashboard: own allowlist, data read from SolarWinds by the in-process poller ----
     def _cctv_auth(self):
@@ -430,10 +572,11 @@ class NetmonServer(ThreadingHTTPServer):
     def __init__(self, cfg, verifier=None, start_run=None, ssl_ctx=None, start_refresh=None, cctv=None,
                  start_forget=None):
         srv = cfg["server"]
-        super().__init__((srv["host"], srv["port"]), Handler)
-        self.ssl_ctx = ssl_ctx
         self.cfg = cfg
         self.store = Store(cfg["collector"]["data_dir"])
+        self.terminals = Manager(cfg, self.store)  # first: server_close() needs it, also when the address is in use
+        super().__init__((srv["host"], srv["port"]), Handler)
+        self.ssl_ctx = ssl_ctx
         self.files = FileCache()
         self.verifier = verifier or Verifier(srv["google_client_id"], srv["allowed_domains"], srv["network_team"])
         self.start_run = start_run or self._spawn_run
@@ -449,8 +592,9 @@ class NetmonServer(ThreadingHTTPServer):
     def _index(self):
         """({ip: row}, {id: row}) of the switches in latest.json, re-read only when the file changes.
 
-        A row is {"id", "ip", "ips", "status"}. Rows from an older collector have no id or ips:
-        ips is [ip] and the id "ip:<ip>". A replaced switch has ips [] (and is found by its id only)."""
+        A row is {"id", "ip", "ips", "status", "hostname", "platform", "credentialSet"}. Rows from an older
+        collector have no id or ips: ips is [ip] and the id "ip:<ip>". A replaced switch has ips [] (and is found by
+        its id only)."""
         cached = self.files.get(self.store.path("latest.json"))
         if cached is None:
             return {}, {}
@@ -461,7 +605,8 @@ class NetmonServer(ThreadingHTTPServer):
                 ip = d.get("ip") or ""
                 ips = [i for i in (d.get("ips") if isinstance(d.get("ips"), list) else None) or ([ip] if ip else [])
                        if isinstance(i, str)]
-                row = {"id": d.get("id") or ("ip:" + ip if ip else ""), "ip": ip, "ips": ips, "status": d.get("status")}
+                row = {"id": d.get("id") or ("ip:" + ip if ip else ""), "ip": ip, "ips": ips, "status": d.get("status"),
+                       **{k: d.get(k) or "" for k in ("hostname", "platform", "credentialSet")}}
                 for i in ips:
                     by_ip[i] = row
                 if row["id"]:
@@ -499,6 +644,10 @@ class NetmonServer(ThreadingHTTPServer):
                 tls.close()
             except OSError:
                 pass
+
+    def server_close(self):
+        super().server_close()
+        self.terminals.close_all("restart")
 
     def _spawn_run(self, email):
         self._spawn(["run", "--trigger", "manual", "--by", email], "manual-run.log")
@@ -547,5 +696,9 @@ def serve(cfg, dev_http=False):
             httpd.recording = RecordingPoller(cfg, httpd.cctv.store, publish=httpd.cctv.refresh_and_wait)
             httpd.recording.start()
             log.info("CCTV recording check: every %s min", cc["recording_minutes"])
+    httpd.terminals.start()
     log.info("netmon API listening on %s://%s:%s", "http" if dev_http else "https", srv["host"], srv["port"])
-    httpd.serve_forever()
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
