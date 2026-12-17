@@ -13,9 +13,10 @@ import unittest
 from unittest import mock
 
 import paramiko
+from netmiko.base_connection import SecretsFilter
 from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout
 
-from netmon import terminal
+from netmon import terminal, termlogin
 from netmon.config import validate
 from netmon.store import Store
 from netmon.sx import PasswordExpired
@@ -28,6 +29,7 @@ EPOCH = 1_800_000_000.0
 NOT_OPEN = "This terminal is not open any more."
 FULL = "3 terminals are already open. Close one first."
 NOT_READING = "The switch is not taking input right now."
+OUT_OF_ORDER = "Typing was sent out of order. Reconnect."
 MESSAGES = {
     "user": "Disconnected.",
     "idle": "Closed after 5 minutes without typing.",
@@ -341,11 +343,37 @@ class Typing(Base):
         session.type(1, "a")
         session.type(2, "b")
         self.assertEqual(shell.received(2), b"ab")
-        self.assert_refused(409, "The typing did not arrive in order.", session.type, 4, "x")
+        self.assert_refused(409, OUT_OF_ORDER, session.type, 4, "x")
         session.type(3, "")
         session.type(4, "€\r")
         self.assertEqual(shell.received(4), "€\r".encode())
         self.assertTrue(shell.nothing_more())
+
+    def test_a_number_used_again_for_other_text_is_refused(self):
+        """Two texts under one number: dropping the second silently would lose typing."""
+        session, shell = self.start_open()
+        session.type(1, "a")
+        self.assert_refused(409, OUT_OF_ORDER, session.type, 1, "b")
+        session.type(1, "a")
+        session.type(2, "c")
+        self.assert_refused(409, OUT_OF_ORDER, session.type, 1, "a")  # older than the last: cannot be a retry
+        self.assert_refused(409, OUT_OF_ORDER, session.type, 0, "")
+        shell.channel.window = 2
+        self.assert_refused(409, NOT_READING, session.type, 3, "defg")
+        self.assert_refused(409, OUT_OF_ORDER, session.type, 3, "xyz")
+        shell.channel.window = None
+        session.type(3, "defg")
+        self.assertEqual(shell.received(6), b"acdefg")
+        self.assertTrue(shell.nothing_more())
+
+    def test_typed_text_is_not_kept(self):
+        session, shell = self.start_open()
+        session.type(1, "TYPED-secret")
+        self.assertNotIn("TYPED", repr(vars(session)))
+        shell.channel.window = 0
+        self.assert_refused(409, NOT_READING, session.type, 2, "TYPED-more")
+        session.end("user")
+        self.assertNotIn("TYPED", repr(vars(session)))
 
     def test_the_same_number_in_several_requests_at_once_is_typed_once(self):
         session, shell = self.start_open()
@@ -383,7 +411,7 @@ class Typing(Base):
         shell.channel.window = 3
         self.assert_refused(409, NOT_READING, session.type, 1, "abcdefgh")
         self.assert_refused(409, NOT_READING, session.type, 1, "abcdefgh")
-        self.assert_refused(409, "The typing did not arrive in order.", session.type, 2, "x")
+        self.assert_refused(409, OUT_OF_ORDER, session.type, 2, "x")
         self.assertEqual(shell.received(3), b"abc")
         self.assertTrue(shell.nothing_more(), "nothing goes out later on its own")
         shell.channel.window = 100
@@ -780,6 +808,42 @@ class Endings(Base):
             self.assertEqual(self.until_end(session)[-1]["message"], MESSAGES["restart"])
         self.assert_refused(503, "The campus server is restarting. Try again in a minute.", self.start)
 
+    def closing_elsewhere(self, session, shell, go):
+        """Another thread ends the session; closing its shell waits for `go`."""
+        closing, real_close = threading.Event(), shell.close
+
+        def slow_close():
+            closing.set()
+            go.wait(10)
+            real_close()
+        shell.close = slow_close
+        other = threading.Thread(target=session.end, args=("user",), daemon=True)
+        other.start()
+        self.assertTrue(closing.wait(5))
+        return other
+
+    def test_close_all_waits_for_a_close_in_another_thread(self):
+        session, shell = self.start_open()
+        go = threading.Event()
+        self.closing_elsewhere(session, shell, go)
+        threading.Timer(1, go.set).start()
+        self.manager.close_all("restart")
+        self.assertIn("terminal-close", self.audit()[-1])
+        self.assertIn("reason=user", self.audit()[-1])
+        self.assertEqual(shell.closes, 1)
+
+    def test_close_all_does_not_wait_for_ever(self):
+        sessions, go = [self.start_open() for _ in range(3)], threading.Event()
+        others = [self.closing_elsewhere(session, shell, go) for session, shell in sessions]
+        started = time.monotonic()
+        with mock.patch.object(terminal, "STOP_SECONDS", 0.4):
+            self.manager.close_all("restart")
+        self.assertTrue(0.3 < time.monotonic() - started < 1, "one limit for all sessions together")
+        self.assertEqual(sum("still closing" in line for line in self.api_log), 3)
+        go.set()
+        for other in others:
+            other.join(5)
+
     def test_alive_and_resize_after_the_end_do_nothing(self):
         session, shell = self.start_open()
         session.end("user")
@@ -933,13 +997,71 @@ class RealSsh(Base):
         self.assertEqual(self.until_end(session, 20)[-1]["reason"], "refused")
         self.assert_switch_is_free()
 
+    def serve_login_that_stops(self, at):
+        """An SG/CBS switch that asks for `at` ("User Name:" or "Password:") and then never answers. Returns
+        the Event set when it has asked; its thread ends when it sees the connection end."""
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        asked = threading.Event()
+
+        def serve():
+            client, _ = listener.accept()
+            t = paramiko.Transport(client)
+            t.add_server_key(self.host_key)
+            server = fake.FakeSwitch("inband")
+            try:
+                t.start_server(server=server)
+                chan = t.accept(20)
+                server.event.wait(10)
+                chan.send("\r\n\r\nUser Name:")
+                if at == "Password:":
+                    fake.readline(chan)
+                    chan.send("\r\nPassword:")
+                asked.set()
+                while fake.readline(chan, echo=False) is not None:
+                    pass
+            finally:
+                t.close()
+        self.switch = threading.Thread(target=serve, daemon=True)
+        self.switch.start()
+        self.use_port(listener.getsockname()[1])
+        return asked
+
     def test_ending_during_the_login(self):
+        for at in ("User Name:", "Password:"):
+            with self.subTest(at=at):
+                asked = self.serve_login_that_stops(at)
+                _, session = self.start(platform="cisco_s300")
+                self.assertTrue(asked.wait(10))
+                session.end("browser-gone")
+                self.assertEqual([(e["t"], e.get("state") or e.get("reason")) for e in self.until_end(session)],
+                                 [("state", "connecting"), ("end", "browser-gone")])
+                self.assert_switch_is_free()
+                self.assertEqual(session.events(0), [])
+
+    def test_ending_just_as_the_login_finishes(self):
+        """The shell arrives after the end: it is closed too, with the netmiko filter that holds the password."""
+        def password_filters():
+            return sum(isinstance(f, SecretsFilter) for f in logging.getLogger("netmiko").filters)
+        before, finished, ended = password_filters(), threading.Event(), threading.Event()
         self.serve("inband")
+
+        def login(*args):
+            shell = termlogin.open_shell(*args)
+            finished.set()
+            ended.wait(10)
+            return shell
+        self.manager.open_shell = login
         _, session = self.start(platform="cisco_s300")
-        time.sleep(0.7)
+        self.assertTrue(finished.wait(20))
+        self.assertEqual(password_filters(), before + 1)
         session.end("browser-gone")
-        self.assertEqual(self.until_end(session)[-1]["reason"], "browser-gone")
+        ended.set()
+        self.assertEqual([e["t"] for e in self.until_end(session)], ["state", "end"])
         self.assert_switch_is_free()
+        self.assertEqual(password_filters(), before)
 
     def test_no_answer(self):
         silent = socket.socket()

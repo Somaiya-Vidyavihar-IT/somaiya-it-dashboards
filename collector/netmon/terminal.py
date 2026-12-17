@@ -16,12 +16,13 @@ Locks:
   No thread takes one of these three locks while it holds another.
 
 Why nothing waits for ever: every wait on `_changed` has a time limit or ends when the session ends, and
-check() ends every session sooner or later. A thread that is blocked on the switch is released when the
+check() ends every session sooner or later. close_all() waits for other threads' closings with a time limit. A thread that is blocked on the switch is released when the
 ending closes the TCP connection.
 
 What is typed, what the switch prints and the password are never logged.
 """
 import codecs
+import hashlib
 import logging
 import secrets
 import threading
@@ -40,11 +41,14 @@ UNREAD_SECONDS = 30  # the browser never asked for the output
 CHECK_SECONDS = 5
 KEEP_SECONDS = 60  # an ended session can still be read
 CONNECT_SECONDS = 5  # per IP
-MAX_WAITING = 256 * 1024  # bytes of output in memory; the switch waits after that
+# Bytes of output that a session holds for the browser. After that it stops reading; paramiko then takes up to
+# about 2 MB more (its receive window) before the switch has to wait.
+MAX_WAITING = 256 * 1024
 PIECE = 32 * 1024  # most output in one answer of events()
 CHANNEL_SECONDS = 1.0  # one read or write on the channel
 TYPE_WAIT = 2.0  # most that type() waits for the switch to take the text
 CLOSE_SECONDS = 3.0  # most that closing the SSH session may take before its TCP connection is closed
+STOP_SECONDS = 5.0  # most that close_all() waits for sessions that other threads are closing
 
 MESSAGES = {
     "user": "Disconnected.",
@@ -122,6 +126,7 @@ class Session:
         self.sid, self.email, self.ip, self.user = sid, email, ip, user  # ip: the switch's main IP
         self.ended, self.ended_at = False, None
         self._changed = threading.Condition()
+        self.freed = threading.Event()  # closed, and the terminal-close line is written
         self._started = self._seen = self._typed = self._clock()
         self._expires = expires
         self._attached = self._open = self._warned = False
@@ -132,6 +137,7 @@ class Session:
         # to the switch
         self._size = None  # (cols, rows) still to be sent
         self._seq = 0  # the last typing that the switch took completely
+        self._last = (0, None)  # the newest number in use (_seq or _seq + 1) and the hash of its text
         self._unsent = None  # what is left of number _seq + 1
         self._sending = False  # the writer is trying to send it
 
@@ -179,20 +185,22 @@ class Session:
                 self._changed.wait(left)
 
     def type(self, seq, data):
-        """Send what the user typed. Numbers count up from 1; one that was sent already is ignored. When the
-        switch does not take all of it in time, Refused 409: the same request may be sent again, and then only
-        the part that the switch did not take yet is sent (from the first text given for that number)."""
+        """Send what the user typed. Numbers count up from 1. The last request may be repeated (same number and
+        text): it is not typed twice. When the switch does not take all of it in time, Refused 409: repeat the
+        request, and only the part that the switch did not take yet is sent."""
+        data = data.encode("utf-8", "ignore")  # "ignore": half of a surrogate pair
+        digest = hashlib.sha256(data).digest()  # to recognise a repeat without keeping the text
         with self._changed:
             self._seen = self._clock()
             if self.ended:
                 raise Refused(409, self._message)
             if not self._open:
                 raise Refused(409, "The terminal is still connecting.")
-            if seq > self._seq + 1:
-                raise Refused(409, "The typing did not arrive in order.")
-            if seq == self._seq + 1 and not self._sending:
-                if self._unsent is None:
-                    self._unsent = data.encode("utf-8", "ignore")  # "ignore": half of a surrogate pair
+            if seq == self._seq + 1 and self._last[0] == self._seq:
+                self._last, self._unsent = (seq, digest), data
+            elif (seq, digest) != self._last:
+                raise Refused(409, "Typing was sent out of order. Reconnect.")
+            if seq > self._seq and not self._sending:
                 self._sending = True
                 self._changed.notify_all()
             self._changed.wait_for(lambda: self._seq >= seq or self.ended or not self._sending, TYPE_WAIT)
@@ -215,8 +223,9 @@ class Session:
             self._changed.notify_all()
 
     def end(self, reason):
-        """End the session for a reason in MESSAGES; only the first call counts. On return the switch is
-        free, or a login that was still running is being stopped."""
+        """End the session for a reason in MESSAGES; only the first call counts. When that call returns, the
+        connection to the switch is closed (a login that was still running stops by that) and the line is in
+        the audit log. A later call returns at once, perhaps before that: `freed` tells when it is done."""
         with self._changed:
             freed = self._mark_ended(reason)
         self._free(freed)
@@ -271,6 +280,7 @@ class Session:
             self._manager.audit(line)
         except Exception as exc:
             log.error("could not write to the audit log (%s): %s", exc.__class__.__name__, line)
+        self.freed.set()
 
     # --- the session's own threads ---
 
@@ -471,12 +481,17 @@ class Manager:
                 log.error("terminal limits not checked: %s", exc.__class__.__name__)
 
     def close_all(self, reason):
-        """The server stops: end every session and open no new one."""
+        """The server stops: end every session and open no new one. Also waits, up to STOP_SECONDS, for
+        sessions that other threads are closing, so that their lines reach the audit log."""
         with self._lock:
             self._stopped.set()
             sessions = list(self._sessions.values())
         for session in sessions:
             session.end(reason)
+        deadline = time.monotonic() + STOP_SECONDS
+        for session in sessions:
+            if not session.freed.wait(max(0, deadline - time.monotonic())):
+                log.error("terminal %s: still closing while the server stops", session.sid[:6])
 
     def audit(self, line):
         with self._audit_lock:
