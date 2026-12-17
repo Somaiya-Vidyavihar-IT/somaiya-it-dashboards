@@ -10,7 +10,8 @@ from .clock import drop_keys
 
 HIDDEN = "[hidden]"
 KEEP = re.compile(r"(?:no\s+)?(?:sntp|ntp|clock|passwords|time-range|absolute|periodic)\b|version\b|Building configuration|"
-                  r"Current configuration|config-file-header\s*$|!\s*$", re.I)
+                  r"Current configuration|config-file-header\s*$|!\s*$|"
+                  r"% ?(?:Unrecognized|Invalid|Incomplete|Ambiguous) [\w '^.]*$", re.I)
 CHANGED = re.compile(r"!\s*(?:Last configuration change|NVRAM config last updated) at [\w:. ]+?(?= by |$)", re.I)
 SECRET = re.compile(r"key|md5|\bpassword\b|encrypted|secret|community|[A-Za-z0-9+/=]{20,}|[^\x20-\x7e\t]", re.I)
 SECRET_OUTPUT = re.compile(r"encrypted|secret|community|[A-Za-z0-9+/=]{20,}", re.I)

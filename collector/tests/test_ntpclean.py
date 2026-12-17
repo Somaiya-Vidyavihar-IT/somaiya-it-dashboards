@@ -53,6 +53,12 @@ class CleanConfig(unittest.TestCase):
         self.assertEqual(clean_config("!Contextual Config Diffs:\n+ntp server 10.9.0.26\n-username admin secret 9 $9$abc\n+snmp-server community s3cretRO"),
                          "[hidden]\n+ntp server 10.9.0.26\n-username [hidden]\n+snmp-server [hidden]")
 
+    def test_a_refusal_stays_readable(self):
+        for line in ("% Unrecognized command", "% Invalid input detected at '^' marker.", "% Incomplete command."):
+            with self.subTest(line):
+                self.assertEqual(clean_config(line), line)
+        self.assertEqual(clean_config("% s3cretValue"), "[hidden]")
+
     def test_empty(self):
         self.assertEqual((clean_config(""), clean_config(None)), ("", ""))
 
