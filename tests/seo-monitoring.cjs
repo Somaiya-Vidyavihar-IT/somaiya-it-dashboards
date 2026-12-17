@@ -30,7 +30,11 @@ same(one,G.make(plain,undefined,undefined),'Figures do not change between visits
 for(const k of ['clicks','shown','pos'])assert.ok(one.months[k].length===G.MONTHS&&one.months[k].every(n=>Number.isFinite(n)&&n>=0),k);
 assert.ok(one.score>=0&&one.score<=100&&!one.scoreReal);assert.ok(one.indexed<=one.pages);assert.equal(one.why.reduce((n,x)=>n+x[1],0),one.pages-one.indexed);
 assert.ok(one.problems.filter(p=>p.real).every(p=>plain.b.includes(p.k)),'Only problems really found are marked Real');
-assert.ok(one.problems.filter(p=>!p.real).every(p=>p.ex.length===0),'Made-up problems never name a page');
+assert.ok(one.problems.filter(p=>!p.real).every(p=>p.ex.length===0));
+for(const p of one.problems.filter(p=>!p.real&&!p.site)){const list=G.pages(plain,p);same(list,G.pages(plain,p),'Page lists do not change');
+ assert.equal(list.length,Math.min(p.n,G.LIST_MAX),'Every affected page is listed: '+p.k);assert.equal(new Set(list.map(x=>x.u)).size,list.length,'No page twice: '+p.k);
+ assert.ok(list.every(x=>x.u.startsWith('/')),'Made-up addresses are paths, so they cannot be links');
+ if(['p_dup','p_duptitle'].includes(p.k)){const g={};for(const x of list)g[x.g]=(g[x.g]||0)+1;assert.ok(list.length<2||Object.values(g).every(n=>n>1),'A shared title is on at least two pages');}}
 const real=G.make(plain,{score:71,checked:50,problems:[{k:'missing',n:3,site:false,ex:[]}]},undefined);
 same(real.problems.filter(p=>p.real).map(p=>[p.k,p.n]),[['missing',3]],'Real problems are kept exactly');assert.equal(real.score,71);assert.ok(real.scoreReal);
 for(const list of [one.devices,one.countries])assert.ok(Math.abs(list.reduce((n,x)=>n+x[1],0)-1)<1e-9&&list.every(x=>x[1]>=0),'Shares add up to the whole');

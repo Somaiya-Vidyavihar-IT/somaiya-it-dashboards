@@ -42,6 +42,7 @@ footer{margin-top:48px;border-top:1px solid var(--line);padding-top:16px;font-si
 @media(prefers-reduced-motion:no-preference){nav a,.btn{transition:background-color .15s}}
 .acct{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}.acct .btn{font-size:14px;padding:8px 14px}.btn.primary{background:var(--red);border-color:var(--red);color:#fff}.btn:disabled{opacity:.55;cursor:default}
 .facts.six{grid-template-columns:repeat(6,minmax(0,1fr))}.facts.six b{font-size:22px}a.btn{display:inline-flex;align-items:center;text-decoration:none}.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.pages{margin-top:10px}.pages table{max-width:1000px}.pages td,.pages th{padding:8px 12px}.grp td{background:#faf8f9}
 .mini{display:grid;gap:4px}.mini>div{display:grid;grid-template-columns:minmax(0,11.5rem) minmax(0,1fr) 3rem;gap:12px;align-items:center;padding:7px 0}#s-track td:first-child,#c-mail td:first-child{font-weight:bold}
 .seg{display:inline-flex;border:1px solid #c9c3c5;border-radius:6px;overflow:hidden;background:#fff}.seg button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;padding:10px 14px;font-size:14px;font-weight:bold;color:var(--mute)}.seg button+button{border-left:1px solid #e3dfe0}.seg button[aria-pressed=true]{background:var(--soft);color:var(--red)}.seg button:focus-visible{outline:3px solid #ed1c24;outline-offset:-3px}
 @media(max-width:1000px){.facts.six{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.facts.six{grid-template-columns:repeat(2,minmax(0,1fr))}.facts b,.facts.six b{font-size:20px}}
@@ -175,7 +176,16 @@ function make(site,deep,sheet){
  const tracked=[...top.slice(1,4).map(x=>[x[0],x[2]]),...win.slice(0,4).map(x=>[x[0],x[2]])].filter((x,i,a)=>a.findIndex(y=>y[0]===x[0])===i).slice(0,6).map(([q,now])=>{const was=Math.max(1,Math.round((now+between(-3,4))*10)/10);return [q,now,Math.round((was-now)*10)/10,Math.max(1,Math.round((Math.min(now,was)-between(0,1.5))*10)/10)]});
  return {h:site.h,access,areas,devices,countries,tracked,phone,clicks:access?clicks:null,chg:access?chg:null,pos:access?pos:null,shown:access?shown:null,months:{clicks:clicksM,shown:shownM,pos:posM},top,win,pages,pageRows:paths.map((p,i)=>[p,Math.max(1,tidy(clicks*[.42,.14,.09,.07,.05,.03][i]*between(.85,1.15))),Math.round(between(2,12)*10)/10]),problems,score,scoreReal:!!deep,indexed,why:[['Read by Google but not added',a],['Copy of another page',b],['Page not found',out-a-b]].filter(x=>x[1]>0),speed:whole(28,86),weeks};
 }
-return Object.freeze({make,MONTHS});
+const GROUPED=new Set(['p_dup','p_duptitle','p_dupdesc']),LIST_MAX=100;
+function pages(site,p){
+ const r=seeded(site.h+p.k),whole=(a,b)=>Math.round(a+r()*(b-a)),kinds=[['/en/programme/course-','Programme details'],['/en/view-announcement/','Announcements'],['/en/view-event/','Events'],['/en/department/unit-','Department'],['/en/gallery/album-','Gallery'],['/en/notices?cat_id=','Notices'],['/en/facility/','Facilities'],['/en/news/','News']];
+ const next=kinds.map(()=>whole(1,40)),one=i=>{next[i]+=whole(1,6);return kinds[i][0]+next[i]+(kinds[i][0].includes('?')?'':'/')},total=Math.min(p.n,LIST_MAX),list=[];
+ const note={missing:()=>`Linked from ${whole(1,9)} pages, e.g. ${one(whole(0,4))}`,p_desc:()=>'Title: '+kinds[whole(0,7)][1],p_alt:()=>{const n=whole(4,40);return `${whole(1,n)} of ${n} images`},p_longtitle:()=>whole(61,140)+' characters',p_longdesc:()=>whole(161,260)+' characters',p_slow:()=>(whole(31,78)/10).toFixed(1)+' seconds',p_orphan:()=>'Only found in the sitemap',p_deep:()=>whole(4,7)+' clicks from the home page',p_anchor:()=>`${whole(1,8)} links such as “click here”`,p_thin:()=>whole(12,140)+' words',p_assets:()=>`Missing file: /assets/img/banner-${whole(1,30)}.jpg`,p_schema:()=>['Suggested: course','Suggested: event','Suggested: organisation'][whole(0,2)],p_multih1:()=>whole(2,5)+' main headings'}[p.k];
+ if(GROUPED.has(p.k))while(list.length<total){const i=whole(0,7),left=total-list.length,size=left<4?left:Math.min(left-2,whole(2,5)),g=kinds[i][1]+(list.length?' '+(list.length+1):'');for(let n=0;n<size;n++)list.push({u:one(i),d:'',g})}
+ else while(list.length<total)list.push({u:one(whole(0,7)),d:note?note():'',g:''});
+ return list;
+}
+return Object.freeze({make,pages,MONTHS,LIST_MAX});
 })();
 </script>
 <script>{
@@ -252,7 +262,7 @@ let lev='';
 const grouped=()=>{const g={};for(const s of SITES)for(const p of M[s.h].problems)(g[p.k]??={k:p.k,n:0,sites:[]},g[p.k].n+=p.n,g[p.k].sites.push([s.h,p]));return Object.values(g).sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.sites.length-a.sites.length||b.n-a.n)};
 function problems(){
  $$('#levels button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===lev));
- $('#plist').innerHTML=grouped().filter(g=>!lev||C[g.k][0]===lev).map(g=>{const whole=g.sites.every(x=>x[1].site);return `<details><summary>${chip(C[g.k][0])}<span>${C[g.k][1]}${g.sites.every(x=>x[1].real)?REAL:''}</span><b>${plural(g.sites.length,'site')}${whole?'':', '+plural(g.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[g.k][2]}</p><ul class="cols">${g.sites.sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).map(([h,p])=>`<li>${link(h)}${p.site?'':': '+nf(p.n)}</li>`).join('')}</ul></div></details>`}).join('');
+ $('#plist').innerHTML=grouped().filter(g=>!lev||C[g.k][0]===lev).map(g=>{const whole=g.sites.every(x=>x[1].site);return `<details data-k="${g.k}"><summary>${chip(C[g.k][0])}<span>${C[g.k][1]}${g.sites.every(x=>x[1].real)?REAL:''}</span><b>${plural(g.sites.length,'site')}${whole?'':', '+plural(g.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[g.k][2]}</p><ul class="cols">${g.sites.sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).map(([h,p])=>`<li>${link(h)}${p.site?'':': '+nf(p.n)}</li>`).join('')}</ul></div></details>`}).join('');
 }
 $('#levels').addEventListener('click',e=>{const b=e.target.closest('button');if(b){lev=b.dataset.l;problems()}});
 
@@ -275,6 +285,23 @@ new ResizeObserver(()=>draw()).observe($('#chart'));
 $$('[data-m]').forEach(b=>b.addEventListener('click',()=>{metric=b.dataset.m;$$('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
 const grid=(heads,rows)=>`<thead><tr>${heads.map((h,i)=>`<th${i?' class="num"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>i?`<td class="num" data-l="${heads[i]}">${c}</td>`:`<td class="first">${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
 const short=u=>u.replace(/^https:\/\/[^/]+/,'')||'/';
+// Pages with a problem: real ones link to the page; made-up ones are plain text and say so.
+let wanted='';
+function pagesOf(s,p){
+ if(p.site)return [];
+ if(!p.real)return SeoSample.pages(s,p);
+ return p.ex.map(e=>{const m=/^“(.*)” on \d+ pages$/.exec(e.d);return m?{u:e.u,d:'',g:m[1]}:{u:e.u,d:e.d,g:''}});
+}
+function fill(d,all){
+ const box=d.querySelector('.pages'),p=cur&&M[cur.h].problems.find(x=>x.k===d.dataset.k);if(!box||!p||box.dataset.all||(box.innerHTML&&!all))return;
+ const list=pagesOf(cur,p),size={},show=all?list:list.slice(0,10);for(const x of list)if(x.g)size[x.g]=(size[x.g]||0)+1;if(all)box.dataset.all='1';
+ const detail=list.some(x=>x.d);let g='';
+ box.innerHTML=(p.real?'':'<p class="mute" style="margin:0 0 6px"><span class="chip sample">Sample</span> These addresses are made up to show the layout.</p>')+`<table class="stack"><thead><tr><th>Page</th>${detail?'<th>Detail</th>':''}</tr></thead><tbody>${show.map(x=>{const head=x.g&&x.g!==g?`<tr class="grp"><td class="first" colspan="2"><b>${esc(x.g)}</b> on ${plural(size[x.g],'page')}</td></tr>`:'';g=x.g;return head+`<tr><td class="first">${p.real?`<a href="${esc(x.u)}" target="_blank" rel="noopener">${esc(short(x.u))}</a>`:esc(x.u)}</td>${detail?`<td data-l="Detail">${esc(x.d)}</td>`:''}</tr>`}).join('')}</tbody></table>`
+  +(show.length<list.length?`<p style="margin:10px 0 0"><button class="btn" type="button" data-all>Show all ${list.length} pages</button></p>`:'')+(p.n>list.length&&show.length===list.length?`<p class="mute" style="margin:10px 0 0">The first ${list.length} of ${nf(p.n)} pages.</p>`:'');
+}
+$('#s-prob').addEventListener('toggle',e=>{if(e.target.open)fill(e.target)},true);
+$('#s-prob').addEventListener('click',e=>{if(e.target.closest('[data-all]'))fill(e.target.closest('details'),true)});
+$('#plist').addEventListener('click',e=>{const a=e.target.closest('li a');if(a)wanted=a.closest('details').dataset.k});
 function site(s){
  cur=s;const m=M[s.h],none='<b>None</b>';$('#s-h').textContent=s.h;$('#s-t').textContent=s.t||'No title on the home page';$('#pick').value=id(s.h);$('#s-open').href='https://'+s.h+'/';
  $('#s-facts').innerHTML=[[m.access?nf(m.clicks):'No access','clicks, 28 days'+(m.access?` (${chg(m.chg)})`:'')],[m.access?nf(m.shown):'No access','times shown on Google'],[m.access?m.pos.toFixed(1):'No access','average position'],[m.score+' / 100','health score'+(m.scoreReal?REAL:'')],[`${nf(m.indexed)} of ${nf(m.pages)}`,'pages found in Google'],[m.speed+' / 100','mobile speed, home page']].map(([b,t])=>`<div><b>${b}</b><span>${t}</span></div>`).join('');
@@ -282,7 +309,9 @@ function site(s){
  $('#s-top').innerHTML=grid(['Search','Clicks','Change','Position'],m.top.map(r=>[esc(r[0]),nf(r[1]),chg(r[3]),r[2].toFixed(1)]));
  $('#s-win').innerHTML=grid(['Search','Times shown','Position'],m.win.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)]));
  $('#s-pages').innerHTML=m.access?grid(['Page','Clicks','Position'],m.pageRows.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)])):'<tbody><tr><td class="mute">Needs Google access.</td></tr></tbody>';
- $('#s-prob').innerHTML=m.problems.slice().sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.site-a.site||b.n-a.n).map(p=>`<details><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}${p.real?REAL:''}</span><b>${p.site?'Whole site':plural(p.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[p.k][2]}</p>${p.ex.length?`<ul>${p.ex.map(e=>`<li><a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(short(e.u))}</a>${e.d?`<span class="sub">${esc(e.d)}</span>`:''}</li>`).join('')}</ul>${p.n>p.ex.length?`<p class="mute" style="margin:8px 0 0">Showing ${p.ex.length} of ${nf(p.n)}. The finished dashboard lists up to 100.</p>`:''}`:p.site?'':'<p class="mute" style="margin:0">The affected pages are listed here, with links. See KJSCE for a real example.</p>'}</div></details>`).join('');
+ const order=m.problems.slice().sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.site-a.site||b.n-a.n);
+ $('#s-prob').innerHTML=order.map(p=>`<details data-k="${p.k}"><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}${p.real?REAL:''}</span><b>${p.site?'Whole site':plural(p.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[p.k][2]}</p>${p.site?'':'<div class="pages"></div>'}</div></details>`).join('');
+ if(wanted){const d=$(`#s-prob details[data-k="${wanted}"]`);wanted='';if(d){d.open=true;fill(d);setTimeout(()=>d.scrollIntoView({block:'center'}),0)}}
  $('#s-index').innerHTML=`Google has <b>${nf(m.indexed)}</b> of <b>${nf(m.pages)}</b> pages${m.indexed<m.pages?'. Why the others are missing:':'.'}`;$('#s-why').innerHTML=`<tbody>${m.why.map(([t,n])=>`<tr><td>${t}</td><td class="num">${nf(n)}</td></tr>`).join('')}</tbody>`;
  const bars=(a,f)=>a.map(([t,v])=>`<div><span>${t}</span><span class="track"><i style="width:${f===100?v*100:v}%"></i></span><b class="num">${f===100?Math.round(v*100)+'%':v}</b></div>`).join('');
  $('#s-area').innerHTML=bars(m.areas,1);$('#s-dev').innerHTML=bars(m.devices,100);$('#s-cty').innerHTML=bars(m.countries,100);$('#s-who').hidden=$('#s-track-box').hidden=!m.access;
@@ -291,7 +320,7 @@ function site(s){
  $('#s-cwv').innerHTML=`<tbody>${[['Main content appears',m.phone[0].toFixed(1)+' seconds',rate(m.phone[0],2.5,4)],['Responds to a tap',m.phone[1]+' ms',rate(m.phone[1],200,500)],['Layout stays still',m.phone[2].toFixed(2),rate(m.phone[2],.1,.25)]].map(([a,b,c])=>`<tr><td>${a}</td><td class="num">${b}</td><td class="num">${c}</td></tr>`).join('')}</tbody>`;
  $('#s-weeks').innerHTML=`<thead><tr><th>Week ending</th><th class="num">Found</th><th class="num">Fixed</th></tr></thead><tbody>${m.weeks.map((w,i)=>`<tr><td>${day((7-i)*7)}</td><td class="num">${w.found}</td><td class="num">${w.fixed}</td></tr>`).reverse().join('')}</tbody>`;
 }
-$('#print').addEventListener('click',()=>{$$('#s-prob details').forEach(d=>{d.open=true});print()});
+$('#print').addEventListener('click',()=>{$$('#s-prob details').forEach(d=>{d.open=true;fill(d)});print()});
 
 /* Connection */
 function connection(){
@@ -306,8 +335,8 @@ function connection(){
 const cell=v=>{let s=String(v??'');if(/^\s*[=+@-]|^[\t\r]/.test(s)&&!/^-?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
 function save(name,rows){const u=URL.createObjectURL(new Blob(['﻿'+[['SAMPLE DATA from the SEO Monitoring prototype. Do not use for reporting.'],...rows].map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'})),a=document.createElement('a');a.href=u;a.download=`seo-prototype-sample-${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 $('#csv-sites').addEventListener('click',()=>save('websites',[['Website','Title','Group','Clicks 28 days','Change %','Position','Score','Errors','Warnings'],...listed().map(s=>{const m=M[s.h];return [s.h,s.t,s.g,m.clicks??'No access',m.chg,m.pos,m.score,level(m,'Error'),level(m,'Warning')]})]));
-const lines=h=>M[h].problems.flatMap(p=>(p.ex.length?p.ex:[{u:'',d:''}]).map(e=>[h,C[p.k][0],C[p.k][1],p.site?'Whole site':p.n,e.u,e.d,C[p.k][2],p.real?'Real':'Sample'])),PH=['Website','Level','Problem','Pages','Example page','Detail','How to fix','Source'];
-$('#csv-site').addEventListener('click',()=>save('problems-'+cur.h,[PH,...lines(cur.h)]));$('#csv-problems').addEventListener('click',()=>save('problems',[PH,...SITES.flatMap(s=>lines(s.h)).filter(r=>!lev||r[1]===lev)]));
+const lines=(h,list)=>M[h].problems.flatMap(p=>{const x=list?pagesOf(byId[id(h)],p):[];return (x.length?x:[{u:'',d:'',g:''}]).map(e=>[h,C[p.k][0],C[p.k][1],p.site?'Whole site':p.n,e.u,e.d||e.g,C[p.k][2],p.real?'Real':'Sample'])}),PH=['Website','Level','Problem','Pages affected','Page','Detail','How to fix','Source'];
+$('#csv-site').addEventListener('click',()=>save('problems-'+cur.h,[PH,...lines(cur.h,true)]));$('#csv-problems').addEventListener('click',()=>save('problems',[PH,...SITES.flatMap(s=>lines(s.h)).filter(r=>!lev||r[1]===lev)]));
 
 /* Proposal: every word comes from the Sheet */
 const tip=e=>{const a=e.target.closest('a');if(a)$('#tip').textContent=a.getAttribute('aria-label')};$('#grid').addEventListener('pointerover',tip);$('#grid').addEventListener('focusin',tip);
