@@ -62,6 +62,21 @@ class CheckOne(unittest.TestCase):
         self.assertNotIn("show running-config", conn.sent)
         self.assertEqual(conn.closed, 1)
 
+    def test_a_lower_privilege_level_is_no_admin_rights(self):
+        row = self.check(FakeConn(answers={"show privilege": "Current privilege level is 5"}))
+        self.assertEqual((row["result"], row["detail"]), ("No admin rights", "The saved login has privilege level 5, not 15"))
+        row = self.check(FakeConn(answers={"show privilege": "Current privilege level is 15"}))
+        self.assertEqual((row["result"], row["detail"]), ("OK so far", ""))
+
+    def test_a_privilege_level_that_is_not_shown_is_mentioned(self):
+        row = self.check(FakeConn())
+        self.assertEqual((row["result"], row["detail"]), ("OK so far", "The switch does not show the privilege level"))
+
+    def test_sntp_configuration_sample_hides_keys_in_any_layout(self):
+        row = self.check(FakeConn(answers={"show sntp configuration": "Key ID   Key\n1    John123\nServer : 10.9.0.25"}), samples=True)
+        self.assertNotIn("John123", repr(row))
+        self.assertIn("Server : 10.9.0.25", row["samples"]["show sntp configuration"])
+
     def test_expired_password(self):
         self.assertEqual(self.check(FakeConn(expired=True))["result"], "Password expired")
         self.assertEqual(self.check(PasswordExpired("the switch asks to change it"))["result"], "Password expired")
@@ -267,6 +282,31 @@ class Run(unittest.TestCase):
         self.assertIn("Stopped. The report has only the switches read so far.", self.lines)
         self.assertGreaterEqual(len(self.sheet()), 2)
         self.assertFalse(self.store.running("ntp.lock"))
+
+    def test_ctrl_c_also_keeps_the_switches_being_read_at_that_moment(self):
+        import time
+
+        def slow(device, *rest, **kw):
+            if device["ip"] == "10.0.0.2":
+                time.sleep(1)
+            return self.check(device, *rest, **kw)
+
+        def out(line):
+            self.lines.append(line)
+            if line.startswith("1/2"):
+                raise KeyboardInterrupt
+        self.store.write({"devices": self.devices}, "latest.json")
+        with mock.patch.object(ntpset, "check_one", side_effect=slow), \
+                mock.patch("netmon.creds.switch_sets", return_value=[("set2", "u2", "p")]):
+            ntpset.run(self.cfg, every=True, out=out)
+        self.assertEqual([r[2] for r in self.sheet()[1:]], ["10.0.0.1", "10.0.0.2"])
+
+    def test_two_runs_in_the_same_minute_keep_both_reports(self):
+        with mock.patch.object(ntpset, "stamp", return_value="20261217-1700"):
+            self.run_it(samples=True, every=True)
+            self.run_it(samples=True, every=True)
+        self.assertEqual(sorted(os.listdir(self.store.path("ntp"))),
+                         ["check-20261217-1700-2.xlsx", "check-20261217-1700.xlsx", "samples-20261217-1700", "samples-20261217-1700-2"])
 
     def test_samples_files(self):
         self.assertEqual(self.run_it(every=True, samples=True), 0)

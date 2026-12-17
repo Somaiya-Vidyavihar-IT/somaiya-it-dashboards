@@ -5,11 +5,12 @@ the fixed commands below: show commands, and ping to the NTP servers in the conf
 """
 import logging
 import os
+import re
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from . import clock, creds, devices
-from .ntpclean import clean_config, clean_output
+from .ntpclean import clean_config, clean_output, clean_sntp
 from .ntpselect import select, switch_type
 from .reports import NTP_TEXT, safe_cell
 from .store import Store, stamp
@@ -27,6 +28,8 @@ SAMPLE_COMMANDS = {
 }
 CONFIGURATIONS = {"show running-config", "show startup-config",
                   "show archive config differences nvram:startup-config system:running-config"}
+CLEANERS = {**{c: clean_config for c in CONFIGURATIONS}, "show sntp configuration": clean_sntp}
+LEVEL_RE = re.compile(r"privilege level is (\d+)", re.I)
 SHOWS = {c for cmds in SAMPLE_COMMANDS.values() for c in cmds} | {c for p in SAMPLE_COMMANDS for _, c in clock.COMMANDS[p]}
 for _cmd in SHOWS:
     assert _cmd.startswith("show "), f"non read-only command in ntpset: {_cmd}"
@@ -86,6 +89,9 @@ def _read(conn, platform, cfg, samples, row, done):
         return done("No admin rights", "The login works but does not reach the # prompt")
     servers, timeout = cfg["ntp"]["servers"], cfg["collector"]["command_timeout"]
     session = ReadOnly(conn, servers)
+    level = LEVEL_RE.search(session.send_command("show privilege", read_timeout=timeout) or "")
+    if level and level.group(1) != "15":  # a Catalyst shows # from level 2 on
+        return done("No admin rights", f"The saved login has privilege level {level.group(1)}, not 15")
     rec = {"warnings": [], "commands": []}
     devices.read_clock_ntp(session, rec, platform, timeout)
     row["clock"] = rec["clock"]
@@ -98,8 +104,8 @@ def _read(conn, platform, cfg, samples, row, done):
             text = session.send_command(command, read_timeout=timeout)
         except Exception as exc:  # a switch that stopped answering is not asked again
             return done("OK so far", f"Samples stopped at {command}: {devices._short_error(exc)}")
-        row["samples"][command] = (clean_config if command in CONFIGURATIONS else clean_output)(text)
-    return done("OK so far")
+        row["samples"][command] = CLEANERS.get(command, clean_output)(text)
+    return done("OK so far", "" if level else "The switch does not show the privilege level")
 
 
 WORKERS = 5
@@ -157,35 +163,42 @@ def _row_head(device):
 def _check_all(chosen, logins, cfg, samples, out):
     """(rows in the order of chosen, stopped by Ctrl+C)"""
     import netmiko.exceptions  # noqa: F401  (a first import inside several threads at once can deadlock)
-    done, stopped = {}, False
+    done, stopped, jobs = {}, False, {}
+
+    def collect(finished):
+        for job in sorted(finished, key=jobs.get):
+            device = chosen[jobs[job]]
+            try:
+                row = job.result()
+            except Exception as exc:
+                row = {"result": "Could not read", "detail": devices._short_error(exc), "clock": None}
+            done[jobs[job]] = row = {**_row_head(device), **row}
+            out(f"{len(done)}/{len(chosen)} {row['hostname'] or row['ip']} ({row['ip']}): {row['result']}"
+                + (f". {row['detail']}" if row["detail"] else ""))
     pool = ThreadPoolExecutor(WORKERS)
     try:
-        jobs = {pool.submit(check_one, d, logins.get(d.get("credentialSet")), cfg, samples): n for n, d in enumerate(chosen)}
+        jobs.update({pool.submit(check_one, d, logins.get(d.get("credentialSet")), cfg, samples): n for n, d in enumerate(chosen)})
         waiting = set(jobs)
         while waiting:
             # With a timeout: on Windows, Ctrl+C is not noticed while a thread waits without one.
             finished, waiting = wait(waiting, timeout=0.5, return_when=FIRST_COMPLETED)
-            for job in sorted(finished, key=jobs.get):
-                device = chosen[jobs[job]]
-                try:
-                    row = job.result()
-                except Exception as exc:
-                    row = {"result": "Could not read", "detail": devices._short_error(exc), "clock": None}
-                done[jobs[job]] = row = {**_row_head(device), **row}
-                out(f"{len(done)}/{len(chosen)} {row['hostname'] or row['ip']} ({row['ip']}): {row['result']}"
-                    + (f". {row['detail']}" if row["detail"] else ""))
+            collect(finished)
     except KeyboardInterrupt:
         stopped = True
         out("Stopping: waiting for the switches being read now.")
     finally:
         pool.shutdown(cancel_futures=True)
+    if stopped:
+        collect(job for job, n in jobs.items() if n not in done and not job.cancelled())
     return [done[n] for n in sorted(done)], stopped
 
 
 def _finish(store, rows, samples, stopped, out):
     folder, when = store.path("ntp"), stamp()
     os.makedirs(folder, exist_ok=True)
-    report = os.path.join(folder, f"check-{when}.xlsx")
+    report, again = os.path.join(folder, f"check-{when}.xlsx"), 2
+    while os.path.exists(report):  # a second run in the same minute
+        report, again = os.path.join(folder, f"check-{when}-{again}.xlsx"), again + 1
     _write_report(rows, report)
     counts = Counter(r["result"] for r in rows)
     checked = len(rows) - counts["Not in scope"]
@@ -197,7 +210,7 @@ def _finish(store, rows, samples, stopped, out):
         out(f"  {result}: {count}")
     out(f"Report: {report}")
     if samples:
-        target = os.path.join(folder, f"samples-{when}")
+        target = os.path.join(folder, os.path.basename(report)[:-5].replace("check-", "samples-", 1))
         os.makedirs(target, exist_ok=True)
         for row in rows:
             if row["samples"]:
