@@ -30,7 +30,7 @@ TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
 # 2: POST /api/v1/refresh (single-switch refresh); 3: /api/v1/cctv/* (CCTV dashboard);
 # 4: POST /api/v1/forget (Remove a Down or SSH-failed switch). GET /api/v1/uplinks came in the same release (no bump:
 # the page treats a 404 from it as "no data yet").
-API_VERSION = 4
+API_VERSION = 5
 
 WLC_BUSY = "The hourly WLC read is updating the dashboard data. Try again in a few seconds."
 
@@ -66,6 +66,12 @@ class Verifier:
         self.fetch, self.clock = fetch, clock
         self.cache, self.lock = {}, threading.Lock()
 
+    def expires_at(self, token):
+        """When this sign-in ends (epoch seconds), as Google reported it to check(); 0.0 when unknown."""
+        with self.lock:
+            hit = self.cache.get(hashlib.sha256(token.encode()).hexdigest())
+        return hit[2] if hit else 0.0
+
     def check(self, token, team=None, refusal=NETWORK_REFUSAL):
         """Return (http status, email, message). team: the allowlist to apply (default: the network team)."""
         if not token or len(token) > 4096:
@@ -98,7 +104,7 @@ class Verifier:
             with self.lock:
                 if len(self.cache) > 1000:
                     self.cache = {k: v for k, v in self.cache.items() if v[1] > now}
-                self.cache[key] = (email, now + min(self.CACHE_SECONDS, ttl))
+                self.cache[key] = (email, now + min(self.CACHE_SECONDS, ttl), now + ttl)
         if email.rsplit("@", 1)[-1] not in self.domains:
             return 403, email, "This account's domain is not allowed."
         if email not in (self.team if team is None else set(team)):
@@ -214,7 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         store = self.server.store
         if path == "/api/v1/me":
-            return self._send(200, {"email": email, "canRun": True, "apiVersion": API_VERSION})
+            return self._send(200, {"email": email, "canRun": True, "apiVersion": API_VERSION,
+                                    "canTerminal": email in self.server.cfg["terminal"]["users"]})
         if path == "/api/v1/status":
             reach = store.read("reachability.json", default={}) or {}
             # The hourly WLC read holds refresh.lock for its few-second rebuild: not a switch refresh.

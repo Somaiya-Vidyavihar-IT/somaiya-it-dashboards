@@ -165,7 +165,8 @@ def validate(raw):
     cctv = validate_cctv(raw.get("cctv", {}))
     ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
     return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver,
-            "ntp": validate_ntp(raw.get("ntp", {}))}
+            "ntp": validate_ntp(raw.get("ntp", {})),
+            "terminal": validate_terminal(raw.get("terminal", {}), srv["network_team"])}
 
 
 HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -217,6 +218,18 @@ def validate_ntp(raw):
     except ValueError as exc:
         raise ConfigError(f"ntp.servers must list IPv4 addresses, the main server first: {exc}")
     return ntp
+
+
+def validate_terminal(raw, team):
+    """[terminal]: the people who may open the live switch terminal. Each must already be on the network team."""
+    users = (raw or {}).get("users", [])
+    if not isinstance(users, list) or not all(isinstance(u, str) for u in users):
+        raise ConfigError('terminal.users must be a list of email addresses, e.g. ["<NAME>@somaiya.edu"]')
+    users = sorted({u.strip().lower() for u in users if u.strip()})
+    outside = [u for u in users if u not in team]
+    if outside:
+        raise ConfigError(f"terminal.users must also be in server.network_team: {', '.join(outside)}")
+    return {"users": users}
 
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

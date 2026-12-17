@@ -36,6 +36,17 @@ class VerifierRules(unittest.TestCase):
         self.assertEqual(v.check("tok")[0], 200)
         self.assertEqual(len(calls), 1, "second check served from cache")
 
+    def test_expires_at_is_the_real_expiry_not_the_cache_limit(self):
+        now = [1000.0]
+        v = Verifier(CLIENT, ["somaiya.edu"], ["net@somaiya.edu"], fetch=lambda t: info(), clock=lambda: now[0])
+        self.assertEqual(v.expires_at("tok"), 0.0)
+        self.assertEqual(v.check("tok")[0], 200)
+        self.assertEqual(v.expires_at("tok"), 4000)
+        self.assertEqual(v.expires_at("other"), 0.0)
+        now[0] = 1100.0
+        self.assertEqual(v.check("tok")[0], 200)
+        self.assertEqual(v.expires_at("tok"), 4000)
+
     def test_rejections(self):
         cases = [(None, 401), (info(aud="other.apps.googleusercontent.com"), 401), (info(verified="false"), 401),
                  (info(expires=0), 401), (info(email="x@gmail.com"), 403), (info(email="other@somaiya.edu"), 403),
@@ -93,7 +104,7 @@ class ApiEndToEnd(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/v1/snapshot", "outsider")[0].status, 403)
         resp, body = self.req("GET", "/api/v1/me", "good")
         self.assertEqual(resp.status, 200)
-        self.assertEqual(json.loads(body), {"email": "net@somaiya.edu", "canRun": True, "apiVersion": 4})
+        self.assertEqual(json.loads(body), {"email": "net@somaiya.edu", "canRun": True, "canTerminal": False, "apiVersion": 5})
         self.assertEqual(resp.getheader("Access-Control-Allow-Origin"), ORIGIN)
         self.assertEqual(resp.getheader("Cache-Control"), "no-store")
 

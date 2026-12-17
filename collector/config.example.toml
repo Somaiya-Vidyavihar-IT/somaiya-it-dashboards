@@ -157,3 +157,7 @@ zero_checks = 3
 [ntp]
 servers = []                              # the campus NTP servers, main first, e.g. ["<NTP_SERVER_1>", "<NTP_SERVER_2>"]
 wait_institutes = []                      # institutes to leave alone for now, spelled as in [[subnets]]
+
+# Live switch terminal: the people who may open it. Each must also be in server.network_team.
+[terminal]
+users = []                                # e.g. ["<NAME>@somaiya.edu"]
