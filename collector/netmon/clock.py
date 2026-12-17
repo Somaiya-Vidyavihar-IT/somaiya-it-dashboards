@@ -2,7 +2,8 @@
 
 The rule that matters: "not-configured" is a work list for the network team, so it is only said when
 every needed command was answered, its output was recognised and it lists no server. A refused command,
-a timeout or an unfamiliar layout is "unknown" (the page says "Could not read").
+a timeout or an unfamiliar layout is "unknown" (the page says "Could not read"). "default-only" belongs
+to the same work list: the switch has only the internet servers it was shipped with, and reaches none.
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -18,6 +19,9 @@ for _cmds in COMMANDS.values():
     for _, _cmd in _cmds:
         assert _cmd.startswith("show "), f"non read-only command in clock.COMMANDS: {_cmd}"
 
+# The servers SG / CBS / C1300 switches come with. Seen live 2026-12-17: the same set on 207 switches, all down.
+DEFAULT_SERVER_RE = re.compile(r"^(?:pool\.ntp\.org|time-pnp\.cisco\.com|time-[a-z]\.timefreq\.bldrdoc\.gov)$", re.I)
+ZONE_FIT_SECONDS = 600  # a zone label is overruled only when another zone puts the clock this close to right
 CAMPUS_OFFSET_MIN = 330  # IST: used when the switch prints no UTC offset and no known zone name
 ZONES = {"IST": 330, "UTC": 0, "GMT": 0, "Z": 0}
 MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), start=1)}
@@ -88,9 +92,18 @@ def read_clock(text, at):
         offset = ZONES.get(name.upper())
     assumed = offset is None
     offset = CAMPUS_OFFSET_MIN if assumed else offset
-    switch_utc = local.replace(tzinfo=timezone.utc) - timedelta(minutes=offset)
+
+    def difference(minutes):
+        return round((local.replace(tzinfo=timezone.utc) - timedelta(minutes=minutes) - at).total_seconds())
+    # A label without a UTC offset can be wrong ("GMT" beside IST time, "J" beside UTC time). When the clock is
+    # right in the other of the two zones used here, that is the zone it runs on.
+    if not printed and abs(difference(offset)) > ZONE_FIT_SECONDS:
+        for other in (CAMPUS_OFFSET_MIN, 0):
+            if abs(difference(other)) <= ZONE_FIT_SECONDS:
+                offset, assumed = other, False
+                break
     out.update(time=local.isoformat(), zone=name, utcOffsetMin=None if assumed else offset, zoneAssumed=assumed,
-               offsetSec=round((switch_utc - at).total_seconds()))
+               offsetSec=difference(offset))
     return out
 
 
@@ -186,6 +199,10 @@ NTP_READERS = {"cisco_s300": lambda a: sntp_sx(a.get("status"), a.get("servers")
 def build_record(platform, answers, at, problem=""):
     """rec["clock"]. answers: key -> text, or None when refused/failed; problem: why, in plain words."""
     rec = {"readAt": at.strftime("%Y-%m-%dT%H:%M:%SZ"), **read_clock(answers.get("clock"), at), **NTP_READERS[platform](answers)}
+    for s in rec["servers"]:
+        s["default"] = bool(DEFAULT_SERVER_RE.match(s["host"]))
+    if rec["ntp"] == "not-synced" and all(s["default"] for s in rec["servers"]):
+        rec["ntp"] = "default-only"
     if rec["ntp"] == "unknown" and not rec["detail"]:
         rec["detail"] = problem or "The switch's answer was not recognised"
     return rec

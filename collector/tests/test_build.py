@@ -99,13 +99,15 @@ class BuildSnapshot(unittest.TestCase):
         records = campus()
         records[0]["clock"] = clk
         records[1]["clock"] = dict(clk, offsetSec=-121, ntp="not-synced")
+        records[2]["clock"] = dict(clk, ntp="default-only")
+        self.assertEqual(build.build(CFG, records, WLC, now="2026-11-05T02:30:00Z")[0]["summary"]["clock"]["defaultOnly"], 1)
         records[2]["clock"] = dict(clk, time="", offsetSec=None, ntp="unknown", servers=[{"host": "=HYPERLINK(1)", "status": ""}])
         snap, _, _ = build.build(CFG, records, WLC, now="2026-11-05T02:30:00Z", ssh_closed=frozenset({"10.0.1.50"}))
         dev = {d["ip"]: d for d in snap["devices"]}
         self.assertEqual([dev[ip]["clock"]["off"] for ip in ("10.0.0.1", "10.0.1.1", "10.0.1.2")], [False, True, False])
         self.assertNotIn("clock", dev["10.0.1.3"], "a switch that was not read has no clock")
         self.assertEqual(snap["summary"]["clock"],
-                         {"limitSec": 120, "synced": 1, "notSynced": 1, "notConfigured": 0, "unknown": 1, "off": 1})
+                         {"limitSec": 120, "synced": 1, "notSynced": 1, "defaultOnly": 0, "notConfigured": 0, "unknown": 1, "off": 1})
         self.assertEqual([d["flags"] for d in snap["devices"]], [d["flags"] for d in self.snap["devices"]],
                          "clock and NTP never change a switch's State")
         self.assertEqual(len(snap["findings"]), len(self.snap["findings"]))

@@ -15,6 +15,7 @@ def safe_cell(value):
 
 
 NTP_TEXT = {"synced": "Synced", "not-synced": "Configured, not synced", "not-configured": "Not configured",
+            "default-only": "Default servers only",
             "unknown": "Could not read"}
 
 

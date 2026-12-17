@@ -101,14 +101,18 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   const base=structuredClone(snapshot),mk=(i,o)=>{base.devices[i].clock=clk(o)};base.summary.clock={limitSec:120,synced:1,notSynced:0,notConfigured:1,unknown:0,off:1};
   mk(0,{});mk(1,{time:'2000-01-01T04:12:00',zone:'UTC',utcOffsetMin:0,offsetSec:-847058880,off:true,ntp:'not-configured',servers:[]});
   base.devices.push({...base.devices[0],ip:'10.0.0.2',hostname:'core-02',clock:clk({offsetSec:-360,off:true,ntp:'unknown',servers:[{host:'=x<b>',status:''}],detail:'NTP command refused <i>'})});
+  base.devices.push({...base.devices[0],ip:'10.0.0.3',hostname:'core-03',clock:clk({zone:'GMT',ntp:'default-only',servers:[{host:'pool.ntp.org',status:'Down',default:true},{host:'time-pnp.cisco.com',status:'Down',default:true}]})});
+  base.devices.push({...base.devices[0],ip:'10.0.0.4',hostname:'core-04',clock:clk({servers:[{host:'10.0.0.53',status:'Up',default:false},{host:'pool.ntp.org',status:'Down',default:true}]})});
   const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:base}:team(p,m));await t.connect();
+  assert.ok(t.el('clk-rows').innerHTML.includes('2 factory-default servers')&&t.el('clk-rows').innerHTML.includes('1 factory-default server<')&&t.el('clk-rows').innerHTML.includes('title="pool.ntp.org (Down), time-pnp.cisco.com (Down)"')&&!t.el('clk-rows').innerHTML.includes('>pool.ntp.org'),'Factory-default servers take one line');
+  assert.ok(t.el('clk-rows').innerHTML.includes('Default servers only')&&t.el('clk-rows').innerHTML.includes('shows IST time, labelled GMT'));
   const rows=t.el('clk-rows').innerHTML;
   assert.ok(rows.includes('under 5 s')&&rows.includes('27 years slow')&&rows.includes('6 min slow')&&rows.includes('time zone is not IST'),rows);
   assert.ok(rows.includes('=x&lt;b&gt;')&&rows.includes('refused &lt;i&gt;')&&!rows.includes('<b>')&&!rows.includes('<i>'),'Server names and details are escaped');
-  assert.ok(t.el('clk-count').textContent.startsWith('5 of 5 switches')&&t.el('clk-count').textContent.includes('Not configured: 1')&&t.el('clk-count').textContent.includes('Could not read: 1')&&t.el('clk-count').textContent.includes('Switch not read: 2')&&t.el('clk-count').textContent.endsWith('Wrong time: 2'),t.el('clk-count').textContent);
+  assert.ok(t.el('clk-count').textContent.startsWith('7 of 7 switches')&&t.el('clk-count').textContent.includes('Not configured: 1')&&t.el('clk-count').textContent.includes('Could not read: 1')&&t.el('clk-count').textContent.includes('Switch not read: 2')&&t.el('clk-count').textContent.endsWith('Wrong time: 2'),t.el('clk-count').textContent);
   assert.ok(t.el('clk-note').textContent.includes('more than 2 minutes off'));
   const filter=(id,v)=>vm.runInContext(`for(const i of ['clk-search','clk-inst','clk-ntp','clk-time'])document.getElementById(i).value='';document.getElementById('${id}').value='${v}';renderClock()`,t.ctx);
-  for(const [id,v,n] of [['clk-ntp','not-configured',1],['clk-ntp','unknown',1],['clk-ntp','not-read',2],['clk-time','off',2],['clk-time','zone',1],['clk-inst','Engineering',3],['clk-search','10.0.0.53',1]]){filter(id,v);assert.ok(t.el('clk-count').textContent.startsWith(n+' of 5'),id+' '+v+': '+t.el('clk-count').textContent)}
+  for(const [id,v,n] of [['clk-ntp','not-configured',1],['clk-ntp','default-only',1],['clk-ntp','needs-ntp',2],['clk-ntp','unknown',1],['clk-ntp','not-read',2],['clk-time','off',2],['clk-time','zone',2],['clk-inst','Engineering',3],['clk-search','10.0.0.53',2],['clk-search','pool.ntp',2]]){filter(id,v);assert.ok(t.el('clk-count').textContent.startsWith(n+' of 7'),id+' '+v+': '+t.el('clk-count').textContent)}
   filter('clk-ntp','unknown');vm.runInContext('downloadClockCsv()',t.ctx);const lines=t.blobs.at(-1).replace(/^\ufeff/,'').split('\r\n');
   assert.equal(lines.length,2,'Only the filtered switches are exported');assert.ok(lines[1].includes(",-360,Wrong time,'=x<b>,Could not read,"),lines[1]);
   assert.equal(t.links.at(-1).download,'somaiya-switch-time-ntp-2026-11-05.csv');

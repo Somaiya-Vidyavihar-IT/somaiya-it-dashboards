@@ -60,6 +60,18 @@ class ClockLine(unittest.TestCase):
         c = self.read("16:31:08.000 CAMPUS Wed Dec 16 2026\n")
         self.assertEqual((c["zone"], c["zoneAssumed"], c["offsetSec"]), ("CAMPUS", True, 0))
 
+    def test_misleading_zone_labels(self):
+        """Seen live 2026-12-17: right clocks shown as 5.5 hours off. 'GMT' printed beside IST time (Catalyst
+        2960XR), and 'J' beside UTC time (SG350). No UTC offset is printed, so the time itself decides."""
+        c = self.read("16:31:07.100 GMT Wed Dec 16 2026\nTime source is NTP\n")
+        self.assertEqual((c["zone"], c["utcOffsetMin"], c["offsetSec"], c["zoneAssumed"]), ("GMT", 330, -1, False))
+        c = self.read(" 11:01:58 J  Dec 16 2026\nOperational Time Source: SNTP\n")
+        self.assertEqual((c["zone"], c["utcOffsetMin"], c["offsetSec"], c["zoneAssumed"]), ("J", 0, 50, False))
+        # Nothing fits: the clock is wrong, and stays wrong.
+        self.assertEqual(self.read("13:00:00 GMT Wed Dec 16 2026\n")["offsetSec"], 7132)
+        # A printed UTC offset is the switch's own statement: never second-guessed.
+        self.assertEqual(self.read("16:31:08 UTC(UTC+0) Dec 16 2026\n")["offsetSec"], 19800)
+
     def test_unreadable(self):
         for text in (None, "", REFUSED, "06-Nov-2026 05:36:19 %LINK-I-Up:  gi2", "25:61:00 UTC Dec 16 2026", "10:00:00 UTC Feb 31 2026"):
             c = self.read(text)
@@ -119,6 +131,27 @@ class Ntp(unittest.TestCase):
         self.check(clock.ntp_nxos(peers, None), "unknown", ["10.0.0.53", "10.0.0.54"])
         for p, s in ((None, None), ("", ""), ("something new", "something new"), (None, NX_STATUS % (2, ""))):
             self.check(clock.ntp_nxos(p, s), "unknown", [])
+
+
+class FactoryDefaults(unittest.TestCase):
+    DEFAULTS = ["pool.ntp.org", "time-pnp.cisco.com", "time-a.timefreq.bldrdoc.gov", "time-b.timefreq.bldrdoc.gov"]
+
+    def record(self, first, hosts):
+        status = first + "\nUnicast servers:\n" + "".join(f"Server: {h}\n   Status: Down\n" for h in hosts)
+        return clock.build_record("cisco_s300", {"clock": SX_CLOCK, "status": status}, AT)
+
+    def test_only_default_servers_is_its_own_state(self):
+        rec = self.record("Clock is unsynchronized", self.DEFAULTS)
+        self.assertEqual(rec["ntp"], "default-only")
+        self.assertTrue(all(s["default"] for s in rec["servers"]))
+
+    def test_our_server_beside_the_defaults_is_configured(self):
+        rec = self.record("Clock is unsynchronized", self.DEFAULTS + ["10.0.0.53"])
+        self.assertEqual(rec["ntp"], "not-synced")
+        self.assertEqual([s["host"] for s in rec["servers"] if not s["default"]], ["10.0.0.53"])
+
+    def test_synced_with_a_default_server_stays_synced(self):
+        self.assertEqual(self.record("Clock is synchronized", self.DEFAULTS)["ntp"], "synced")
 
 
 class Keys(unittest.TestCase):

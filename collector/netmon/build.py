@@ -437,7 +437,8 @@ def build(cfg, records, wlcs=(), prev_baseline=None, prev_counters=None, scan_in
     if clocks:
         states = [c["ntp"] for c in clocks]
         summary["clock"] = {"limitSec": col["clock_threshold_seconds"], "synced": states.count("synced"),
-                            "notSynced": states.count("not-synced"), "notConfigured": states.count("not-configured"),
+                            "notSynced": states.count("not-synced"), "defaultOnly": states.count("default-only"),
+                            "notConfigured": states.count("not-configured"),
                             "unknown": states.count("unknown"), "off": sum(c["off"] for c in clocks)}
     institutes = defaultdict(lambda: {"switches": 0, "failed": 0, "aps": 0, "apsDown": 0, "problems": 0})
     for d in devices:
