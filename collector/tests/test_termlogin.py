@@ -280,6 +280,31 @@ class TermLogin(unittest.TestCase):
         self.assert_login_ends_quickly(port, lambda sock: reached.wait(5))
         self.assertEqual(self.secret_filters(), before, "after failed logins")
 
+    def test_a_silent_switch_is_a_timeout_not_a_closed_login(self):
+        from netmiko.exceptions import ReadTimeout
+        from netmon import termlogin
+        for stage, where in ((0, "before User Name:"), (2, "after the password")):
+            with self.subTest(where=where):
+                port, reached = self.stalling_switch(stage)
+                cfg = validate({"collector": {"switch_username": "u", "ssh_port": port, "command_timeout": 3},
+                                "subnets": [{"cidr": "10.0.0.0/24"}]})
+                sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+                before = self.secret_filters()
+                with self.assertRaises(ReadTimeout):
+                    termlogin.open_shell("127.0.0.1", "cisco_s300", "fixture-user", "right", cfg, 80, 24, sock)
+                self.assertEqual(sock.fileno(), -1, "the socket was not closed")
+                self.assertEqual(self.secret_filters(), before)
+
+    def test_an_unknown_platform_closes_the_socket(self):
+        from netmon import termlogin
+        cfg = validate({"collector": {"switch_username": "u", "command_timeout": 20},
+                        "subnets": [{"cidr": "10.0.0.0/24"}]})
+        a, b = socket.socketpair()
+        self.addCleanup(b.close)
+        with self.assertRaises(ValueError):
+            termlogin.open_shell("127.0.0.1", "cisco_wlc", "fixture-user", "right", cfg, 80, 24, a)
+        self.assertEqual(a.fileno(), -1)
+
 
 if __name__ == "__main__":
     unittest.main()

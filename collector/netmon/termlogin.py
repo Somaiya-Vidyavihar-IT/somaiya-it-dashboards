@@ -51,7 +51,7 @@ def _driver(platform):
     else:
         raise ValueError(f"No terminal for platform {platform!r}")
 
-    from netmiko.exceptions import ReadException
+    from netmiko.exceptions import ReadException, ReadTimeout
 
     class TerminalSession(base):
         def __init__(self, *args, cols, rows, **kwargs):
@@ -90,7 +90,9 @@ def _driver(platform):
                         self.sock.close()
                     except Exception:
                         pass
-                if isinstance(exc, (EOFError, OSError, ReadException)):  # the connection went away under us
+                # the connection went away under us (a read timeout is a slow switch, not a closed login)
+                if isinstance(exc, (EOFError, OSError)) or (
+                        isinstance(exc, ReadException) and not isinstance(exc, ReadTimeout)):
                     raise LoginClosed(f"The connection to {self.host} ended during the login") from None
                 raise
 
@@ -99,12 +101,21 @@ def _driver(platform):
 
 
 def open_shell(ip, platform, username, password, cfg, cols, rows, sock):
-    """Log in to the switch over `sock` and return a Shell. Raises what netmiko raises: an
-    authentication failure, a timeout, LoginClosed when the connection ends during the login (socket closed
-    by the caller, or dropped by the switch), or (SG/CBS) PasswordExpired when the switch will not go on.
+    """Log in to the switch over `sock` and return a Shell. Raises what netmiko raises: an authentication
+    failure, a timeout (ReadTimeout from the switch's CLI; NetmikoTimeoutException for TCP/SSH setup), or
+    (SG/CBS) PasswordExpired when the switch will not go on.
+
+    LoginClosed means the connection ended once the SSH session was open: `sock` closed by the caller, or
+    the switch dropped it. Closing `sock` (or a drop) before the SSH banner or during SSH authentication
+    raises NetmikoTimeoutException instead, so a caller that cancels must remember it did.
     On any failure the connection and `sock` are closed."""
     col = cfg["collector"]
-    conn = _driver(platform)(
+    try:
+        driver = _driver(platform)
+    except BaseException:
+        sock.close()
+        raise
+    conn = driver(
         device_type=platform, host=ip, port=col.get("ssh_port", 22), username=username, password=password,
         conn_timeout=15, auth_timeout=20, banner_timeout=20, timeout=col["command_timeout"],
         read_timeout_override=col["command_timeout"], fast_cli=False, sock=sock, keepalive=KEEPALIVE_SECONDS,
