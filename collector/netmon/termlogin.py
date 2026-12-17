@@ -15,6 +15,11 @@ from functools import lru_cache
 KEEPALIVE_SECONDS = 30
 
 
+class LoginClosed(Exception):
+    """The connection ended during the login: the caller closed the socket, or the switch dropped it.
+    Not a timeout and not an authentication failure."""
+
+
 @dataclass
 class Shell:
     channel: object  # paramiko Channel: read and write it directly
@@ -25,9 +30,10 @@ class Shell:
         self.channel.resize_pty(width=int(cols), height=int(rows))
 
     def close(self):
-        """Close the session without sending 'exit' or anything else."""
+        """Close the session without sending 'exit' or anything else. disconnect() also removes the
+        netmiko log filter that holds the password."""
         try:
-            self._conn.paramiko_cleanup()
+            self._conn.disconnect()
         except Exception:
             pass
 
@@ -45,6 +51,8 @@ def _driver(platform):
     else:
         raise ValueError(f"No terminal for platform {platform!r}")
 
+    from netmiko.exceptions import ReadException
+
     class TerminalSession(base):
         def __init__(self, *args, cols, rows, **kwargs):
             self.term_cols, self.term_rows = cols, rows
@@ -56,13 +64,45 @@ def _driver(platform):
         def session_preparation(self):
             pass
 
+        def cleanup(self, command=""):
+            pass  # netmiko would type "exit" here; closing the connection is enough
+
+        def read_channel(self):
+            data = super().read_channel()
+            if not data:
+                # netmiko only reads while data is waiting, so on a closed connection it would loop until
+                # its read timeout. Say so at once instead.
+                chan = self.remote_conn
+                transport = chan.get_transport() if chan is not None else None
+                if chan is None or chan.closed or transport is None or not transport.is_active():
+                    raise LoginClosed(f"The connection to {self.host} ended during the login")
+            return data
+
+        def _open(self):
+            try:
+                super()._open()
+            except BaseException as exc:
+                # netmiko does not clean up a refused shell or terminal request: do it all here.
+                try:
+                    self.disconnect()
+                finally:
+                    try:
+                        self.sock.close()
+                    except Exception:
+                        pass
+                if isinstance(exc, (EOFError, OSError, ReadException)):  # the connection went away under us
+                    raise LoginClosed(f"The connection to {self.host} ended during the login") from None
+                raise
+
     TerminalSession.__name__ = TerminalSession.__qualname__ = f"Terminal_{platform}"
     return TerminalSession
 
 
 def open_shell(ip, platform, username, password, cfg, cols, rows, sock):
     """Log in to the switch over `sock` and return a Shell. Raises what netmiko raises: an
-    authentication failure, a timeout, or (SG/CBS) PasswordExpired when the switch will not go on."""
+    authentication failure, a timeout, LoginClosed when the connection ends during the login (socket closed
+    by the caller, or dropped by the switch), or (SG/CBS) PasswordExpired when the switch will not go on.
+    On any failure the connection and `sock` are closed."""
     col = cfg["collector"]
     conn = _driver(platform)(
         device_type=platform, host=ip, port=col.get("ssh_port", 22), username=username, password=password,
