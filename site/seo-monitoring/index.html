@@ -36,54 +36,71 @@ details{border-top:1px solid var(--line);padding:4px 0}.head+details,#plist>deta
 svg text{font:13px Arial,sans-serif;fill:#5e5a5c}#chart{display:block;width:100%;height:240px;touch-action:pan-y}#read{font-size:15px;min-height:1.55em;margin:0 0 6px}
 footer{margin-top:48px;border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--mute)}footer p{max-width:90ch}
 @media(max-width:860px){.lead,.two{grid-template-columns:minmax(0,1fr)}.lead{gap:24px}.facts,.facts.three{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:32px}}
-@media(max-width:600px){header{gap:2px 10px;justify-content:space-between}header img{width:128px;height:38px}nav{order:3;flex-basis:100%}nav a{padding:12px 11px}main{padding-top:20px}.panel{padding:14px}.bars>div{grid-template-columns:minmax(0,1fr) 2.6rem;gap:6px 10px}.bars .track{grid-column:1/-1;grid-row:2}.plan li{grid-template-columns:minmax(0,1fr);gap:2px}summary{grid-template-columns:minmax(0,1fr) auto}summary .chip{grid-column:1/-1;justify-self:start}
+@media(max-width:600px){header{gap:2px 10px;justify-content:space-between}header img{width:128px;height:38px}nav{order:3;flex-basis:100%}nav{gap:0}nav a{padding:12px 9px}main{padding-top:20px}.panel{padding:14px}.bars>div{grid-template-columns:minmax(0,1fr) 2.6rem;gap:6px 10px}.bars .track{grid-column:1/-1;grid-row:2}.plan li{grid-template-columns:minmax(0,1fr);gap:2px}summary{grid-template-columns:minmax(0,1fr) auto}summary .chip{grid-column:1/-1;justify-self:start}
 .stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid #e9e5e6}.stack tr:last-child{border:0}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mute);font-size:14px;font-weight:normal}.stack td.first{padding-inline-start:0}.stack td.first::before{content:none}.stack td:empty{display:none}.plain td,.plain td.first{padding-inline-start:0}.plain td::before{content:none}
 #tbl tr{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}#tbl .first{grid-column:1/-1}#tbl td:not(.first){padding-inline-start:0}#tbl td:not(.first)::before{float:none;display:block;width:auto;margin:0}}
 @media(prefers-reduced-motion:no-preference){nav a,.btn{transition:background-color .15s}}
 .acct{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}.acct .btn{font-size:14px;padding:8px 14px}.btn.primary{background:var(--red);border-color:var(--red);color:#fff}.btn:disabled{opacity:.55;cursor:default}
+.facts.six{grid-template-columns:repeat(6,minmax(0,1fr))}.facts.six b{font-size:22px}a.btn{display:inline-flex;align-items:center;text-decoration:none}.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.seg{display:inline-flex;border:1px solid #c9c3c5;border-radius:6px;overflow:hidden;background:#fff}.seg button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;padding:10px 14px;font-size:14px;font-weight:bold;color:var(--mute)}.seg button+button{border-left:1px solid #e3dfe0}.seg button[aria-pressed=true]{background:var(--soft);color:var(--red)}.seg button:focus-visible{outline:3px solid #ed1c24;outline-offset:-3px}
+@media(max-width:1000px){.facts.six{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.facts.six{grid-template-columns:repeat(2,minmax(0,1fr))}.facts b,.facts.six b{font-size:20px}}
+@media print{header,.acts,label,.seg,footer a{display:none!important}body{background:#fff;border:0;font-size:12px}.panel,.facts{break-inside:avoid}main{padding:0}}
 #gate{max-width:640px;margin:40px auto}.kind{font-weight:bold}
 html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header img,html.embedded #account-email,html.embedded #disconnect{display:none}
 </style></head><body>
-<header><img alt="Somaiya Vidyavihar University" src="../assets/somaiya-university.svg"><nav aria-label="SEO Monitoring screens"><a href="#proposal">Proposal</a><a href="#overview">All sites</a><a href="#site">One site</a><a href="#problems">Problems</a></nav><span class="badge">Prototype</span><div class="acct"><span id="account-email"></span><button class="btn primary" type="button" id="google-connect">Connect with Google</button><button class="btn" type="button" id="refresh" hidden>Refresh</button><button class="btn" type="button" id="disconnect" hidden>Disconnect</button></div></header>
+<header><img alt="Somaiya Vidyavihar University" src="../assets/somaiya-university.svg"><nav aria-label="SEO Monitoring screens"><a href="#overview">Overview</a><a href="#site">Website</a><a href="#problems">Problems</a><a href="#connection">Connection</a></nav><span class="badge">Prototype</span><div class="acct"><span id="account-email"></span><button class="btn primary" type="button" id="google-connect">Connect with Google</button><button class="btn" type="button" id="refresh" hidden>Refresh</button><button class="btn" type="button" id="disconnect" hidden>Disconnect</button></div></header>
 <main>
 <section class="panel" id="gate"><h1 style="font-size:26px">SEO Monitoring</h1><p>This prototype reads a private Google Sheet. Connect with a Google account the Sheet is shared with.</p><p id="gate-note" role="status" class="mute"></p><button class="btn primary" type="button" id="gate-connect">Connect with Google</button></section>
+<p class="note" id="demo" style="margin:0 0 20px" hidden><b>Prototype:</b> this is how the finished dashboard will look and work. Figures are <b>sample data</b>, except results marked <span class="chip real">Real</span>.</p>
+
+<section class="tool" id="v-overview" hidden>
+ <div class="head"><div><h1>All websites</h1><p class="mute" id="run-line"></p></div><button class="btn" type="button" id="csv-sites">Export CSV</button></div>
+ <div class="facts" id="o-facts"></div>
+ <div class="two"><div class="panel"><h2>Biggest changes in clicks</h2><table><tbody id="o-moves"></tbody></table></div><div class="panel"><h2>Fix first</h2><p class="mute">Problems that affect the most websites.</p><table><tbody id="o-fix"></tbody></table></div></div>
+ <div class="panel"><div class="filters"><label class="wide">Search websites<input id="q" type="search" placeholder="Name or address"></label><label>Group<select id="grp"><option value="">All groups</option><option>Institute</option><option>Admissions</option><option>Event</option><option>Other</option></select></label><label>Show<select id="show"><option value="">All websites</option><option value="fall">Clicks falling</option><option value="err">With errors</option><option value="low">Health score under 70</option><option value="noacc">No Google access</option></select></label></div>
+ <p class="mute" id="count" role="status" style="margin:14px 0 6px"></p>
+ <table class="stack" id="tbl"><thead><tr><th data-k="h"><button type="button">Website</button></th><th class="num" data-k="clicks"><button type="button">Clicks</button></th><th class="num" data-k="chg"><button type="button">Change</button></th><th class="num" data-k="pos"><button type="button">Position</button></th><th class="num" data-k="score"><button type="button">Score</button></th><th class="num" data-k="err"><button type="button">Errors</button></th><th class="num" data-k="warn"><button type="button">Warnings</button></th></tr></thead><tbody></tbody></table>
+ <p style="margin:14px 0 0"><button class="btn" type="button" id="more"></button></p></div>
+</section>
+
+<section class="tool" id="v-site" hidden>
+ <div class="head"><div style="flex:1 1 300px"><h1 id="s-h"></h1><p class="mute" id="s-t"></p></div><label style="flex:0 1 320px;font-size:14px">Choose a website<select id="pick"></select></label></div>
+ <div class="acts"><a class="btn" id="s-open" target="_blank" rel="noopener">Open website</a><button class="btn" type="button" id="csv-site">Export problems</button><button class="btn" type="button" id="print">Print report</button></div>
+ <div class="facts six" id="s-facts"></div>
+ <div class="panel"><div class="head"><h2>Search performance</h2><div class="seg" role="group" aria-label="Chart shows"><button type="button" data-m="clicks" aria-pressed="true">Clicks</button><button type="button" data-m="shown" aria-pressed="false">Times shown</button><button type="button" data-m="pos" aria-pressed="false">Position</button></div></div><p id="read"></p><svg id="chart" role="img" tabindex="0" aria-label="Monthly search performance. Use the left and right arrow keys to read each month."></svg><p id="no-access" class="mute"></p></div>
+ <div class="two" id="s-search"><div class="panel"><h2>Top searches</h2><p class="mute">The searches that bring the most people to this website.</p><table class="stack" id="s-top"></table></div><div class="panel"><h2>Easy wins</h2><p class="mute">Shown often, but just below the top results. A better page could lift these.</p><table class="stack" id="s-win"></table></div></div>
+ <div class="panel"><h2>Problems and how to fix them</h2><div id="s-prob"></div></div>
+ <div class="two"><div class="panel"><h2>Top pages</h2><table class="stack" id="s-pages"></table></div><div class="panel"><h2>Found in Google</h2><p id="s-index"></p><table id="s-why"></table></div></div>
+ <div class="panel"><h2>Progress, last 8 weeks</h2><p class="mute">Problems found and problems fixed each week.</p><table id="s-weeks"></table></div>
+</section>
+
+<section class="tool" id="v-problems" hidden>
+ <div class="head"><div><h1>Problems</h1><p class="mute">One fix in shared website code can clear a problem on many websites. Open a problem to see how to fix it and where it is.</p></div><button class="btn" type="button" id="csv-problems">Export CSV</button></div>
+ <div class="seg" role="group" aria-label="Show level" id="levels"><button type="button" data-l="" aria-pressed="true">All</button><button type="button" data-l="Error" aria-pressed="false">Errors</button><button type="button" data-l="Warning" aria-pressed="false">Warnings</button><button type="button" data-l="Notice" aria-pressed="false">Notices</button></div>
+ <div class="panel" id="plist" style="padding-block:8px"></div>
+</section>
+
+<section class="tool" id="v-connection" hidden>
+ <h1>Connection</h1>
+ <div class="two"><div class="panel"><h2>Last night’s check</h2><table id="c-run"></table></div><div class="panel"><h2>Websites monitored</h2><table id="c-groups"></table><p style="margin:14px 0 0"><a id="c-sheet" target="_blank" rel="noopener">Add, remove or rename websites in the Google Sheet</a></p></div></div>
+ <div class="panel"><h2>Websites without Google access</h2><p class="mute">Technical checks still run. Clicks and searches appear once Google Search Console access is given.</p><ul class="cols" id="c-noacc"></ul></div>
+</section>
 
 <section id="v-proposal" hidden>
  <div class="lead"><div id="p-intro"></div><div>
-  <div class="sites" id="grid" role="group" aria-label="Every website checked"></div>
-  <div class="key"><span><i class="on"></i><b id="have"></b> monitored today</span><span><i></i><b id="rest"></b> not monitored</span></div>
-  <div id="tip" role="status">Each square is one website. Choose one to open it.</div>
+  <div class="sites" id="grid" role="group" aria-label="Every website"></div>
+  <div class="key"><span><i class="on"></i><b id="have"></b> <span id="k-now"></span></span><span><i></i><b id="rest"></b> not covered</span></div>
+  <div id="tip" role="status">Each square is one website. Our dashboard covers all of them.</div>
  </div></div>
  <div class="band"><h2>One quick check already found problems worth fixing</h2>
-  <p>The home page and sitemap of every website were read once, on 16 December 2026. Many of the sites share the same code, so one fix can often correct a problem on many of them.</p>
+  <p>The home page and sitemap of every website were read once, on 16 December 2026. Many of the sites share the same code, so one fix can often correct a problem on many of them. <span class="chip real">Real</span></p>
   <div class="panel bars" id="found"></div><div id="p-finding"></div></div>
  <div class="band"><h2>What changes</h2><div class="panel"><table class="stack" id="p-compare"></table></div><div id="p-note"></div></div>
  <div class="band"><h2>The plan</h2><ol class="plan" id="p-plan"></ol></div>
  <div class="band two"><div class="panel"><h2>Cost</h2><table class="stack plain"><tbody id="p-cost"></tbody></table></div><div class="panel"><h2>What we need to start</h2><ul class="need" id="p-need"></ul></div></div>
 </section>
 
-<section class="tool" id="v-overview" hidden>
- <h1>All sites</h1>
- <p class="mute">Problems are real, from a check of each home page and sitemap on 16 December 2026. Search visits are monthly estimates from the tool used today. The real dashboard will show Google’s own clicks for every site.</p>
- <div class="panel"><div class="filters"><label class="wide">Search sites<input id="q" type="search" placeholder="Name or address"></label><label>Group<select id="grp"><option value="">All groups</option><option>Institute</option><option>Admissions</option><option>Event</option><option>Other</option></select></label><label>Monitored today<select id="sem"><option value="">All sites</option><option value="y">Monitored</option><option value="n">Not monitored</option></select></label></div>
- <p class="mute" id="count" role="status" style="margin:14px 0 6px"></p>
- <table class="stack" id="tbl"><thead><tr><th data-k="h"><button type="button">Site</button></th><th data-k="g"><button type="button">Group</button></th><th class="num" data-k="v"><button type="button">Search visits</button></th><th class="num" data-k="c"><button type="button">Change</button></th><th class="num" data-k="n"><button type="button">Problems</button></th></tr></thead><tbody></tbody></table>
- <p style="margin:14px 0 0"><button class="btn" type="button" id="more"></button></p></div>
-</section>
-
-<section class="tool" id="v-site" hidden>
- <div class="head"><div style="flex:1 1 300px"><h1 id="s-h"></h1><p class="mute" id="s-t"></p></div><label style="flex:0 1 320px;font-size:14px">Choose a site<select id="pick"></select></label></div>
- <div id="s-body"></div>
-</section>
-
-<section class="tool" id="v-problems" hidden>
- <h1>Problems across all sites</h1>
- <p class="mute">Open a problem to see how to fix it and which sites have it.</p>
- <div class="panel"><h2>All sites: home page and sitemap</h2><div id="plist"></div></div>
- <div class="panel"><h2>Deeper check: KJSCE, KJSIT and ITI</h2><p class="mute">Up to 200 pages on each. The real dashboard does this for every site.</p><div id="dlist"></div></div>
-</section>
-
-<footer id="foot" hidden><p><b>About this prototype.</b> Website problems are real results from 16 December 2026. Search visits are estimates from the tool used today. Anything marked “Sample data” is made up to show the layout. The deeper check of KJSCE, KJSIT and ITI left out staff profiles and publications.</p></footer>
+<footer id="foot" hidden><p>Results marked Real come from a check on 16 December 2026: the home page and sitemap of every website, and up to 200 pages each on KJSCE, KJSIT and ITI. All other figures are made up to show how the dashboard works. <a href="#proposal">Read the proposal</a></p></footer>
 </main>
 <script src="../config.js"></script><script src="../shared/session.js?v=2026-12-12-2"></script><script src="https://accounts.google.com/gsi/client" async defer onload="window.gsiReady?.()"></script>
 <script>
@@ -110,10 +127,49 @@ function map(v){
 return Object.freeze({SHEET_ID,TABS,map});
 })();
 </script>
+<script>
+// PROTOTYPE ONLY: made-up figures for every site, the same on every visit. The real dashboard reads these from the nightly run instead.
+const SeoSample=(()=>{
+const MONTHS=15,SEASON=[.8,.74,.66,.72,.86,.92,1.02,1.14,1.45,1.95,2.2,1.66,1.1,.95,.9];
+function seeded(text){let h=2166136261;for(const c of text){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return()=>{h=Math.imul(h^h>>>15,2246822507);h=Math.imul(h^h>>>13,3266489909);h^=h>>>16;return (h>>>0)/4294967296}}
+const tidy=n=>n>=1000?Math.round(n/100)*100:n>=100?Math.round(n/10)*10:Math.round(n);
+function make(site,deep,sheet){
+ const r=seeded(site.h),between=(a,b)=>a+r()*(b-a),whole=(a,b)=>Math.round(between(a,b)),label=site.h.replace(/^www\./,'').split('.')[0],access=/\.somaiya\.edu(\.in)?$/.test(site.h);
+ const size={Institute:[400,5200],Admissions:[60,1300],Event:[12,240],Other:[40,900]}[site.g]||[40,900];
+ const base=site.v!=null?site.v*between(.55,.8):Math.exp(between(Math.log(size[0]),Math.log(size[1])));
+ const flat=site.g==='Event'||site.g==='Other',clicksM=sheet?.s?.length===MONTHS?sheet.s:SEASON.map(x=>tidy(base*(flat?1+(x-1)*.2:x)*between(.9,1.1)));
+ const rate=between(.03,.085),pos0=between(5,19),drift=between(-2.5,1.2),posM=clicksM.map((_,i)=>Math.max(1.2,Math.round((pos0+drift*i/(MONTHS-1)+between(-.5,.5))*10)/10)),shownM=clicksM.map(c=>tidy(c/rate*between(.93,1.07)));
+ const clicks=tidy(clicksM[MONTHS-1]*between(.9,1)),chg=Math.round(between(-22,26)*10)/10,pos=posM[MONTHS-1],shown=tidy(clicks/rate);
+ let name=(site.t||label).split(/[|:–]| - /)[0].replace(/^(home|welcome to)\b/i,'').replace(/\s+/g,' ').trim().toLowerCase().slice(0,44)||label;
+ const more={Institute:[' admission',' fees',' courses',' contact number',' address',' ranking'],Admissions:[' last date',' eligibility',' form',' fees',' documents',' helpline'],Event:[' 2026',' registration',' schedule',' venue',' speakers',' photos']}[site.g]||[' somaiya',' contact',' address',' timing',' location',' website'];
+ const top=(sheet?.top?.length?sheet.top:[label,name,...more.slice(0,4).map(m=>label+m)].filter((x,i,a)=>a.indexOf(x)===i).map((s,i)=>[s,Math.max(1,tidy(clicks*[.3,.2,.08,.06,.04,.03][i]*between(.8,1.2))),Math.round(between(1,1.6+i*.7)*10)/10])).map(x=>[...x,Math.round(between(-18,24)*10)/10]);
+ const win=sheet?.win?.length?sheet.win:[more[4],more[5],more[2],' near me',' mumbai'].map((m,i)=>[name+m,Math.max(50,tidy(shown*[.09,.07,.05,.04,.03][i]*between(.8,1.2))),Math.round(between(5.2,18.5)*10)/10]);
+ const pages=deep?deep.checked:whole(...({Institute:[70,420],Admissions:[6,40],Event:[5,30],Other:[8,120]}[site.g]||[8,120]));
+ // Problems: real results first; page counts for sites not read in depth are made up from what their home page really lacks.
+ let problems;
+ if(deep)problems=deep.problems.map(p=>({...p,real:true}));
+ else{
+  const part=(a,b)=>Math.max(1,Math.round(pages*between(a,b))),has=k=>site.b.includes(k);problems=[];
+  for(const k of ['soft404','sitemap','smhost'])if(has(k))problems.push({k,n:1,site:true,real:true,ex:[]});
+  const add=(k,n)=>problems.push({k,n,site:false,real:false,ex:[]});
+  if(r()<.62)add('missing',whole(1,Math.max(2,pages*.05)));
+  if(has('desc'))add('p_desc',part(.3,.8));else if(r()<.5)add('p_desc',part(.03,.15));
+  if(has('title'))add('p_title',part(.1,.4));if(has('h1'))add('p_h1',part(.3,.9));if(has('canon'))add('p_canon',part(.5,1));
+  if(r()<.6)add('p_duptitle',Math.max(2,part(.03,.14)));add('p_alt',part(.3,.95));if(r()<.7)add('p_longtitle',part(.08,.35));if(r()<.35)add('p_slow',whole(1,4));
+ }
+ const score=deep?deep.score:Math.max(38,Math.min(97,Math.round(96-problems.reduce((n,p)=>n+({missing:9,p_desc:14,p_title:12,p_h1:9,p_canon:9,p_duptitle:6}[p.k]||0)*Math.min(1,p.n/pages*1.4),0)-(site.b.includes('sitemap')?6:0)-between(0,5))));
+ const indexed=Math.round(pages*between(.58,.94)),out=pages-indexed,a=Math.round(out*between(.4,.6)),b=Math.round((out-a)*between(.4,.7));
+ const weeks=Array.from({length:8},()=>({found:whole(0,6),fixed:whole(0,8)}));
+ const paths={Institute:['/en/','/en/admission/','/en/contact-us/','/en/programme/','/en/placement/','/en/faculty/'],Admissions:['/en/','/en/eligibility/','/en/fees/','/en/apply/'],Event:['/en/','/en/registration/','/en/schedule/','/en/venue/']}[site.g]||['/en/','/en/about-us/','/en/contact-us/','/en/gallery/'];
+ return {h:site.h,access,clicks:access?clicks:null,chg:access?chg:null,pos:access?pos:null,shown:access?shown:null,months:{clicks:clicksM,shown:shownM,pos:posM},top,win,pages,pageRows:paths.map((p,i)=>[p,Math.max(1,tidy(clicks*[.42,.14,.09,.07,.05,.03][i]*between(.85,1.15))),Math.round(between(2,12)*10)/10]),problems,score,scoreReal:!!deep,indexed,why:[['Read by Google but not added',a],['Copy of another page',b],['Page not found',out-a-b]].filter(x=>x[1]>0),speed:whole(28,86),weeks};
+}
+return Object.freeze({make,MONTHS});
+})();
+</script>
 <script>{
-let SITES=[],DEEP={},SAMPLE={},PROP={},byId={},ready=false;
-const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),nf=n=>Number(n).toLocaleString('en-IN');
-const id=h=>'site-'+h.replace(/\./g,'-'),VIEWS=['proposal','overview','site','problems'];
+let SITES=[],DEEP={},SAMPLE={},PROP={},M={},byId={},ready=false,cur=null;
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),nf=n=>Number(n).toLocaleString('en-IN');
+const id=h=>'site-'+h.replace(/\./g,'-'),VIEWS=['overview','site','problems','connection','proposal'],plural=(n,w)=>`${nf(n)} ${w}${n===1?'':'s'}`;
 const C={
  soft404:['Warning','Missing pages answer “OK”','Make the shared “page not found” screen answer with code 404. Google then stops treating dead addresses as real pages.'],
  sitemap:['Warning','No page list at the usual sitemap address','Publish the list of pages at /sitemap.xml and name it in robots.txt. Some sites keep one elsewhere, where Google may not look.'],
@@ -137,91 +193,117 @@ const C={
  p_multih1:['Notice','Pages with several main headings','Keep one main heading and make the others subheadings.'],
  p_alt:['Notice','Pages with images that have no alternative text','Describe each meaningful image, and mark decorative ones as empty.'],
  p_slow:['Notice','Pages slower than 3 seconds','Check large images and slow database queries on these pages.']};
-const known=k=>Object.hasOwn(C,k);
-const RANK={Error:0,Warning:1,Notice:2},ORDER=['soft404','sitemap','desc','canon','h1','smhost','title'],cnt=k=>SITES.filter(s=>s.b.includes(k)).length,chip=l=>`<span class="chip ${l}">${l}</span>`,fix=k=>`<p><b>How to fix:</b> ${C[k][2]}</p>`;
-const chg=c=>c==null?'':c===0?'No change':(c>0?'▲ ':'▼ ')+Math.abs(c).toFixed(1)+'%';
+const known=k=>Object.hasOwn(C,k),RANK={Error:0,Warning:1,Notice:2},HOME=['soft404','sitemap','desc','canon','h1','smhost','title'],chip=l=>`<span class="chip ${l}">${l}</span>`,REAL=' <span class="chip real">Real</span>';
+const chg=c=>c==null?'':c===0?'No change':(c>0?'▲ ':'▼ ')+Math.abs(c).toFixed(1)+'%',level=(m,l)=>m.problems.filter(p=>C[p.k][0]===l).reduce((n,p)=>n+p.n,0),link=h=>`<a class="hosts" href="#${id(h)}">${esc(h)}</a>`;
+const day=(back,o)=>new Date(Date.now()-back*864e5).toLocaleDateString('en-GB',{timeZone:'Asia/Kolkata',day:'numeric',month:'long',...o});
+const monthNames=()=>{const [y,m]=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit'}).format(new Date()).split('-').map(Number);return Array.from({length:SeoSample.MONTHS},(_,i)=>new Date(Date.UTC(y,m-1-SeoSample.MONTHS+i,1)))};
+const mon=(d,long)=>d.toLocaleDateString('en-GB',{timeZone:'UTC',month:long?'long':'short',year:long||d.getUTCMonth()===0?'numeric':undefined});
 
-/* Proposal */
-const tip=e=>{const a=e.target.closest('a');if(a)$('#tip').textContent=a.getAttribute('aria-label')};$('#grid').addEventListener('pointerover',tip);$('#grid').addEventListener('focusin',tip);
-const yn=v=>v==='Yes'?'<span class="yes">Yes</span>':v==='No'?'<span class="no">No</span>':esc(v),rows=k=>PROP[k]||[];
-function renderProposal(){
- $('#p-intro').innerHTML=rows('Intro').map(([h,t])=>(h?`<h1>${esc(h)}</h1>`:'')+`<p>${h?esc(t):'<b>'+esc(t)+'</b>'}</p>`).join('');
- $('#grid').innerHTML=SITES.map(s=>`<a href="#${id(s.h)}" class="${s.v!=null?'on':''}" aria-label="${esc(s.h)}, ${s.v!=null?'monitored today':'not monitored'}"></a>`).join('');
- $('#have').textContent=SITES.filter(s=>s.v!=null).length;$('#rest').textContent=SITES.filter(s=>s.v==null).length;
- $('#found').innerHTML=ORDER.map(k=>`<div><span>${C[k][1]}</span><span class="track"><i style="width:${SITES.length?cnt(k)/SITES.length*100:0}%"></i></span><b class="num">${cnt(k)}</b></div>`).join('');
- $('#p-finding').innerHTML=rows('Finding').map(([h,t])=>`<p class="note"><b>${esc(h)}</b> ${esc(t)}</p>`).join('');
- $('#p-note').innerHTML=rows('Note').map(([,t])=>`<p class="note">${esc(t)}</p>`).join('');
- const [head,...body]=rows('Compare');$('#p-compare').innerHTML=head?`<thead><tr>${head.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${body.map(([a,b,c])=>`<tr><td class="first"><b>${esc(a)}</b></td><td data-l="${esc(head[1])}">${yn(b)}</td><td data-l="${esc(head[2])}">${yn(c)}</td></tr>`).join('')}</tbody>`:'';
- $('#p-plan').innerHTML=rows('Plan').map(([a,b,c])=>`<li class="${/approve/i.test(a)?'ask':''}"><b>${esc(a)}</b><div><h3>${esc(b)}</h3><p>${esc(c)}</p></div></li>`).join('');
- $('#p-cost').innerHTML=rows('Cost').map(([a,b])=>`<tr><td class="first"><b>${esc(a)}</b></td><td>${esc(b)}</td></tr>`).join('');
- $('#p-need').innerHTML=rows('Need').map(([a,b])=>`<li><b>${esc(a)}</b> ${esc(b)}</li>`).join('');
+/* Overview */
+let sort='clicks',dir=-1,all=false;
+const val=(s,k)=>{const m=M[s.h];return k==='h'?s.h:k==='err'?level(m,'Error'):k==='warn'?level(m,'Warning'):m[k]};
+function listed(){
+ const q=$('#q').value.trim().toLowerCase(),g=$('#grp').value,w=$('#show').value;
+ return SITES.filter(s=>{const m=M[s.h];return (!q||(s.h+' '+s.t).toLowerCase().includes(q))&&(!g||s.g===g)&&(!w||(w==='fall'?m.chg<0&&m.access:w==='err'?level(m,'Error')>0:w==='low'?m.score<70:!m.access))})
+  .sort((a,b)=>{const x=val(a,sort),y=val(b,sort);if(x==null||y==null)return (x==null)-(y==null)||a.h.localeCompare(b.h);return (typeof x==='number'?x-y:x.localeCompare(y))*dir||a.h.localeCompare(b.h)});
 }
-
-/* All sites */
-let sort='v',dir=-1,all=false;
 function table(){
- const q=$('#q').value.trim().toLowerCase(),g=$('#grp').value,m=$('#sem').value;
- const rows=SITES.filter(s=>(!q||(s.h+' '+s.t).toLowerCase().includes(q))&&(!g||s.g===g)&&(!m||(m==='y')===(s.v!=null)));
- const val=s=>sort==='n'?s.b.length:s[sort];
- rows.sort((a,b)=>{const x=val(a),y=val(b);if(x==null||y==null)return (x==null)-(y==null)||a.h.localeCompare(b.h);return (typeof x==='number'?x-y:x.localeCompare(y))*dir||a.h.localeCompare(b.h)});
- const show=all?rows:rows.slice(0,20);
- $('#count').textContent=rows.length?`${rows.length} site${rows.length===1?'':'s'}`:'No sites match. Clear the search or choose another group.';
- $('#tbl tbody').innerHTML=show.map(s=>`<tr><td class="first"><a class="hosts" href="#${id(s.h)}">${esc(s.h)}</a><span class="sub">${esc(s.t)||'No title on the home page'}</span></td><td data-l="Group">${esc(s.g)}</td><td class="num" data-l="Search visits">${s.v!=null?nf(s.v):'<span class="mute">Not monitored</span>'}</td><td class="num" data-l="Change">${chg(s.c)}</td><td class="num" data-l="Problems">${s.b.length}</td></tr>`).join('');
- $('#more').hidden=rows.length<=20;$('#more').textContent=all?'Show fewer':`Show all ${rows.length} sites`;
- document.querySelectorAll('#tbl th').forEach(t=>t.dataset.k===sort?t.setAttribute('aria-sort',dir>0?'ascending':'descending'):t.removeAttribute('aria-sort'));
+ const rows=listed(),show=all?rows:rows.slice(0,20);
+ $('#count').textContent=rows.length?plural(rows.length,'website')+', last 28 days against the 28 days before':'No websites match. Clear the search or choose another filter.';
+ $('#tbl tbody').innerHTML=show.map(s=>{const m=M[s.h];return `<tr><td class="first">${link(s.h)}<span class="sub">${esc(s.t)||'No title on the home page'}</span></td>`+(m.access?`<td class="num" data-l="Clicks">${nf(m.clicks)}</td><td class="num" data-l="Change">${chg(m.chg)}</td><td class="num" data-l="Position">${m.pos.toFixed(1)}</td>`:'<td class="num mute" data-l="Clicks">No access</td><td></td><td></td>')+`<td class="num" data-l="Score">${m.score}</td><td class="num" data-l="Errors">${nf(level(m,'Error'))}</td><td class="num" data-l="Warnings">${nf(level(m,'Warning'))}</td></tr>`}).join('');
+ $('#more').hidden=rows.length<=20;$('#more').textContent=all?'Show fewer':`Show all ${rows.length} websites`;
+ $$('#tbl th').forEach(t=>t.dataset.k===sort?t.setAttribute('aria-sort',dir>0?'ascending':'descending'):t.removeAttribute('aria-sort'));
 }
-['q','grp','sem'].forEach(i=>$('#'+i).addEventListener('input',table));$('#more').addEventListener('click',()=>{all=!all;table()});
-document.querySelectorAll('#tbl th').forEach(t=>t.querySelector('button').addEventListener('click',()=>{const k=t.dataset.k;if(sort===k)dir=-dir;else{sort=k;dir=k==='h'||k==='g'?1:-1}table()}));
+function overview(){
+ const ms=SITES.map(s=>M[s.h]),on=ms.filter(m=>m.access),now=on.reduce((n,m)=>n+m.clicks,0),was=on.reduce((n,m)=>n+m.clicks/(1+m.chg/100),0),errs=ms.reduce((n,m)=>n+level(m,'Error'),0),wk=ms.reduce((n,m)=>n+m.weeks[7].found-m.weeks[7].fixed,0);
+ $('#run-line').textContent=`Last check: ${day(0)}, 05:02 · Google data up to ${day(3)}`;
+ $('#o-facts').innerHTML=[[nf(ms.length),'websites monitored'],[nf(now),`clicks from Google, 28 days (${chg((now/was-1)*100)})`],[nf(errs),`errors (${wk<0?plural(-wk,'problem')+' fewer':wk>0?plural(wk,'problem')+' more':'no change'} this week)`],[Math.round(ms.reduce((n,m)=>n+m.score,0)/ms.length)+' / 100','average health score']].map(([b,t])=>`<div><b>${b}</b><span>${t}</span></div>`).join('');
+ const by=on.filter(m=>m.clicks>=300).sort((a,b)=>a.chg-b.chg),row=m=>`<tr><td>${link(m.h)}</td><td class="num">${chg(m.chg)}</td></tr>`;
+ $('#o-moves').innerHTML=[...by.slice(-3).reverse(),...by.slice(0,3).reverse()].map(row).join('');
+ $('#o-fix').innerHTML=grouped().filter(g=>C[g.k][0]!=='Notice').sort((a,b)=>b.sites.length-a.sites.length).slice(0,5).map(g=>`<tr><td><a href="#problems">${C[g.k][1]}</a></td><td class="num">${plural(g.sites.length,'site')}</td></tr>`).join('');
+ table();
+}
+['q','grp','show'].forEach(i=>$('#'+i).addEventListener('input',table));$('#more').addEventListener('click',()=>{all=!all;table()});
+$$('#tbl th').forEach(t=>t.querySelector('button').addEventListener('click',()=>{const k=t.dataset.k;if(sort===k)dir=-dir;else{sort=k;dir=k==='h'||k==='pos'||k==='score'?1:-1}table()}));
 
 /* Problems */
-function renderProblems(){
-$('#plist').innerHTML=ORDER.map(k=>`<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b>${cnt(k)} sites</b></summary><div class="inside">${fix(k)}<ul class="cols">${SITES.filter(s=>s.b.includes(k)).map(s=>`<li><a href="#${id(s.h)}">${esc(s.h)}</a></li>`).join('')}</ul></div></details>`).join('');
-const sum={};for(const [h,d] of Object.entries(DEEP))for(const p of d.problems)(sum[p.k]??=[]).push([h,p.n]);
-const tot=k=>sum[k].reduce((n,x)=>n+x[1],0);
-$('#dlist').innerHTML=Object.keys(sum).filter(k=>k!=='soft404'&&k!=='sitemap').sort((a,b)=>RANK[C[a][0]]-RANK[C[b][0]]||tot(b)-tot(a)).map(k=>`<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b>${nf(tot(k))} page${tot(k)===1?'':'s'}</b></summary><div class="inside">${fix(k)}<ul>${sum[k].map(([h,n])=>`<li><a href="#${id(h)}">${esc(h)}</a>: ${nf(n)}</li>`).join('')}</ul></div></details>`).join('');
-
+let lev='';
+const grouped=()=>{const g={};for(const s of SITES)for(const p of M[s.h].problems)(g[p.k]??={k:p.k,n:0,sites:[]},g[p.k].n+=p.n,g[p.k].sites.push([s.h,p]));return Object.values(g).sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.sites.length-a.sites.length||b.n-a.n)};
+function problems(){
+ $$('#levels button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===lev));
+ $('#plist').innerHTML=grouped().filter(g=>!lev||C[g.k][0]===lev).map(g=>{const whole=g.sites.every(x=>x[1].site);return `<details><summary>${chip(C[g.k][0])}<span>${C[g.k][1]}${g.sites.every(x=>x[1].real)?REAL:''}</span><b>${plural(g.sites.length,'site')}${whole?'':', '+plural(g.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[g.k][2]}</p><ul class="cols">${g.sites.sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])).map(([h,p])=>`<li>${link(h)}${p.site?'':': '+nf(p.n)}</li>`).join('')}</ul></div></details>`}).join('');
 }
+$('#levels').addEventListener('click',e=>{const b=e.target.closest('button');if(b){lev=b.dataset.l;problems()}});
 
-/* One site */
-const opt=s=>`<option value="${id(s.h)}">${esc(s.h)}</option>`;
-const renderPick=()=>{$('#pick').innerHTML=`<optgroup label="Checked in depth">${SITES.filter(s=>DEEP[s.h]).map(opt).join('')}</optgroup><optgroup label="Home page only">${SITES.filter(s=>!DEEP[s.h]).sort((a,b)=>a.h.localeCompare(b.h)).map(opt).join('')}</optgroup>`};
+/* One website */
 $('#pick').addEventListener('change',e=>{location.hash=e.target.value});
-let series=null;const MON=['Sep 25','Oct','Nov','Dec','Jan 26','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov'],FULL=['September 2025','October 2025','November 2025','December 2025','January 2026','February 2026','March 2026','April 2026','May 2026','June 2026','July 2026','August 2026','September 2026','October 2026','November 2026'];
+let metric='clicks';const LABEL={clicks:'clicks',shown:'times shown',pos:'average position'},T0=12;
 function draw(at=null){
- const svg=$('#chart');if(!svg||!series)return;const W=svg.clientWidth,H=240,L=58,R=20,T=12,B=30,n=series.length-1;if(!W)return;
- const raw=Math.max(...series),st=[250,500,1000,2000,2500,5000,10000].find(s=>raw/s<=4)||20000,max=Math.ceil(raw/st)*st,x=i=>L+i*(W-L-R)/n,y=v=>T+(1-v/max)*(H-T-B);
- let o='';for(let v=0;v<=max;v+=st)o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${v?'#ece8e9':'#bdb7b9'}"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${nf(v)}</text>`;
- const step=W<520?4:2;series.forEach((v,i)=>{if(i%step===0)o+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle">${MON[i]}</text>`});
- o+=`<polyline points="${series.map((v,i)=>x(i)+','+y(v)).join(' ')}" fill="none" stroke="#b7202e" stroke-width="2" stroke-linejoin="round"/>`;
- const i=at??n;if(at!=null)o+=`<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H-B}" stroke="#8b8587"/>`;
- o+=`<circle cx="${x(i)}" cy="${y(series[i])}" r="5" fill="#b7202e" stroke="#fff" stroke-width="2"/>`;svg.innerHTML=o;
- $('#read').innerHTML=`<b>${FULL[i]}:</b> ${nf(series[i])} clicks`;
- svg.onpointermove=e=>{const r=svg.getBoundingClientRect();draw(Math.max(0,Math.min(n,Math.round((e.clientX-r.left-L)/((W-L-R)/n)))))};svg.onpointerleave=()=>draw();
+ const svg=$('#chart'),m=cur&&M[cur.h];if(!m||!m.access)return;const data=m.months[metric],dates=monthNames(),Wd=svg.clientWidth,H=240,L=64,R=24,B=30,n=data.length-1;if(!Wd)return;
+ const isPos=metric==='pos',raw=Math.max(...data),steps=isPos?[1,2,5,10]:[1,2,5,10,20,25,50,100,200,250,500,1000,2000,2500,5000,10000,20000,25000,50000,100000,200000,250000,500000,1000000,2000000,5000000],st=steps.find(s=>raw/s<=5)||steps.at(-1),max=Math.ceil(raw/st)*st,x=i=>L+i*(Wd-L-R)/n,y=v=>isPos?T0+v/max*(H-T0-B):T0+(1-v/max)*(H-T0-B);
+ let o='';for(let v=0;v<=max;v+=st){if(isPos&&!v)continue;o+=`<line x1="${L}" x2="${Wd-R}" y1="${y(v)}" y2="${y(v)}" stroke="${!isPos&&!v?'#bdb7b9':'#ece8e9'}"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${nf(v)}</text>`}
+ const step=Wd<520?4:2;data.forEach((v,i)=>{if(i%step===0)o+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle">${mon(dates[i])}</text>`});
+ o+=`<polyline points="${data.map((v,i)=>x(i)+','+y(v)).join(' ')}" fill="none" stroke="#b7202e" stroke-width="2" stroke-linejoin="round"/>`;
+ const i=at??n;if(at!=null)o+=`<line x1="${x(i)}" x2="${x(i)}" y1="${T0}" y2="${H-B}" stroke="#8b8587"/>`;
+ o+=`<circle cx="${x(i)}" cy="${y(data[i])}" r="5" fill="#b7202e" stroke="#fff" stroke-width="2"/>`;svg.innerHTML=o;
+ $('#read').innerHTML=`<b>${mon(dates[i],true)}:</b> ${isPos?'average position '+data[i].toFixed(1)+' (lower is better)':nf(data[i])+' '+LABEL[metric]}`;
+ svg.onpointermove=e=>{const r=svg.getBoundingClientRect();draw(Math.max(0,Math.min(n,Math.round((e.clientX-r.left-L)/((Wd-L-R)/n)))))};svg.onpointerleave=()=>draw();
  svg.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();draw(Math.max(0,Math.min(n,i+d)))}};
 }
-const ro=new ResizeObserver(()=>draw());
-const stag='<span class="chip sample">Sample data</span>',rtag='<span class="chip real">Real results</span>';
+new ResizeObserver(()=>draw()).observe($('#chart'));
+$$('[data-m]').forEach(b=>b.addEventListener('click',()=>{metric=b.dataset.m;$$('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
+const grid=(heads,rows)=>`<thead><tr>${heads.map((h,i)=>`<th${i?' class="num"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>i?`<td class="num" data-l="${heads[i]}">${c}</td>`:`<td class="first">${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
 const short=u=>u.replace(/^https:\/\/[^/]+/,'')||'/';
-const searches=(rows,win)=>{const l=win?'Times shown':'Clicks';return `<table class="stack"><thead><tr><th>Search</th><th class="num">${l}</th><th class="num">Position</th></tr></thead><tbody>${rows.map(r=>`<tr><td class="first">${esc(r[0])}</td><td class="num" data-l="${l}">${nf(r[1])}</td><td class="num" data-l="Position">${r[2].toFixed(1)}</td></tr>`).join('')}</tbody></table>`};
 function site(s){
- const d=DEEP[s.h],m=SAMPLE[s.h];$('#s-h').textContent=s.h;$('#s-t').textContent=s.t||'No title on the home page';$('#pick').value=id(s.h);series=null;ro.disconnect();
- if(!d){$('#s-body').innerHTML=`<div class="facts ${s.v!=null?'three':'pair'}"><div><b>${s.b.length}</b><span>problems on the home page and sitemap</span></div><div><b>${s.v!=null?nf(s.v):'None'}</b><span>${s.v!=null?'search visits a month, estimate':'search figures: not monitored today'}</span></div>${s.v!=null?`<div><b>${chg(s.c)}</b><span>change in search visits</span></div>`:''}</div>
- <div class="panel"><div class="head"><h2>Problems and how to fix them</h2>${rtag}</div>${s.b.map(k=>`<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b></b></summary><div class="inside">${fix(k)}</div></details>`).join('')}</div>
- <p class="note">Only the home page and sitemap were checked for this site. To see the full view, open <a href="#${id('kjsce.somaiya.edu')}">KJSCE</a>, <a href="#${id('kjsit.somaiya.edu.in')}">KJSIT</a> or <a href="#${id('iti.somaiya.edu.in')}">ITI</a>.</p>`;return}
- const lv=l=>d.problems.filter(p=>C[p.k][0]===l).reduce((n,p)=>n+p.n,0);
- $('#s-body').innerHTML=`<div class="facts"><div><b>${d.score} / 100</b><span>health score for the pages checked</span></div><div><b>${nf(d.checked)}</b><span>addresses checked${d.more?', more remain':''}</span></div><div><b>${nf(lv('Error'))}</b><span>errors</span></div><div><b>${nf(lv('Warning'))}</b><span>warnings</span></div></div>
- <div class="panel"><div class="head"><h2>Problems and how to fix them</h2>${rtag}</div>${d.problems.map(p=>`<details><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}</span><b>${p.site?'Whole site':nf(p.n)}</b></summary><div class="inside">${fix(p.k)}${p.ex.length?`<ul>${p.ex.map(e=>`<li><a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(short(e.u))}</a>${e.d?`<span class="sub">${esc(e.d)}</span>`:''}</li>`).join('')}</ul>${p.n>p.ex.length?`<p class="mute" style="margin:8px 0 0">Showing ${p.ex.length} of ${nf(p.n)}. The real dashboard lists up to 100.</p>`:''}`:''}</div></details>`).join('')}</div>
- <div class="panel"><div class="head"><h2>Clicks from Google each month</h2>${stag}</div><p id="read"></p><svg id="chart" role="img" tabindex="0" aria-label="Sample monthly clicks, September 2025 to November 2026. Use the left and right arrow keys to read each month."></svg></div>
- <div class="two"><div class="panel"><div class="head"><h2>Top searches</h2>${stag}</div><p class="mute">The searches that bring the most people to this site.</p>${searches(m.top)}</div><div class="panel"><div class="head"><h2>Easy wins</h2>${stag}</div><p class="mute">Shown often, but just below the top results.</p>${searches(m.win,1)}</div></div>`;
- series=m.s;ro.observe($('#chart'));
+ cur=s;const m=M[s.h],none='<b>None</b>';$('#s-h').textContent=s.h;$('#s-t').textContent=s.t||'No title on the home page';$('#pick').value=id(s.h);$('#s-open').href='https://'+s.h+'/';
+ $('#s-facts').innerHTML=[[m.access?nf(m.clicks):'No access','clicks, 28 days'+(m.access?` (${chg(m.chg)})`:'')],[m.access?nf(m.shown):'No access','times shown on Google'],[m.access?m.pos.toFixed(1):'No access','average position'],[m.score+' / 100','health score'+(m.scoreReal?REAL:'')],[`${nf(m.indexed)} of ${nf(m.pages)}`,'pages found in Google'],[m.speed+' / 100','mobile speed, home page']].map(([b,t])=>`<div><b>${b}</b><span>${t}</span></div>`).join('');
+ $('#chart').style.display=m.access?'':'none';$('#read').hidden=!m.access;$('#s-search').hidden=!m.access;$('#no-access').textContent=m.access?'':'No Google Search Console access for this website yet, so clicks and searches are not shown. Technical checks below still run.';
+ $('#s-top').innerHTML=grid(['Search','Clicks','Change','Position'],m.top.map(r=>[esc(r[0]),nf(r[1]),chg(r[3]),r[2].toFixed(1)]));
+ $('#s-win').innerHTML=grid(['Search','Times shown','Position'],m.win.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)]));
+ $('#s-pages').innerHTML=m.access?grid(['Page','Clicks','Position'],m.pageRows.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)])):'<tbody><tr><td class="mute">Needs Google access.</td></tr></tbody>';
+ $('#s-prob').innerHTML=m.problems.slice().sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.site-a.site||b.n-a.n).map(p=>`<details><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}${p.real?REAL:''}</span><b>${p.site?'Whole site':plural(p.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[p.k][2]}</p>${p.ex.length?`<ul>${p.ex.map(e=>`<li><a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(short(e.u))}</a>${e.d?`<span class="sub">${esc(e.d)}</span>`:''}</li>`).join('')}</ul>${p.n>p.ex.length?`<p class="mute" style="margin:8px 0 0">Showing ${p.ex.length} of ${nf(p.n)}. The finished dashboard lists up to 100.</p>`:''}`:p.site?'':'<p class="mute" style="margin:0">The affected pages are listed here, with links. See KJSCE for a real example.</p>'}</div></details>`).join('');
+ $('#s-index').innerHTML=`Google has <b>${nf(m.indexed)}</b> of <b>${nf(m.pages)}</b> pages${m.indexed<m.pages?'. Why the others are missing:':'.'}`;$('#s-why').innerHTML=`<tbody>${m.why.map(([t,n])=>`<tr><td>${t}</td><td class="num">${nf(n)}</td></tr>`).join('')}</tbody>`;
+ $('#s-weeks').innerHTML=`<thead><tr><th>Week ending</th><th class="num">Found</th><th class="num">Fixed</th></tr></thead><tbody>${m.weeks.map((w,i)=>`<tr><td>${day((7-i)*7)}</td><td class="num">${w.found}</td><td class="num">${w.fixed}</td></tr>`).reverse().join('')}</tbody>`;
 }
+$('#print').addEventListener('click',()=>{$$('#s-prob details').forEach(d=>{d.open=true});print()});
+
+/* Connection */
+function connection(){
+ const rows=a=>`<tbody>${a.map(([x,y])=>`<tr><td>${x}</td><td class="num">${y}</td></tr>`).join('')}</tbody>`,pages=SITES.reduce((n,s)=>n+M[s.h].pages,0),no=SITES.filter(s=>!M[s.h].access);
+ $('#c-run').innerHTML=rows([['Started',day(0)+', 00:30'],['Finished',day(0)+', 05:02'],['Result','<span class="yes">Completed</span>'],['Websites checked',nf(SITES.length)],['Pages known',nf(pages)],['Google data up to',day(3)],['Next check',day(-1)+', 00:30']]);
+ $('#c-groups').innerHTML=rows([...['Institute','Admissions','Event','Other'].map(g=>[g,nf(SITES.filter(s=>s.g===g).length)]),['<b>Total</b>',`<b>${nf(SITES.length)}</b>`]]);
+ $('#c-noacc').innerHTML=no.map(s=>`<li>${link(s.h)}</li>`).join('')||'<li>None</li>';$('#c-sheet').href='https://docs.google.com/spreadsheets/d/'+SeoSheet.SHEET_ID+'/edit';
+}
+
+/* Export: first line says it is sample data; cells cannot run as formulas */
+const cell=v=>{let s=String(v??'');if(/^\s*[=+@-]|^[\t\r]/.test(s)&&!/^-?\d+(\.\d+)?$/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+function save(name,rows){const u=URL.createObjectURL(new Blob(['﻿'+[['SAMPLE DATA from the SEO Monitoring prototype. Do not use for reporting.'],...rows].map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'})),a=document.createElement('a');a.href=u;a.download=`seo-prototype-sample-${name}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+$('#csv-sites').addEventListener('click',()=>save('websites',[['Website','Title','Group','Clicks 28 days','Change %','Position','Score','Errors','Warnings'],...listed().map(s=>{const m=M[s.h];return [s.h,s.t,s.g,m.clicks??'No access',m.chg,m.pos,m.score,level(m,'Error'),level(m,'Warning')]})]));
+const lines=h=>M[h].problems.flatMap(p=>(p.ex.length?p.ex:[{u:'',d:''}]).map(e=>[h,C[p.k][0],C[p.k][1],p.site?'Whole site':p.n,e.u,e.d,C[p.k][2],p.real?'Real':'Sample'])),PH=['Website','Level','Problem','Pages','Example page','Detail','How to fix','Source'];
+$('#csv-site').addEventListener('click',()=>save('problems-'+cur.h,[PH,...lines(cur.h)]));$('#csv-problems').addEventListener('click',()=>save('problems',[PH,...SITES.flatMap(s=>lines(s.h)).filter(r=>!lev||r[1]===lev)]));
+
+/* Proposal: every word comes from the Sheet */
+const tip=e=>{const a=e.target.closest('a');if(a)$('#tip').textContent=a.getAttribute('aria-label')};$('#grid').addEventListener('pointerover',tip);$('#grid').addEventListener('focusin',tip);
+const yn=v=>v==='Yes'?'<span class="yes">Yes</span>':v==='No'?'<span class="no">No</span>':esc(v),rows=k=>PROP[k]||[];
+function proposal(){
+ const [head,...body]=rows('Compare'),now=head?.[1]||'today',cnt=k=>SITES.filter(s=>s.b.includes(k)).length;
+ $('#p-intro').innerHTML=rows('Intro').map(([h,t])=>(h?`<h1>${esc(h)}</h1>`:'')+`<p>${h?esc(t):'<b>'+esc(t)+'</b>'}</p>`).join('');
+ $('#grid').innerHTML=SITES.map(s=>`<a href="#${id(s.h)}" class="${s.v!=null?'on':''}" aria-label="${esc(s.h)}${s.v!=null?', '+esc(now):', not covered today'}"></a>`).join('');
+ $('#have').textContent=SITES.filter(s=>s.v!=null).length;$('#k-now').textContent=now;$('#rest').textContent=SITES.filter(s=>s.v==null).length;
+ $('#found').innerHTML=HOME.map(k=>`<div><span>${C[k][1]}</span><span class="track"><i style="width:${cnt(k)/SITES.length*100}%"></i></span><b class="num">${cnt(k)}</b></div>`).join('');
+ $('#p-finding').innerHTML=rows('Finding').map(([h,t])=>`<p class="note"><b>${esc(h)}</b> ${esc(t)}</p>`).join('');$('#p-note').innerHTML=rows('Note').map(([,t])=>`<p class="note">${esc(t)}</p>`).join('');
+ $('#p-compare').innerHTML=head?`<thead><tr>${head.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${body.map(([a,b,c])=>`<tr><td class="first"><b>${esc(a)}</b></td><td data-l="${esc(head[1])}">${yn(b)}</td><td data-l="${esc(head[2])}">${yn(c)}</td></tr>`).join('')}</tbody>`:'';
+ $('#p-plan').innerHTML=rows('Plan').map(([a,b,c])=>`<li class="${/approve/i.test(a)?'ask':''}"><b>${esc(a)}</b><div><h3>${esc(b)}</h3><p>${esc(c)}</p></div></li>`).join('');
+ $('#p-cost').innerHTML=rows('Cost').map(([a,b])=>`<tr><td class="first"><b>${esc(a)}</b></td><td>${esc(b)}</td></tr>`).join('');$('#p-need').innerHTML=rows('Need').map(([a,b])=>`<li><b>${esc(a)}</b> ${esc(b)}</li>`).join('');
+}
+
 let first=true;
 function route(){
  if(!ready)return;
- const h=location.hash.slice(1),v=VIEWS.includes(h)?h:byId[h]?'site':'proposal';
+ const h=location.hash.slice(1),v=VIEWS.includes(h)?h:byId[h]?'site':'overview';
  for(const n of VIEWS)$('#v-'+n).hidden=n!==v;
- if(v==='site'){const s=byId[h]||SITES.find(s=>DEEP[s.h])||SITES[0];if(s){site(s);draw();}}
- document.querySelectorAll('nav a').forEach(a=>a.getAttribute('href')==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ if(v==='site'){site(byId[h]||cur&&byId[id(cur.h)]||SITES.find(s=>DEEP[s.h])||SITES[0]);draw()}
+ $$('nav a').forEach(a=>a.getAttribute('href')==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
  if(!first)scrollTo(0,0);first=false;
 }
 addEventListener('hashchange',route);
@@ -239,10 +321,10 @@ function clear(note){
  run++;token='';expires=0;email='';pending=false;wipe();say(note);buttons();
 }
 function wipe(){
- SITES=[];DEEP={};SAMPLE={};PROP={};byId={};ready=false;series=null;for(const n of VIEWS)$('#v-'+n).hidden=true;
- for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#dlist','#pick','#s-body'])$(x).innerHTML='';
- for(const x of ['#s-h','#s-t','#have','#rest','#count'])$(x).textContent='';
- $('#foot').hidden=true;$('#gate').hidden=false;
+ SITES=[];DEEP={};SAMPLE={};PROP={};M={};byId={};ready=false;cur=null;for(const n of VIEWS)$('#v-'+n).hidden=true;
+ for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#pick','#o-facts','#o-moves','#o-fix','#s-facts','#chart','#s-top','#s-win','#s-prob','#s-pages','#s-index','#s-why','#s-weeks','#c-run','#c-groups','#c-noacc'])$(x).innerHTML='';
+ for(const x of ['#s-h','#s-t','#have','#rest','#count','#k-now','#read','#run-line'])$(x).textContent='';
+ $('#demo').hidden=$('#foot').hidden=true;$('#gate').hidden=false;
 }
 async function read(url){
  const res=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(20000)});
@@ -257,8 +339,10 @@ async function load(){
   const d=await read(`https://sheets.googleapis.com/v4/spreadsheets/${SeoSheet.SHEET_ID}/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&${q}`);if(mine!==run)return;
   const m=SeoSheet.map(Object.fromEntries(keys.map((k,i)=>[k,d.valueRanges?.[i]?.values||[]])));
   SITES=m.sites.sort((a,b)=>(b.v??-1)-(a.v??-1)||a.h.localeCompare(b.h));SITES.forEach(s=>{s.b=s.b.filter(known)});DEEP=m.deep;for(const x of Object.values(DEEP))x.problems=x.problems.filter(p=>known(p.k));
-  SAMPLE=m.sample;PROP=m.proposal;byId=Object.fromEntries(SITES.map(s=>[id(s.h),s]));ready=true;say('');$('#gate').hidden=true;$('#foot').hidden=false;
-  renderProposal();table();renderProblems();renderPick();const y=scrollY,f=first;first=true;route();if(!f)scrollTo(0,y);
+  SAMPLE=m.sample;PROP=m.proposal;byId=Object.fromEntries(SITES.map(s=>[id(s.h),s]));ready=true;say('');$('#gate').hidden=true;$('#demo').hidden=$('#foot').hidden=false;
+  M=Object.fromEntries(SITES.map(s=>[s.h,SeoSample.make(s,DEEP[s.h],SAMPLE[s.h])]));
+  $('#pick').innerHTML=SITES.slice().sort((a,b)=>a.h.localeCompare(b.h)).map(s=>`<option value="${id(s.h)}">${esc(s.h)}</option>`).join('');
+  proposal();overview();problems();connection();const y=scrollY,f=first;first=true;route();if(!f)scrollTo(0,y);
  }catch(e){if(mine!==run)return;
   const t=e.name==='TimeoutError'?'Google took too long to answer. Try again.':e.message;
   if(e.status===401){shared?.clear('Google authorization expired. Connect with Google again.');clear(t)}else{wipe();say(t)}

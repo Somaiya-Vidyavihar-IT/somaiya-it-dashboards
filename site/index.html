@@ -14,7 +14,7 @@ if(preview||location.hostname==='127.0.0.1'){
  const tab=document.createElement('a');tab.href='#seo-monitoring';tab.textContent='SEO';document.getElementById('dash-tabs').append(tab);
  const card=document.querySelector('.card').cloneNode(true),link=card.querySelector('a');card.setAttribute('aria-labelledby','card-seo');
  card.querySelector('.tag').textContent='PROTOTYPE · DEV PREVIEW ONLY';card.querySelector('h2').id='card-seo';card.querySelector('h2').textContent='SEO Monitoring';
- card.querySelector('p').textContent='Proposal and clickable prototype: search performance and technical checks for every Somaiya website.';
+ card.querySelector('p').textContent='Working prototype with sample data: search performance, health scores and technical problems for every Somaiya website.';
  link.setAttribute('href','seo-monitoring/');link.setAttribute('aria-label','Open SEO Monitoring prototype');document.querySelector('.grid').append(card);
 }
 document.querySelectorAll('.card a').forEach(a=>a.onclick=e=>{e.preventDefault();location.hash=a.getAttribute('href').replace(/\/$/,'');});
