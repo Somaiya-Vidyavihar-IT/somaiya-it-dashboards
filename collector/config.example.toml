@@ -152,3 +152,8 @@ ap_subnets = []                           # e.g. ["<PILOT_AP_SUBNET>/24"]
 start = "19:30"
 end = "06:00"
 zero_checks = 3
+
+# NTP for access switches (`netmon ntp-set`, run by hand). It only checks for now: show commands and ping.
+[ntp]
+servers = []                              # the campus NTP servers, main first, e.g. ["<NTP_SERVER_1>", "<NTP_SERVER_2>"]
+wait_institutes = []                      # institutes to leave alone for now, spelled as in [[subnets]]

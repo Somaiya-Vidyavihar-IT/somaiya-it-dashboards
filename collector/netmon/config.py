@@ -164,7 +164,8 @@ def validate(raw):
     # cctv.email_team is its own list: it never falls back to server.network_team (dashboard access only).
     cctv = validate_cctv(raw.get("cctv", {}))
     ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
-    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver}
+    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver,
+            "ntp": validate_ntp(raw.get("ntp", {}))}
 
 
 HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -201,6 +202,21 @@ def validate_ap_saver(raw):
     if sv["enabled"] and not sv["ap_nets"]:
         raise ConfigError("ap_saver.ap_subnets must list the pilot APs' subnet(s) when ap_saver is enabled")
     return sv
+
+
+def validate_ntp(raw):
+    """[ntp]: the campus NTP servers (main first) and the institutes `netmon ntp-set` leaves alone for now."""
+    ntp = {"servers": raw.get("servers", []), "wait_institutes": raw.get("wait_institutes", [])}
+    for key, value in ntp.items():
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ConfigError(f'ntp.{key} must be a list of texts, e.g. ["..."]')
+        ntp[key] = [v.strip() for v in value if v.strip()]
+    try:
+        if len({ipaddress.IPv4Address(s) for s in ntp["servers"]}) != len(ntp["servers"]):
+            raise ValueError("the same server is listed twice")
+    except ValueError as exc:
+        raise ConfigError(f"ntp.servers must list IPv4 addresses, the main server first: {exc}")
+    return ntp
 
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
