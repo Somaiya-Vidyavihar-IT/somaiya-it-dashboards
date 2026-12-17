@@ -9,6 +9,7 @@
   python -m netmon [--config PATH] capture --ip 10.0.0.1 [--platform auto|cisco_ios|cisco_nxos|cisco_s300] | --wlc 10.0.0.5
   python -m netmon [--config PATH] cctv
   python -m netmon [--config PATH] apsaver [--report [--nights N]]
+  python -m netmon [--config PATH] ntp-set --all | --pilot | --institute NAME ... | --ip 10.0.0.1 ... [--samples]
   python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr | hikvision
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] cctv-recording
@@ -40,6 +41,14 @@ def main(argv=None):
                                         "at night) and record which ports would be turned off / on; never changes a switch")
     sv.add_argument("--report", action="store_true", help="print the summary of the last nights instead of checking")
     sv.add_argument("--nights", type=int, default=14)
+    nt = sub.add_parser("ntp-set", help="check which access switches need NTP and whether the saved login can configure "
+                                        "them (read-only: show commands and ping)")
+    which = nt.add_mutually_exclusive_group(required=True)
+    which.add_argument("--all", action="store_true", help="every access switch that needs NTP")
+    which.add_argument("--pilot", action="store_true", help="one switch per model and firmware")
+    which.add_argument("--institute", action="append", default=[], help="an institute as named on the dashboard (repeatable)")
+    which.add_argument("--ip", action="append", default=[], help="one switch (repeatable)")
+    nt.add_argument("--samples", action="store_true", help="also save the output of the fixed show commands, without secrets")
     f = sub.add_parser("refresh", help="re-read one switch from the last full run and rebuild the snapshot")
     f.add_argument("--ip", required=True)
     f.add_argument("--by", default="")
@@ -116,6 +125,9 @@ def main(argv=None):
             print(apsaver.report(cfg, args.nights))
             return 0
         return apsaver.run(cfg)
+    if args.cmd == "ntp-set":
+        from . import ntpset
+        return ntpset.run(cfg, every=args.all, institutes=args.institute, ips=args.ip, pilot=args.pilot, samples=args.samples)
     if args.cmd == "cctv-recording":
         return _cctv_recording(cfg)
     if args.cmd == "cctv-mail-test":
@@ -222,6 +234,13 @@ def main(argv=None):
                   f"off after {sv['zero_checks']} checks with 0 clients (no switch is ever changed)")
         else:
             print("  AP saver: off")
+        ntp = cfg["ntp"]
+        if ntp["servers"]:
+            waiting = len(ntp["wait_institutes"])
+            print(f"  NTP tool: {len(ntp['servers'])} server{'s' * (len(ntp['servers']) != 1)}, "
+                  f"{waiting} institute{'s' * (waiting != 1)} waiting (read-only check)")
+        else:
+            print("  NTP tool: not set up")
         return 1 if missing else 0
 
 

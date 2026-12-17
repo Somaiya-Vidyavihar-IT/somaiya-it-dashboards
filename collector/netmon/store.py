@@ -11,12 +11,13 @@ REFRESH_STALE_SECONDS = 15 * 60  # one switch: login + about a dozen show comman
 UPLINKS_STALE_SECONDS = 570
 # The hourly WLC task is stopped by Task Scheduler after 20 minutes; a lock older than 25 was left by a stopped read.
 WLC_STALE_SECONDS = 25 * 60
+NTP_STALE_SECONDS = 2 * 3600  # netmon ntp-set, run by hand
 WRITE_TRIES, WRITE_RETRY_SECONDS = 5, 0.2
 
 
 def _stale(name):
     return {"refresh.lock": REFRESH_STALE_SECONDS, "uplinks.lock": UPLINKS_STALE_SECONDS,
-            "wlc.lock": WLC_STALE_SECONDS}.get(name, LOCK_STALE_SECONDS)
+            "wlc.lock": WLC_STALE_SECONDS, "ntp.lock": NTP_STALE_SECONDS}.get(name, LOCK_STALE_SECONDS)
 
 
 class Store:

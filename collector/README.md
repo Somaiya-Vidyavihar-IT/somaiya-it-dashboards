@@ -99,8 +99,12 @@ A plain-language, step-by-step guide for the network team is kept in the network
 C:\netmon\netmon fingerprint                  # read-only: SSH banner + web title of every collected switch model -> data\fingerprint.txt
 C:\netmon\netmon uplinks                      # one uplink load round (the netmon-uplinks task runs this)
 C:\netmon\netmon wlc                          # read the WLCs again now (the netmon-wlc task runs this every hour)
+C:\netmon\netmon ntp-set --pilot --samples    # read-only: does the saved login work on one switch per model and firmware; saves cleaned output
+C:\netmon\netmon ntp-set --all                # read-only: the same check on every access switch that needs NTP -> data\ntp\check-*.xlsx
 C:\netmon\netmon forget --ip 10.0.0.5         # remove a Down or SSH-failed switch (example address); the page's Remove button does the same
 ```
+
+`ntp-set` needs an `[ntp]` section with the NTP `servers` in `config.toml`. It sends show commands and pings, changes nothing, and lists the result per switch (OK so far, No admin rights, Password expired, Login failed, No saved login, Could not read). Ctrl+C stops it and keeps what was read.
 
 Run `fingerprint` once after updating and before trusting the scan. If Nexus, SG, CBS or C1300 switches do not match the default Cisco patterns, add patterns to `cisco_ssh_banners` / `cisco_web_patterns` in `C:\netmon\config.toml`.
 

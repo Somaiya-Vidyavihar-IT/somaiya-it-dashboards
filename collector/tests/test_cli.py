@@ -264,6 +264,27 @@ class Cli(unittest.TestCase):
             cli.main(["--help"])
         self.assertIn("remove a Down or SSH-failed switch", " ".join(out.getvalue().split()))
 
+    def test_ntp_set_needs_exactly_one_choice(self):
+        with mock.patch.object(config, "load", return_value=self.cfg), mock.patch("logging.basicConfig"), \
+                mock.patch("logging.FileHandler"), mock.patch("netmon.ntpset.run", return_value=0) as run:
+            self.assertEqual(cli.main(["ntp-set", "--pilot", "--samples"]), 0)
+            run.assert_called_once_with(self.cfg, every=False, institutes=[], ips=[], pilot=True, samples=True)
+            self.assertEqual(cli.main(["ntp-set", "--ip", "10.0.0.1", "--ip", "10.0.0.2"]), 0)
+            self.assertEqual(run.call_args.kwargs["ips"], ["10.0.0.1", "10.0.0.2"])
+            self.assertEqual(cli.main(["ntp-set", "--institute", "A B"]), 0)
+            self.assertEqual(run.call_args.kwargs["institutes"], ["A B"])
+            for argv in (["ntp-set"], ["ntp-set", "--all", "--pilot"], ["ntp-set", "--all", "--apply"]):
+                with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stop:
+                    cli.main(argv)
+                self.assertEqual(stop.exception.code, 2)
+            self.assertEqual(run.call_count, 3)
+
+    def test_check_config_ntp_line(self):
+        self.assertIn("  NTP tool: not set up", self._check_config_out())
+        raw = {**self._raw(), "ntp": {"servers": ["10.9.0.25", "10.9.0.26"], "wait_institutes": ["WAIT"]}}
+        with mock.patch.object(self, "_raw", return_value=raw):
+            self.assertIn("  NTP tool: 2 servers, 1 institute waiting (read-only check)", self._check_config_out())
+
 
 if __name__ == "__main__":
     unittest.main()

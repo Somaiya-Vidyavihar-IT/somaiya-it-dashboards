@@ -4,10 +4,15 @@ This module only reads. It logs in with the account that worked on the last run 
 the fixed commands below: show commands, and ping to the NTP servers in the configuration.
 """
 import logging
+import os
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from . import clock, devices
+from . import clock, creds, devices
 from .ntpclean import clean_config, clean_output
-from .ntpselect import switch_type
+from .ntpselect import select, switch_type
+from .reports import NTP_TEXT, safe_cell
+from .store import Store, stamp
 from .sx import PasswordExpired
 
 log = logging.getLogger("netmon.ntpset")
@@ -95,3 +100,129 @@ def _read(conn, platform, cfg, samples, row, done):
             return done("OK so far", f"Samples stopped at {command}: {devices._short_error(exc)}")
         row["samples"][command] = (clean_config if command in CONFIGURATIONS else clean_output)(text)
     return done("OK so far")
+
+
+WORKERS = 5
+MAX_SAMPLES = 20
+HEADS = ["Institute", "Switch", "IP", "Type", "Login set", "Result", "Detail", "NTP now", "Servers now", "Clock off by (s)"]
+
+
+def run(cfg, *, every=False, institutes=(), ips=(), pilot=False, samples=False, out=print):
+    """The command. 0 = finished, 1 = nothing done or stopped, 2 = something else is running."""
+    if not cfg["ntp"]["servers"]:
+        out("The NTP tool is not set up: add the NTP servers under [ntp] servers in config.toml.")
+        return 1
+    store = Store(cfg["collector"]["data_dir"])
+    devices_now = (store.read("latest.json", default={}) or {}).get("devices") or []
+    if not any(d.get("clock") for d in devices_now):
+        out("There is no NTP data yet. Run a full discovery with the updated collector first.")
+        return 1
+    if store.running():
+        out("A discovery run is active. Try again when it finishes.")
+        return 2
+    try:
+        chosen, left = select(devices_now, cfg["ntp"], every=every, institutes=institutes, ips=ips, pilot=pilot)
+    except ValueError as exc:
+        out(str(exc))
+        return 1
+    if not chosen and not left:
+        out("No switch needs NTP in this selection.")
+        return 1
+    if samples and len(chosen) > MAX_SAMPLES:
+        out(f"--samples is for at most {MAX_SAMPLES} switches; this selection has {len(chosen)}. Use --pilot or --ip.")
+        return 1
+    if not store.acquire({"action": "ntp-set"}, "ntp.lock"):
+        out("Another ntp-set is running. Try again when it finishes.")
+        return 2
+    try:
+        logins = {name: (user, password) for name, user, password in creds.switch_sets(cfg)} if chosen else {}
+        rows, stopped = _check_all(chosen, logins, cfg, samples, out)
+        for device, why in left:
+            rows.append({**_row_head(device), "result": "Not in scope", "detail": why})
+        _finish(store, rows, samples, stopped, out)
+        return 1 if stopped else 0
+    except creds.CredentialError as exc:
+        out(str(exc))
+        return 1
+    finally:
+        store.release("ntp.lock")
+
+
+def _row_head(device):
+    return {"ip": device["ip"], "hostname": device.get("hostname") or "", "institute": device.get("institute") or "",
+            "type": switch_type(device.get("model"), device.get("version")) or "", "login": device.get("credentialSet") or "",
+            "clock": device.get("clock"), "samples": {}}
+
+
+def _check_all(chosen, logins, cfg, samples, out):
+    """(rows in the order of chosen, stopped by Ctrl+C)"""
+    import netmiko.exceptions  # noqa: F401  (a first import inside several threads at once can deadlock)
+    done, stopped = {}, False
+    pool = ThreadPoolExecutor(WORKERS)
+    try:
+        jobs = {pool.submit(check_one, d, logins.get(d.get("credentialSet")), cfg, samples): n for n, d in enumerate(chosen)}
+        waiting = set(jobs)
+        while waiting:
+            # With a timeout: on Windows, Ctrl+C is not noticed while a thread waits without one.
+            finished, waiting = wait(waiting, timeout=0.5, return_when=FIRST_COMPLETED)
+            for job in sorted(finished, key=jobs.get):
+                device = chosen[jobs[job]]
+                try:
+                    row = job.result()
+                except Exception as exc:
+                    row = {"result": "Could not read", "detail": devices._short_error(exc), "clock": None}
+                done[jobs[job]] = row = {**_row_head(device), **row}
+                out(f"{len(done)}/{len(chosen)} {row['hostname'] or row['ip']} ({row['ip']}): {row['result']}"
+                    + (f". {row['detail']}" if row["detail"] else ""))
+    except KeyboardInterrupt:
+        stopped = True
+        out("Stopping: waiting for the switches being read now.")
+    finally:
+        pool.shutdown(cancel_futures=True)
+    return [done[n] for n in sorted(done)], stopped
+
+
+def _finish(store, rows, samples, stopped, out):
+    folder, when = store.path("ntp"), stamp()
+    os.makedirs(folder, exist_ok=True)
+    report = os.path.join(folder, f"check-{when}.xlsx")
+    _write_report(rows, report)
+    counts = Counter(r["result"] for r in rows)
+    checked = len(rows) - counts["Not in scope"]
+    store.audit(f"ntp-check switches={checked} ok={counts['OK so far']} samples={'yes' if samples else 'no'}")
+    out("")
+    if stopped:
+        out("Stopped. The report has only the switches read so far.")
+    for result, count in counts.most_common():
+        out(f"  {result}: {count}")
+    out(f"Report: {report}")
+    if samples:
+        target = os.path.join(folder, f"samples-{when}")
+        os.makedirs(target, exist_ok=True)
+        for row in rows:
+            if row["samples"]:
+                name = f"{row['type'].replace(' ', '_')}-{row['ip']}.txt"
+                with open(os.path.join(target, name), "w", encoding="utf-8") as fh:
+                    fh.write("".join(f"===== {command} =====\n{text}\n\n" for command, text in row["samples"].items()))
+        out(f"Samples: {target}")
+    out("Nothing was changed. Not checked yet: password aging, unsaved changes, time ranges.")
+
+
+def _write_report(rows, path):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "NTP check"
+    sheet.append(HEADS)
+    for row in rows:
+        now = row["clock"] or {}
+        sheet.append([safe_cell(v) for v in (
+            row["institute"], row["hostname"], row["ip"], row["type"], row["login"], row["result"], row["detail"],
+            NTP_TEXT.get(now.get("ntp"), ""), [s["host"] for s in now.get("servers") or []], now.get("offsetSec"))])
+    for cell, width in zip(sheet[1], (30, 32, 16, 14, 10, 18, 50, 22, 40, 16)):
+        cell.font = Font(bold=True)
+        sheet.column_dimensions[cell.column_letter].width = width
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    book.save(path)
