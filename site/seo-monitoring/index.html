@@ -42,10 +42,12 @@ footer{margin-top:48px;border-top:1px solid var(--line);padding-top:16px;font-si
 @media(prefers-reduced-motion:no-preference){nav a,.btn{transition:background-color .15s}}
 .acct{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}.acct .btn{font-size:14px;padding:8px 14px}.btn.primary{background:var(--red);border-color:var(--red);color:#fff}.btn:disabled{opacity:.55;cursor:default}
 .facts.six{grid-template-columns:repeat(6,minmax(0,1fr))}.facts.six b{font-size:22px}a.btn{display:inline-flex;align-items:center;text-decoration:none}.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.ext{display:inline-block;text-decoration:none;padding:0 6px;margin-left:2px}#v-page h1:focus{outline:0}#g-sum td:last-child{text-align:right}#g-sum td:first-child{width:58%}#g-sum small{display:block}.meter{display:inline-block;width:72px;height:8px;margin-right:10px;border-radius:4px;background:#f1edee;overflow:hidden;vertical-align:1px}.meter i{display:block;height:100%;background:var(--red)}#g-prob summary{grid-template-columns:5.6rem minmax(0,1fr) auto}#v-page .two{align-items:start}#s-all-q{max-width:420px}
 .pages{margin-top:10px}.pages table{max-width:1000px}.pages td,.pages th{padding:8px 12px}.grp td{background:#faf8f9}
 .mini{display:grid;gap:4px}.mini>div{display:grid;grid-template-columns:minmax(0,11.5rem) minmax(0,1fr) 3rem;gap:12px;align-items:center;padding:7px 0}#s-track td:first-child,#c-mail td:first-child{font-weight:bold}
 .seg{display:inline-flex;border:1px solid #c9c3c5;border-radius:6px;overflow:hidden;background:#fff}.seg button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;padding:10px 14px;font-size:14px;font-weight:bold;color:var(--mute)}.seg button+button{border-left:1px solid #e3dfe0}.seg button[aria-pressed=true]{background:var(--soft);color:var(--red)}.seg button:focus-visible{outline:3px solid #ed1c24;outline-offset:-3px}
 @media(max-width:1000px){.facts.six{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.facts.six{grid-template-columns:repeat(2,minmax(0,1fr))}.facts b,.facts.six b{font-size:20px}}
+@media(max-width:600px){#g-prob summary{grid-template-columns:minmax(0,1fr) auto}}
 @media print{header,.acts,label,.seg,footer a{display:none!important}body{background:#fff;border:0;font-size:12px}.panel,.facts{break-inside:avoid}main{padding:0}}
 #gate{max-width:640px;margin:40px auto}.kind{font-weight:bold}
 html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header img,html.embedded #account-email,html.embedded #disconnect{display:none}
@@ -74,9 +76,18 @@ html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header 
  <div class="two" id="s-search"><div class="panel"><h2>Top searches</h2><p class="mute">The searches that bring the most people to this website.</p><table class="stack" id="s-top"></table></div><div class="panel"><h2>Easy wins</h2><p class="mute">Shown often, but just below the top results. A better page could lift these.</p><table class="stack" id="s-win"></table></div></div>
  <div class="two" id="s-who"><div class="panel"><h2>Devices</h2><p class="mute">Share of clicks.</p><div class="mini" id="s-dev"></div></div><div class="panel"><h2>Countries</h2><p class="mute">Share of clicks.</p><div class="mini" id="s-cty"></div></div></div>
  <div class="panel"><h2>Problems and how to fix them</h2><div id="s-prob"></div></div>
+ <div class="panel"><h2>Pages</h2><p class="mute">The most serious problems come first. Open a page to see its links, markup and problems.</p><label style="font-size:14px">Search pages<input id="s-all-q" type="search" placeholder="Address or title" style="display:block;margin-top:5px"></label><p class="mute" id="s-all-n" role="status" style="margin:12px 0 4px"></p><table class="stack" id="s-all"></table><p style="margin:12px 0 0"><button class="btn" type="button" id="s-all-more"></button></p></div>
  <div class="two"><div class="panel"><h2>Scores by area</h2><p class="mute">Out of 100.</p><div class="mini" id="s-area"></div></div><div class="panel"><h2>Page experience on mobile</h2><p class="mute">Google’s Core Web Vitals for the home page.</p><table id="s-cwv"></table></div></div>
  <div class="two"><div class="panel"><h2>Top pages</h2><table class="stack" id="s-pages"></table></div><div class="panel"><h2>Found in Google</h2><p id="s-index"></p><table id="s-why"></table></div></div>
  <div class="panel"><h2>Progress, last 8 weeks</h2><p class="mute">Problems found and problems fixed each week.</p><table id="s-weeks"></table></div>
+</section>
+
+<section class="tool" id="v-page" hidden>
+ <p><a class="btn" id="g-back"></a></p>
+ <h1 id="g-h" tabindex="-1"></h1><p class="mute" id="g-t"></p><p id="g-tags"></p>
+ <div class="acts"><a class="btn" id="g-open" target="_blank" rel="noopener">Open page</a></div>
+ <div class="two"><div class="panel"><h2>Summary</h2><table id="g-sum"></table></div><div class="panel"><h2 id="g-ph"></h2><div id="g-prob"></div></div></div>
+ <div class="panel"><h2 id="g-fh"></h2><div id="g-from"></div></div>
 </section>
 
 <section class="tool" id="v-problems" hidden>
@@ -112,7 +123,7 @@ html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header 
 <script>
 // Pure mapper for the prototype Sheet (no DOM, no network). Cells are untrusted text: the page escapes them.
 const SeoSheet=(()=>{
-const SHEET_ID='1aEcp8TXRde4yWRwdvWxj8WcjemKj1psAqZOqw5DjuQY',TABS=Object.freeze({proposal:'Proposal',sites:'Sites',checked:'Checked',problems:'Problems',pages:'Problem pages',sample:'Sample data'});
+const SHEET_ID='1aEcp8TXRde4yWRwdvWxj8WcjemKj1psAqZOqw5DjuQY',TABS=Object.freeze({proposal:'Proposal',sites:'Sites',checked:'Checked',problems:'Problems',pages:'Problem pages',details:'Page details',sample:'Sample data'});
 const text=v=>String(v??'').trim(),num=v=>v===''||v==null||!Number.isFinite(Number(v))?null:Number(v);
 function table(values,tab,names){
  const head=(values?.[0]||[]).map(v=>text(v).toLowerCase()),at=names.map(n=>head.indexOf(n.toLowerCase())),miss=names.filter((n,i)=>at[i]<0);
@@ -123,9 +134,13 @@ function map(v){
  const codes=c=>text(c).split(',').map(x=>x.trim()).filter(Boolean);
  const sites=table(v.sites,TABS.sites,['Address','Title','Group','Visits estimate','Change %','Problems']).map(([h,t,g,n,c,b])=>({h:text(h).toLowerCase(),t:text(t),g:text(g)||'Other',v:num(n),c:num(c),b:codes(b)}));
  const deep={},sample={};
- for(const [h,s,n,m] of table(v.checked,TABS.checked,['Address','Score','Addresses checked','More remain']))deep[text(h)]={score:num(s)??0,checked:num(n)??0,more:text(m)==='Yes',problems:[]};
+ for(const [h,s,n,m] of table(v.checked,TABS.checked,['Address','Score','Addresses checked','More remain']))deep[text(h)]={score:num(s)??0,checked:num(n)??0,more:text(m)==='Yes',problems:[],pages:{}};
  for(const [h,k,n,w] of table(v.problems,TABS.problems,['Address','Check','Count','Whole site']))deep[text(h)]?.problems.push({k:text(k),n:num(n)??0,site:text(w)==='Yes',ex:[]});
  for(const [h,k,u,d] of table(v.pages,TABS.pages,['Address','Check','Page','Detail']))if(/^https:\/\//.test(text(u)))deep[text(h)]?.problems.find(p=>p.k===text(k))?.ex.push({u:text(u),d:text(d)});
+ for(const [h,u,t,st,power,deep_,into,out,ext,main,mark,items,from,sec,ks] of table(v.details,TABS.details,['Address','Page','Title','Status','Strength','Clicks from home','Links in','Links out','External links','Main address','Markup','Items','Linked from','Seconds','Problems'])){
+  const s=text(h),split=x=>text(x).split('\n').map(y=>y.trim()).filter(Boolean);if(!deep[s]||!text(u).startsWith('https://'+s+'/'))continue;
+  deep[s].pages[text(u).slice(8+s.length)]={t:text(t),status:text(st),power:num(power),depth:num(deep_),into:num(into)??0,out:num(out),ext:num(ext),main:text(main),mark:split(mark),items:split(items),from:split(from),sec:num(sec),ks:codes(ks)};
+ }
  for(const [h,kind,l,n,p] of table(v.sample,TABS.sample,['Address','Kind','Label','Value','Position'])){const m=sample[text(h)]??={s:[],top:[],win:[]},k=text(kind);if(k==='Month')m.s.push(num(n)??0);else if(k==='Top search')m.top.push([text(l),num(n)??0,num(p)??0]);else if(k==='Easy win')m.win.push([text(l),num(n)??0,num(p)??0]);}
  const proposal={};for(const [s,a,b,c] of table(v.proposal,TABS.proposal,['Section','Heading','Text','More']))(proposal[text(s)]??=[]).push([text(a),text(b),text(c)]);
  return {sites,deep,sample,proposal};
@@ -167,31 +182,59 @@ function make(site,deep,sheet){
  const indexed=Math.round(pages*between(.58,.94)),out=pages-indexed,a=Math.round(out*between(.4,.6)),b=Math.round((out-a)*between(.4,.7));
  const weeks=Array.from({length:8},()=>({found:whole(0,6),fixed:whole(0,8)}));
  const paths={Institute:['/en/','/en/admission/','/en/contact-us/','/en/programme/','/en/placement/','/en/faculty/'],Admissions:['/en/','/en/eligibility/','/en/fees/','/en/apply/'],Event:['/en/','/en/registration/','/en/schedule/','/en/venue/']}[site.g]||['/en/','/en/about-us/','/en/contact-us/','/en/gallery/'];
- const extra=(k,n,whole)=>problems.push({k,n,site:!!whole,real:false,ex:[]}),share=(a,b)=>Math.max(1,Math.round(pages*between(a,b)));
+ const READ=new Set(['p_schema','p_deep','p_orphan']),extra=(k,n,whole)=>deep&&READ.has(k)||problems.push({k,n,site:!!whole,real:false,ex:[]}),share=(a,b)=>Math.max(1,Math.round(pages*between(a,b)));
  if(r()<.45)extra('p_dup',Math.max(2,share(.02,.1)));if(r()<.7)extra('p_orphan',share(.04,.3));if(r()<.35)extra('p_assets',whole(1,6));if(r()<.3)extra('secure',1,true);
  if(r()<.6)extra('p_deep',share(.05,.3));if(r()<.65)extra('p_anchor',whole(1,24));if(r()<.5)extra('p_thin',share(.03,.2));if(r()<.8)extra('p_schema',share(.4,1));if(r()<.85)extra('aifile',1,true);
+ problems=fit(problems,pages,paths.length,!!deep);
  const n=k=>(problems.find(p=>p.k===k)?.n||0)/pages,pc=x=>Math.max(5,Math.min(100,Math.round(x*100))),mobile=between(.58,.84),tablet=between(.01,.04),india=between(.78,.95),rest=1-india,phone=[Math.round(between(1.6,4.8)*10)/10,Math.round(between(90,420)/10)*10,Math.round(between(.01,.3)*100)/100];
  const areas=[['Google can reach pages',pc(1-n('missing')*2-n('p_deep')*.3-(site.b.includes('sitemap')?.12:0))],['Security',problems.some(p=>p.k==='secure')?whole(70,92):100],['Links between pages',pc(1-n('p_orphan')*.9-n('p_anchor')*.2)],['Structured data',pc(1-n('p_schema'))],['Ready for AI search',pc(.96-n('p_thin')-n('p_desc')*.2-(problems.some(p=>p.k==='aifile')?.1:0))]];
  const devices=[['Mobile',mobile],['Desktop',1-mobile-tablet],['Tablet',tablet]],countries=[['India',india],['United States',rest*.4],['United Arab Emirates',rest*.25],['Other countries',rest*.35]];
  const tracked=[...top.slice(1,4).map(x=>[x[0],x[2]]),...win.slice(0,4).map(x=>[x[0],x[2]])].filter((x,i,a)=>a.findIndex(y=>y[0]===x[0])===i).slice(0,6).map(([q,now])=>{const was=Math.max(1,Math.round((now+between(-3,4))*10)/10);return [q,now,Math.round((was-now)*10)/10,Math.max(1,Math.round((Math.min(now,was)-between(0,1.5))*10)/10)]});
  return {h:site.h,access,areas,devices,countries,tracked,phone,clicks:access?clicks:null,chg:access?chg:null,pos:access?pos:null,shown:access?shown:null,months:{clicks:clicksM,shown:shownM,pos:posM},top,win,pages,pageRows:paths.map((p,i)=>[p,Math.max(1,tidy(clicks*[.42,.14,.09,.07,.05,.03][i]*between(.85,1.15))),Math.round(between(2,12)*10)/10]),problems,score,scoreReal:!!deep,indexed,why:[['Read by Google but not added',a],['Copy of another page',b],['Page not found',out-a-b]].filter(x=>x[1]>0),speed:whole(28,86),weeks};
 }
-const GROUPED=new Set(['p_dup','p_duptitle','p_dupdesc']),LIST_MAX=100;
-function pages(site,p){
- const r=seeded(site.h+p.k),whole=(a,b)=>Math.round(a+r()*(b-a)),kinds=[['/en/programme/course-','Programme details'],['/en/view-announcement/','Announcements'],['/en/view-event/','Events'],['/en/department/unit-','Department'],['/en/gallery/album-','Gallery'],['/en/notices?cat_id=','Notices'],['/en/facility/','Facilities'],['/en/news/','News']];
- const next=kinds.map(()=>whole(1,40)),one=i=>{next[i]+=whole(1,6);return kinds[i][0]+next[i]+(kinds[i][0].includes('?')?'':'/')},total=Math.min(p.n,LIST_MAX),list=[];
- const note={missing:()=>`Linked from ${whole(1,9)} pages, e.g. ${one(whole(0,4))}`,p_desc:()=>'Title: '+kinds[whole(0,7)][1],p_alt:()=>{const n=whole(4,40);return `${whole(1,n)} of ${n} images`},p_longtitle:()=>whole(61,140)+' characters',p_longdesc:()=>whole(161,260)+' characters',p_slow:()=>(whole(31,78)/10).toFixed(1)+' seconds',p_orphan:()=>'Only found in the sitemap',p_deep:()=>whole(4,7)+' clicks from the home page',p_anchor:()=>`${whole(1,8)} links such as “click here”`,p_thin:()=>whole(12,140)+' words',p_assets:()=>`Missing file: /assets/img/banner-${whole(1,30)}.jpg`,p_schema:()=>['Suggested: course','Suggested: event','Suggested: organisation'][whole(0,2)],p_multih1:()=>whole(2,5)+' main headings'}[p.k];
- if(GROUPED.has(p.k))while(list.length<total){const i=whole(0,7),left=total-list.length,size=left<4?left:Math.min(left-2,whole(2,5)),g=kinds[i][1]+(list.length?' '+(list.length+1):'');for(let n=0;n<size;n++)list.push({u:one(i),d:'',g})}
- else while(list.length<total)list.push({u:one(whole(0,7)),d:note?note():'',g:''});
- return list;
+const KINDS=[['/en/programme/course-','Programme details','Course'],['/en/view-announcement/','Announcement','NewsArticle'],['/en/view-event/','Event','Event'],['/en/department/unit-','Department','CollegeOrUniversity'],['/en/gallery/album-','Gallery','ImageGallery'],['/en/notices?cat_id=','Notices','WebPage'],['/en/facility/','Facility','Place'],['/en/news/','News','NewsArticle']];
+const GROUPED=new Set(['p_dup','p_duptitle','p_dupdesc']),REACH=new Set(['missing','p_orphan','p_deep']),TITLES=new Set(['p_title','p_duptitle','p_longtitle']),HOME={p_desc:'desc',p_title:'title',p_h1:'h1',p_canon:'canon'};
+// Every made-up problem needs its own pages: never more than the website has, and no page that is both missing and slow.
+function fit(problems,pages,top,deep){
+ const mine=problems.filter(p=>!p.real&&!p.site),gone=Math.min(mine.find(p=>p.k==='missing')?.n||0,Math.max(0,pages-top));let reach=0,titles=0;
+ for(const p of mine){let room=pages-gone-(deep?top:0);if(REACH.has(p.k))room=pages-top-reach;else if(TITLES.has(p.k))room-=titles;p.n=Math.min(p.n,Math.max(0,room));if(p.n<(GROUPED.has(p.k)?2:1))p.n=0;if(REACH.has(p.k))reach+=p.n;if(TITLES.has(p.k))titles+=p.n}
+ return problems.filter(p=>p.n>0);
 }
-return Object.freeze({make,pages,MONTHS,LIST_MAX});
+// The made-up pages of one website: each address with its links, markup and problems, so every screen tells the same story.
+function book(site,m){
+ const r=seeded(site.h+'#pages'),whole=(a,b)=>Math.round(a+r()*(b-a)),rows=[],by={},lists={},next=KINDS.map(()=>whole(1,40)),top=m.pageRows.length;
+ const add=(u,t,i)=>{if(!by[u])rows.push(by[u]={u,t,i,ks:[],notes:{},from:[]})},mix=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+ for(const [p] of m.pageRows)add(p,p==='/en/'?site.t||'Home':p.slice(4,-1).replace(/-/g,' ').replace(/^./,c=>c.toUpperCase()),-1);
+ while(rows.length<m.pages){const i=whole(0,7);next[i]+=whole(1,6);add(KINDS[i][0]+next[i]+(KINDS[i][0].includes('?')?'':'/'),KINDS[i][1]+' '+next[i],i)}
+ const has=(x,set)=>x.ks.some(k=>set.has(k)),mine=m.problems.filter(p=>!p.real&&!p.site).sort((a,b)=>(b.k==='missing')-(a.k==='missing'));
+ for(const p of mine){
+  let from=rows.filter((x,i)=>(i>=top||!m.scoreReal&&!REACH.has(p.k))&&!x.ks.includes('missing')&&!(REACH.has(p.k)&&has(x,REACH))&&!(TITLES.has(p.k)&&has(x,TITLES)));
+  from=mix(from);if(!m.scoreReal&&site.b.includes(HOME[p.k])&&from.includes(rows[0]))from=[rows[0],...from.filter(x=>x!==rows[0])];
+  lists[p.k]=from.slice(0,p.n);for(const x of lists[p.k])x.ks.push(p.k);
+ }
+ const groups={};for(const k of Object.keys(lists).filter(k=>GROUPED.has(k))){const all=lists[k],g=groups[k]={};for(let i=0;i<all.length;){const left=all.length-i,size=left<4?left:Math.min(left-2,whole(2,5)),name=all[i].t||all[i].u;for(const x of all.slice(i,i+size)){g[x.u]=name;if(k==='p_duptitle')x.t=name}i+=size}}
+ for(const x of lists.p_title||[])x.t='';for(const x of lists.p_longtitle||[])x.t+=': details, eligibility, dates, documents and contact numbers for students'+(r()<.5?' and parents':'');
+ const live=rows.filter(x=>!x.ks.includes('missing'));
+ rows.forEach((x,i)=>{
+  const is=k=>x.ks.includes(k),gone=is('missing'),max=live.length-(gone?0:1);
+  x.status=gone?'Missing':'200';x.depth=i===0?0:is('p_orphan')?null:i<top?1:is('p_deep')?whole(4,7):whole(2,3);
+  x.into=is('p_orphan')?0:Math.min(max,i<top?whole(max*.8,max):gone?whole(1,9):is('p_deep')?whole(1,3):whole(1,28));x.out=gone?null:Math.min(rows.length-1,whole(24,90));x.ext=gone?null:whole(6,48);
+  x.power=gone?null:!x.into?0:i===0?100:i<top?whole(70,95):Math.min(68,8+x.into*2+whole(0,6));x.main=gone||is('p_canon')?'':'self';x.sec=gone?null:is('p_slow')?whole(31,78)/10:whole(4,28)/10;
+  x.mark=gone?[]:['Open Graph',...(is('p_schema')?[]:['Schema.org (JSON-LD)'])];x.items=gone||is('p_schema')?[]:['Organization (1)',...(x.i>=0?[KINDS[x.i][2]+' (1)']:[])];
+  const at=live.length?whole(0,live.length-1):0;for(let n=0;n<live.length&&x.from.length<Math.min(x.into,10);n++){const y=live[(at+n*7+Math.floor(n*7/live.length))%live.length];if(y!==x&&!x.from.includes(y.u))x.from.push(y.u)}
+  for(let n=0;x.from.length<Math.min(x.into,10)&&n<live.length;n++)if(live[n]!==x&&!x.from.includes(live[n].u))x.from.push(live[n].u);
+ });
+ const note={missing:x=>`Linked from ${x.into} page${x.into===1?'':'s'}, e.g. ${x.from[0]}`,p_desc:x=>x.t?'Title: '+x.t:'',p_alt:()=>{const n=whole(4,40);return `${whole(1,n)} of ${n} images`},p_longtitle:x=>x.t.length+' characters',p_slow:x=>x.sec.toFixed(1)+' seconds',p_orphan:()=>'Only found in the sitemap',p_deep:x=>x.depth+' clicks from the home page',p_anchor:()=>{const n=whole(1,8);return n===1?'1 link such as “click here”':n+' links such as “click here”'},p_thin:()=>whole(12,140)+' words',p_assets:()=>`Missing file: /assets/img/banner-${whole(1,30)}.jpg`,p_schema:x=>'Suggested: '+(x.i<0?'Organization':KINDS[x.i][2])};
+ const out={};for(const k of Object.keys(lists))out[k]=lists[k].map(x=>({u:x.u,d:x.notes[k]=note[k]?note[k](x):'',g:groups[k]?.[x.u]||''}));
+ return {rows,by,lists:out};
+}
+return Object.freeze({make,book,MONTHS});
 })();
 </script>
 <script>{
-let SITES=[],DEEP={},SAMPLE={},PROP={},M={},byId={},ready=false,cur=null;
+let SITES=[],DEEP={},SAMPLE={},PROP={},M={},BOOK={},byId={},ready=false,cur=null,drawn='';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),nf=n=>Number(n).toLocaleString('en-IN');
-const id=h=>'site-'+h.replace(/\./g,'-'),VIEWS=['overview','site','problems','connection','proposal'],plural=(n,w)=>`${nf(n)} ${w}${n===1?'':'s'}`;
+const id=h=>'site-'+h.replace(/\./g,'-'),VIEWS=['overview','site','page','problems','connection','proposal'],plural=(n,w)=>`${nf(n)} ${w}${n===1?'':'s'}`;
 const C={
  soft404:['Warning','Missing pages answer “OK”','Make the shared “page not found” screen answer with code 404. Google then stops treating dead addresses as real pages.'],
  sitemap:['Warning','No page list at the usual sitemap address','Publish the list of pages at /sitemap.xml and name it in robots.txt. Some sites keep one elsewhere, where Google may not look.'],
@@ -285,32 +328,62 @@ new ResizeObserver(()=>draw()).observe($('#chart'));
 $$('[data-m]').forEach(b=>b.addEventListener('click',()=>{metric=b.dataset.m;$$('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));draw()}));
 const grid=(heads,rows)=>`<thead><tr>${heads.map((h,i)=>`<th${i?' class="num"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>i?`<td class="num" data-l="${heads[i]}">${c}</td>`:`<td class="first">${c}</td>`).join('')}</tr>`).join('')}</tbody>`;
 const short=u=>u.replace(/^https:\/\/[^/]+/,'')||'/';
-// Pages with a problem: real ones link to the page; made-up ones are plain text and say so.
+// Pages with a problem open in our own page view. Only real ones also link to the live page; made-up ones say so.
+const book=s=>BOOK[s.h]??=SeoSample.book(s,M[s.h]),pageLink=(s,u,text=u)=>`<a href="#page/${id(s.h)}/${encodeURIComponent(u)}">${esc(text)}</a>`,openLink=(s,u)=>`<a class="ext" href="https://${esc(s.h+u)}" target="_blank" rel="noopener" aria-label="Open ${esc(u)} in a new tab" title="Open in a new tab">↗</a>`;
+const inDeep=(s,u)=>{const p=DEEP[s.h]?.pages;return p&&Object.hasOwn(p,u)?p[u]:null};
 let wanted='';
 function pagesOf(s,p){
  if(p.site)return [];
- if(!p.real)return SeoSample.pages(s,p);
+ if(!p.real)return book(s).lists[p.k]||[];
  return p.ex.map(e=>{const m=/^“(.*)” on \d+ pages$/.exec(e.d);return m?{u:e.u,d:'',g:m[1]}:{u:e.u,d:e.d,g:''}});
 }
 function fill(d,all){
  const box=d.querySelector('.pages'),p=cur&&M[cur.h].problems.find(x=>x.k===d.dataset.k);if(!box||!p||box.dataset.all||(box.innerHTML&&!all))return;
  const list=pagesOf(cur,p),size={},show=all?list:list.slice(0,10);for(const x of list)if(x.g)size[x.g]=(size[x.g]||0)+1;if(all)box.dataset.all='1';
  const detail=list.some(x=>x.d);let g='';
- box.innerHTML=(p.real?'':'<p class="mute" style="margin:0 0 6px"><span class="chip sample">Sample</span> These addresses are made up to show the layout.</p>')+`<table class="stack"><thead><tr><th>Page</th>${detail?'<th>Detail</th>':''}</tr></thead><tbody>${show.map(x=>{const head=x.g&&x.g!==g?`<tr class="grp"><td class="first" colspan="2"><b>${esc(x.g)}</b> on ${plural(size[x.g],'page')}</td></tr>`:'';g=x.g;return head+`<tr><td class="first">${p.real?`<a href="${esc(x.u)}" target="_blank" rel="noopener">${esc(short(x.u))}</a>`:esc(x.u)}</td>${detail?`<td data-l="Detail">${esc(x.d)}</td>`:''}</tr>`}).join('')}</tbody></table>`
+ box.innerHTML=(p.real?'':'<p class="mute" style="margin:0 0 6px"><span class="chip sample">Sample</span> These addresses are made up to show the layout.</p>')+`<table class="stack"><thead><tr><th>Page</th>${detail?'<th>Detail</th>':''}</tr></thead><tbody>${show.map(x=>{const head=x.g&&x.g!==g?`<tr class="grp"><td class="first" colspan="2"><b>${esc(x.g)}</b> on ${plural(size[x.g],'page')}</td></tr>`:'';g=x.g;return head+`<tr><td class="first">${pageLink(cur,short(x.u))}${p.real?openLink(cur,short(x.u)):''}</td>${detail?`<td data-l="Detail">${esc(x.d)}</td>`:''}</tr>`}).join('')}</tbody></table>`
   +(show.length<list.length?`<p style="margin:10px 0 0"><button class="btn" type="button" data-all>Show all ${list.length} pages</button></p>`:'')+(p.n>list.length&&show.length===list.length?`<p class="mute" style="margin:10px 0 0">The first ${list.length} of ${nf(p.n)} pages.</p>`:'');
 }
 $('#s-prob').addEventListener('toggle',e=>{if(e.target.open)fill(e.target)},true);
 $('#s-prob').addEventListener('click',e=>{if(e.target.closest('[data-all]'))fill(e.target.closest('details'),true)});
 $('#plist').addEventListener('click',e=>{const a=e.target.closest('li a');if(a)wanted=a.closest('details').dataset.k});
+/* Every page of one website */
+let allPages=false;
+const weight=ks=>ks.reduce((n,k)=>n+({Error:1e4,Warning:100,Notice:1}[C[k]?.[0]]||0),0);
+function pageList(){
+ const real=!!DEEP[cur.h],q=$('#s-all-q').value.trim().toLowerCase(),rows=(real?Object.entries(DEEP[cur.h].pages).map(([u,x])=>({u,...x})):book(cur).rows).filter(x=>!q||(x.u+' '+x.t).toLowerCase().includes(q)).sort((a,b)=>weight(b.ks)-weight(a.ks)||(b.power??-1)-(a.power??-1)||a.u.localeCompare(b.u)),show=allPages?rows:rows.slice(0,10);
+ $('#s-all-n').innerHTML=rows.length?(real?'<span class="chip real">Real</span> ':'<span class="chip sample">Sample</span> ')+plural(rows.length,'page'):'No pages match. Clear the search.';
+ $('#s-all').innerHTML=show.length?grid(['Page','Problems','Links in','Link strength'],show.map(x=>[pageLink(cur,x.u)+`<span class="sub">${x.status==='Missing'?'Missing page':x.status.startsWith('Forwards')?'Forwards to another page':esc(x.t)||'No title'}</span>`,nf(x.ks.length),nf(x.into),x.power??'–'])):'';
+ $('#s-all-more').hidden=rows.length<=10;$('#s-all-more').textContent=allPages?'Show fewer':`Show all ${nf(rows.length)} pages`;
+}
+$('#s-all-q').addEventListener('input',pageList);$('#s-all-more').addEventListener('click',()=>{allPages=!allPages;pageList()});
+
+/* One page */
+function page(s,u){
+ const real=inDeep(s,u),x=real||book(s).by[u],m=M[s.h],gone=x.status==='Missing',to=/^Forwards to (.*)/.exec(x.status)?.[1],dead=gone||!!to;cur=s;
+ $('#g-back').href='#'+id(s.h);$('#g-back').textContent='← '+s.h;$('#g-h').innerHTML=esc(s.h+u).replace(/[/?]/g,'$&<wbr>');$('#g-t').textContent=gone?'This page does not exist':to?'This address forwards to another page':x.t||'No title';
+ $('#g-tags').innerHTML=(gone?'<span class="chip Error">Missing page</span>':to?'<span class="chip">Forwards</span>':'<span class="chip real">Loads normally (200)</span>')+(real?REAL:' <span class="chip sample">Sample</span> <span class="mute">This address is made up to show the layout.</span>');
+ $('#g-open').hidden=!real;$('#g-open').href=real?'https://'+s.h+u:'';
+ const main=x.main==='self'?'This page':x.main?esc(x.main):'<span class="no">Not stated</span>',row=(a,b,why)=>`<tr><td>${a}${why?`<small>${why}</small>`:''}</td><td>${b}</td></tr>`,none='None';
+ $('#g-sum').innerHTML='<tbody>'+(to?row('Forwards to',esc(to)):'')+(dead?'':row('Link strength',`<span class="meter"><i style="width:${x.power??0}%"></i></span><b>${x.power??0}</b>`,'How strongly the website’s own links point here, out of 100'))
+  +row('Links in',`<b>${nf(x.into)}</b>`,'Pages of this website that link here')+(dead?'':row('Links out',`<b>${nf(x.out??0)}</b>`,'To pages of this website')+row('External links',`<b>${nf(x.ext??0)}</b>`,'To other websites')+row('Clicks from the home page',x.depth==null?'Not reachable':`<b>${x.depth}</b>`)+row('Load time',x.sec==null?'Not measured':`<b>${x.sec.toFixed(1)}</b> seconds`)
+  +row('Main address (canonical)',main)+row('Markup',x.mark.map(esc).join('<br>')||none)+row('Structured data',x.items.map(esc).join('<br>')||none))+'</tbody>';
+ const ks=x.ks.filter(known).sort((a,b)=>RANK[C[a][0]]-RANK[C[b][0]]);$('#g-ph').textContent=`Problems found (${ks.length})`;
+ $('#g-prob').innerHTML=ks.map(k=>{const p=m.problems.find(y=>y.k===k&&y.real===!!real),list=p?pagesOf(s,p):[],me=list.find(y=>short(y.u)===u),same=me?.g?list.filter(y=>y.g===me.g&&y!==me):[];
+  return `<details><summary>${chip(C[k][0])}<span>${C[k][1]}</span><b></b></summary><div class="inside">${me?.d&&k!=='p_desc'?`<p><b>On this page:</b> ${esc(me.d)}</p>`:''}<p><b>How to fix:</b> ${C[k][2]}</p>${same.length?`<p style="margin:0"><b>${k==='p_duptitle'?'Same title':k==='p_dupdesc'?'Same description':'Same text'} on:</b></p><ul>${same.slice(0,10).map(y=>`<li>${pageLink(s,short(y.u))}</li>`).join('')}${same.length>10?`<li class="mute">and ${nf(same.length-10)} more</li>`:''}</ul>`:''}</div></details>`}).join('')||`<p class="mute">${to?'None. The address forwards correctly.':'None found on this page.'}</p>`;
+ $('#g-fh').textContent=`Pages that link here (${nf(x.into)})`;
+ $('#g-from').innerHTML=(x.from.length?`<ul class="cols">${x.from.map(y=>`<li>${(real?inDeep(s,y):book(s).by[y])?pageLink(s,y):esc(y)}</li>`).join('')}</ul>`:`<p class="mute">${real?'None of the pages checked links here.':'No page of this website links here.'}${gone&&real&&!x.into?' The sitemap lists it.':''}</p>`)+(x.into>x.from.length?`<p class="mute" style="margin:10px 0 0">and ${nf(x.into-x.from.length)} more</p>`:'')+(real?`<p class="mute" style="margin:10px 0 0">Counted on the ${nf(m.pages)} pages checked on this website.</p>`:'');
+}
 function site(s){
- cur=s;const m=M[s.h],none='<b>None</b>';$('#s-h').textContent=s.h;$('#s-t').textContent=s.t||'No title on the home page';$('#pick').value=id(s.h);$('#s-open').href='https://'+s.h+'/';
+ cur=s;allPages=false;$('#s-all-q').value='';drawn=s.h;const m=M[s.h],none='<b>None</b>';$('#s-h').textContent=s.h;$('#s-t').textContent=s.t||'No title on the home page';$('#pick').value=id(s.h);$('#s-open').href='https://'+s.h+'/';
  $('#s-facts').innerHTML=[[m.access?nf(m.clicks):'No access','clicks, 28 days'+(m.access?` (${chg(m.chg)})`:'')],[m.access?nf(m.shown):'No access','times shown on Google'],[m.access?m.pos.toFixed(1):'No access','average position'],[m.score+' / 100','health score'+(m.scoreReal?REAL:'')],[`${nf(m.indexed)} of ${nf(m.pages)}`,'pages found in Google'],[m.speed+' / 100','mobile speed, home page']].map(([b,t])=>`<div><b>${b}</b><span>${t}</span></div>`).join('');
  $('#chart').style.display=m.access?'':'none';$('#read').hidden=!m.access;$('#s-search').hidden=!m.access;$('#no-access').textContent=m.access?'':'No Google Search Console access for this website yet, so clicks and searches are not shown. Technical checks below still run.';
  $('#s-top').innerHTML=grid(['Search','Clicks','Change','Position'],m.top.map(r=>[esc(r[0]),nf(r[1]),chg(r[3]),r[2].toFixed(1)]));
  $('#s-win').innerHTML=grid(['Search','Times shown','Position'],m.win.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)]));
- $('#s-pages').innerHTML=m.access?grid(['Page','Clicks','Position'],m.pageRows.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)])):'<tbody><tr><td class="mute">Needs Google access.</td></tr></tbody>';
+ $('#s-pages').innerHTML=m.access?grid(['Page','Clicks','Position'],m.pageRows.map(r=>[DEEP[s.h]&&!inDeep(s,r[0])?esc(r[0]):pageLink(s,r[0]),nf(r[1]),r[2].toFixed(1)])):'<tbody><tr><td class="mute">Needs Google access.</td></tr></tbody>';
  const order=m.problems.slice().sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.site-a.site||b.n-a.n);
  $('#s-prob').innerHTML=order.map(p=>`<details data-k="${p.k}"><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}${p.real?REAL:''}</span><b>${p.site?'Whole site':plural(p.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[p.k][2]}</p>${p.site?'':'<div class="pages"></div>'}</div></details>`).join('');
+ pageList();
  if(wanted){const d=$(`#s-prob details[data-k="${wanted}"]`);wanted='';if(d){d.open=true;fill(d);setTimeout(()=>d.scrollIntoView({block:'center'}),0)}}
  $('#s-index').innerHTML=`Google has <b>${nf(m.indexed)}</b> of <b>${nf(m.pages)}</b> pages${m.indexed<m.pages?'. Why the others are missing:':'.'}`;$('#s-why').innerHTML=`<tbody>${m.why.map(([t,n])=>`<tr><td>${t}</td><td class="num">${nf(n)}</td></tr>`).join('')}</tbody>`;
  const bars=(a,f)=>a.map(([t,v])=>`<div><span>${t}</span><span class="track"><i style="width:${f===100?v*100:v}%"></i></span><b class="num">${f===100?Math.round(v*100)+'%':v}</b></div>`).join('');
@@ -353,14 +426,24 @@ function proposal(){
  $('#p-cost').innerHTML=rows('Cost').map(([a,b])=>`<tr><td class="first"><b>${esc(a)}</b></td><td>${esc(b)}</td></tr>`).join('');$('#p-need').innerHTML=rows('Need').map(([a,b])=>`<li><b>${esc(a)}</b> ${esc(b)}</li>`).join('');
 }
 
-let first=true;
+let first=true,view='',back={y:0,at:null};
+$('#v-site').addEventListener('click',e=>{const a=e.target.closest('a[href^="#page/"]');if(a)back={y:scrollY,at:a}});
 function route(){
  if(!ready)return;
- const h=location.hash.slice(1),v=VIEWS.includes(h)?h:byId[h]?'site':'overview';
+ const h=location.hash.slice(1),[,ps,pu]=/^page\/([^/]+)\/(.+)$/.exec(h)||[];let u='';try{u=decodeURIComponent(pu||'')}catch{}
+ const on=byId[ps],found=on&&(inDeep(on,u)||Object.hasOwn(book(on).by,u)),v=found?'page':on||byId[h]?'site':h!=='page'&&VIEWS.includes(h)?h:'overview',was=view;view=v;
  for(const n of VIEWS)$('#v-'+n).hidden=n!==v;
- if(v==='site'){site(byId[h]||cur&&byId[id(cur.h)]||SITES.find(s=>DEEP[s.h])||SITES[0]);draw()}
- $$('nav a').forEach(a=>a.getAttribute('href')==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
- if(!first)scrollTo(0,0);first=false;
+ if(v==='page')page(on,u);
+ if(v==='site'){
+  const s=on||byId[h]||cur&&byId[id(cur.h)]||SITES.find(s=>DEEP[s.h])||SITES[0];
+  if(was==='page'&&drawn===s.h&&!wanted){cur=s;draw();if(back.at){scrollTo(0,back.y);back.at.focus({preventScroll:true})}navMark(v);first=false;return}
+  site(s);draw();
+ }
+ navMark(v);
+ if(!first)scrollTo(0,0);if(v==='page'&&!first)$('#g-h').focus({preventScroll:true});first=false;
+}
+function navMark(v){
+ $$('nav a').forEach(a=>a.getAttribute('href')==='#'+(v==='page'?'site':v)?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange',route);
 
@@ -377,9 +460,9 @@ function clear(note){
  run++;token='';expires=0;email='';pending=false;wipe();say(note);buttons();
 }
 function wipe(){
- SITES=[];DEEP={};SAMPLE={};PROP={};M={};byId={};ready=false;cur=null;for(const n of VIEWS)$('#v-'+n).hidden=true;
- for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#pick','#o-facts','#o-moves','#o-fix','#s-facts','#chart','#s-top','#s-win','#s-prob','#s-pages','#s-index','#s-why','#s-weeks','#s-track','#s-dev','#s-cty','#s-area','#s-cwv','#c-mail','#c-run','#c-groups','#c-noacc'])$(x).innerHTML='';
- for(const x of ['#s-h','#s-t','#have','#rest','#count','#k-now','#read','#run-line'])$(x).textContent='';
+ SITES=[];DEEP={};SAMPLE={};PROP={};M={};BOOK={};byId={};ready=false;cur=null;drawn=view='';back={y:0,at:null};for(const n of VIEWS)$('#v-'+n).hidden=true;
+ for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#pick','#o-facts','#o-moves','#o-fix','#s-facts','#chart','#s-top','#s-win','#s-prob','#s-pages','#s-index','#s-why','#s-weeks','#s-track','#s-dev','#s-cty','#s-area','#s-cwv','#c-mail','#c-run','#c-groups','#c-noacc','#s-all','#g-sum','#g-prob','#g-from','#g-tags'])$(x).innerHTML='';
+ for(const x of ['#s-h','#s-t','#have','#rest','#count','#k-now','#read','#run-line','#s-all-n','#g-h','#g-t','#g-ph','#g-fh','#g-back'])$(x).textContent='';
  $('#demo').hidden=$('#foot').hidden=true;$('#gate').hidden=false;
 }
 async function read(url){
@@ -391,10 +474,10 @@ async function load(){
  if(busy||!token)return;if(Date.now()>=expires){shared?.clear('Google authorization expired. Connect with Google again.');clear('Google authorization expired. Connect again.');return}
  busy=true;const mine=run;buttons();if(!ready)say('Reading the Sheet…');
  try{
-  const keys=Object.keys(SeoSheet.TABS),q=keys.map(k=>'ranges='+encodeURIComponent(`'${SeoSheet.TABS[k]}'!A:G`)).join('&');
+  const keys=Object.keys(SeoSheet.TABS),q=keys.map(k=>'ranges='+encodeURIComponent(`'${SeoSheet.TABS[k]}'!A:O`)).join('&');
   const d=await read(`https://sheets.googleapis.com/v4/spreadsheets/${SeoSheet.SHEET_ID}/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&${q}`);if(mine!==run)return;
   const m=SeoSheet.map(Object.fromEntries(keys.map((k,i)=>[k,d.valueRanges?.[i]?.values||[]])));
-  SITES=m.sites.sort((a,b)=>(b.v??-1)-(a.v??-1)||a.h.localeCompare(b.h));SITES.forEach(s=>{s.b=s.b.filter(known)});DEEP=m.deep;for(const x of Object.values(DEEP))x.problems=x.problems.filter(p=>known(p.k));
+  SITES=m.sites.sort((a,b)=>(b.v??-1)-(a.v??-1)||a.h.localeCompare(b.h));SITES.forEach(s=>{s.b=s.b.filter(known)});DEEP=m.deep;for(const x of Object.values(DEEP))x.problems=x.problems.filter(p=>known(p.k));BOOK={};drawn='';
   SAMPLE=m.sample;PROP=m.proposal;byId=Object.fromEntries(SITES.map(s=>[id(s.h),s]));ready=true;say('');$('#gate').hidden=true;$('#demo').hidden=$('#foot').hidden=false;
   M=Object.fromEntries(SITES.map(s=>[s.h,SeoSample.make(s,DEEP[s.h],SAMPLE[s.h])]));
   $('#pick').innerHTML=SITES.slice().sort((a,b)=>a.h.localeCompare(b.h)).map(s=>`<option value="${id(s.h)}">${esc(s.h)}</option>`).join('');
