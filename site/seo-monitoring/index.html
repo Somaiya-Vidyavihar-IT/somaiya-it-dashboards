@@ -42,6 +42,7 @@ footer{margin-top:48px;border-top:1px solid var(--line);padding-top:16px;font-si
 @media(prefers-reduced-motion:no-preference){nav a,.btn{transition:background-color .15s}}
 .acct{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px}.acct .btn{font-size:14px;padding:8px 14px}.btn.primary{background:var(--red);border-color:var(--red);color:#fff}.btn:disabled{opacity:.55;cursor:default}
 .facts.six{grid-template-columns:repeat(6,minmax(0,1fr))}.facts.six b{font-size:22px}a.btn{display:inline-flex;align-items:center;text-decoration:none}.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.mini{display:grid;gap:4px}.mini>div{display:grid;grid-template-columns:minmax(0,11.5rem) minmax(0,1fr) 3rem;gap:12px;align-items:center;padding:7px 0}#s-track td:first-child,#c-mail td:first-child{font-weight:bold}
 .seg{display:inline-flex;border:1px solid #c9c3c5;border-radius:6px;overflow:hidden;background:#fff}.seg button{all:unset;box-sizing:border-box;cursor:pointer;min-height:44px;padding:10px 14px;font-size:14px;font-weight:bold;color:var(--mute)}.seg button+button{border-left:1px solid #e3dfe0}.seg button[aria-pressed=true]{background:var(--soft);color:var(--red)}.seg button:focus-visible{outline:3px solid #ed1c24;outline-offset:-3px}
 @media(max-width:1000px){.facts.six{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.facts.six{grid-template-columns:repeat(2,minmax(0,1fr))}.facts b,.facts.six b{font-size:20px}}
 @media print{header,.acts,label,.seg,footer a{display:none!important}body{background:#fff;border:0;font-size:12px}.panel,.facts{break-inside:avoid}main{padding:0}}
@@ -68,8 +69,11 @@ html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header 
  <div class="acts"><a class="btn" id="s-open" target="_blank" rel="noopener">Open website</a><button class="btn" type="button" id="csv-site">Export problems</button><button class="btn" type="button" id="print">Print report</button></div>
  <div class="facts six" id="s-facts"></div>
  <div class="panel"><div class="head"><h2>Search performance</h2><div class="seg" role="group" aria-label="Chart shows"><button type="button" data-m="clicks" aria-pressed="true">Clicks</button><button type="button" data-m="shown" aria-pressed="false">Times shown</button><button type="button" data-m="pos" aria-pressed="false">Position</button></div></div><p id="read"></p><svg id="chart" role="img" tabindex="0" aria-label="Monthly search performance. Use the left and right arrow keys to read each month."></svg><p id="no-access" class="mute"></p></div>
+ <div class="panel" id="s-track-box"><h2>Tracked keywords</h2><p class="mute">Searches your team chooses to follow. Change is over 28 days; up means closer to the top.</p><table class="stack" id="s-track"></table></div>
  <div class="two" id="s-search"><div class="panel"><h2>Top searches</h2><p class="mute">The searches that bring the most people to this website.</p><table class="stack" id="s-top"></table></div><div class="panel"><h2>Easy wins</h2><p class="mute">Shown often, but just below the top results. A better page could lift these.</p><table class="stack" id="s-win"></table></div></div>
+ <div class="two" id="s-who"><div class="panel"><h2>Devices</h2><p class="mute">Share of clicks.</p><div class="mini" id="s-dev"></div></div><div class="panel"><h2>Countries</h2><p class="mute">Share of clicks.</p><div class="mini" id="s-cty"></div></div></div>
  <div class="panel"><h2>Problems and how to fix them</h2><div id="s-prob"></div></div>
+ <div class="two"><div class="panel"><h2>Scores by area</h2><p class="mute">Out of 100.</p><div class="mini" id="s-area"></div></div><div class="panel"><h2>Page experience on mobile</h2><p class="mute">Google’s Core Web Vitals for the home page.</p><table id="s-cwv"></table></div></div>
  <div class="two"><div class="panel"><h2>Top pages</h2><table class="stack" id="s-pages"></table></div><div class="panel"><h2>Found in Google</h2><p id="s-index"></p><table id="s-why"></table></div></div>
  <div class="panel"><h2>Progress, last 8 weeks</h2><p class="mute">Problems found and problems fixed each week.</p><table id="s-weeks"></table></div>
 </section>
@@ -83,6 +87,7 @@ html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header 
 <section class="tool" id="v-connection" hidden>
  <h1>Connection</h1>
  <div class="two"><div class="panel"><h2>Last night’s check</h2><table id="c-run"></table></div><div class="panel"><h2>Websites monitored</h2><table id="c-groups"></table><p style="margin:14px 0 0"><a id="c-sheet" target="_blank" rel="noopener">Add, remove or rename websites in the Google Sheet</a></p></div></div>
+ <div class="panel"><h2>Emailed reports</h2><table class="stack" id="c-mail"></table></div>
  <div class="panel"><h2>Websites without Google access</h2><p class="mute">Technical checks still run. Clicks and searches appear once Google Search Console access is given.</p><ul class="cols" id="c-noacc"></ul></div>
 </section>
 
@@ -93,14 +98,14 @@ html.embedded body{border-top:0}html.embedded header{top:0}html.embedded header 
   <div id="tip" role="status">Each square is one website. Our dashboard covers all of them.</div>
  </div></div>
  <div class="band"><h2>One quick check already found problems worth fixing</h2>
-  <p>The home page and sitemap of every website were read once, on 16 December 2026. Many of the sites share the same code, so one fix can often correct a problem on many of them. <span class="chip real">Real</span></p>
+  <p>The home page and sitemap of every website were read once, on 16 and 17 December 2026. Many of the sites share the same code, so one fix can often correct a problem on many of them. <span class="chip real">Real</span></p>
   <div class="panel bars" id="found"></div><div id="p-finding"></div></div>
  <div class="band"><h2>What changes</h2><div class="panel"><table class="stack" id="p-compare"></table></div><div id="p-note"></div></div>
  <div class="band"><h2>The plan</h2><ol class="plan" id="p-plan"></ol></div>
  <div class="band two"><div class="panel"><h2>Cost</h2><table class="stack plain"><tbody id="p-cost"></tbody></table></div><div class="panel"><h2>What we need to start</h2><ul class="need" id="p-need"></ul></div></div>
 </section>
 
-<footer id="foot" hidden><p>Results marked Real come from a check on 16 December 2026: the home page and sitemap of every website, and up to 200 pages each on KJSCE, KJSIT and ITI. All other figures are made up to show how the dashboard works. <a href="#proposal">Read the proposal</a></p></footer>
+<footer id="foot" hidden><p>Results marked Real come from a check on 16 and 17 December 2026: the home page and sitemap of every website, and up to 200 pages each on KJSCE, KJSIT and ITI. All other figures are made up to show how the dashboard works. <a href="#proposal">Read the proposal</a></p></footer>
 </main>
 <script src="../config.js"></script><script src="../shared/session.js?v=2026-12-12-2"></script><script src="https://accounts.google.com/gsi/client" async defer onload="window.gsiReady?.()"></script>
 <script>
@@ -140,7 +145,7 @@ function make(site,deep,sheet){
  const flat=site.g==='Event'||site.g==='Other',clicksM=sheet?.s?.length===MONTHS?sheet.s:SEASON.map(x=>tidy(base*(flat?1+(x-1)*.2:x)*between(.9,1.1)));
  const rate=between(.03,.085),pos0=between(5,19),drift=between(-2.5,1.2),posM=clicksM.map((_,i)=>Math.max(1.2,Math.round((pos0+drift*i/(MONTHS-1)+between(-.5,.5))*10)/10)),shownM=clicksM.map(c=>tidy(c/rate*between(.93,1.07)));
  const clicks=tidy(clicksM[MONTHS-1]*between(.9,1)),chg=Math.round(between(-22,26)*10)/10,pos=posM[MONTHS-1],shown=tidy(clicks/rate);
- let name=(site.t||label).split(/[|:–]| - /)[0].replace(/^(home|welcome to)\b/i,'').replace(/\s+/g,' ').trim().toLowerCase().slice(0,44)||label;
+ let name=((site.t||'').split(/[|:–]| - /).map(x=>x.trim()).find(x=>x&&!/^(home|loading|welcome)\b/i.test(x))||label).replace(/\s+/g,' ').trim().toLowerCase().slice(0,44)||label;
  const more={Institute:[' admission',' fees',' courses',' contact number',' address',' ranking'],Admissions:[' last date',' eligibility',' form',' fees',' documents',' helpline'],Event:[' 2026',' registration',' schedule',' venue',' speakers',' photos']}[site.g]||[' somaiya',' contact',' address',' timing',' location',' website'];
  const top=(sheet?.top?.length?sheet.top:[label,name,...more.slice(0,4).map(m=>label+m)].filter((x,i,a)=>a.indexOf(x)===i).map((s,i)=>[s,Math.max(1,tidy(clicks*[.3,.2,.08,.06,.04,.03][i]*between(.8,1.2))),Math.round(between(1,1.6+i*.7)*10)/10])).map(x=>[...x,Math.round(between(-18,24)*10)/10]);
  const win=sheet?.win?.length?sheet.win:[more[4],more[5],more[2],' near me',' mumbai'].map((m,i)=>[name+m,Math.max(50,tidy(shown*[.09,.07,.05,.04,.03][i]*between(.8,1.2))),Math.round(between(5.2,18.5)*10)/10]);
@@ -161,7 +166,14 @@ function make(site,deep,sheet){
  const indexed=Math.round(pages*between(.58,.94)),out=pages-indexed,a=Math.round(out*between(.4,.6)),b=Math.round((out-a)*between(.4,.7));
  const weeks=Array.from({length:8},()=>({found:whole(0,6),fixed:whole(0,8)}));
  const paths={Institute:['/en/','/en/admission/','/en/contact-us/','/en/programme/','/en/placement/','/en/faculty/'],Admissions:['/en/','/en/eligibility/','/en/fees/','/en/apply/'],Event:['/en/','/en/registration/','/en/schedule/','/en/venue/']}[site.g]||['/en/','/en/about-us/','/en/contact-us/','/en/gallery/'];
- return {h:site.h,access,clicks:access?clicks:null,chg:access?chg:null,pos:access?pos:null,shown:access?shown:null,months:{clicks:clicksM,shown:shownM,pos:posM},top,win,pages,pageRows:paths.map((p,i)=>[p,Math.max(1,tidy(clicks*[.42,.14,.09,.07,.05,.03][i]*between(.85,1.15))),Math.round(between(2,12)*10)/10]),problems,score,scoreReal:!!deep,indexed,why:[['Read by Google but not added',a],['Copy of another page',b],['Page not found',out-a-b]].filter(x=>x[1]>0),speed:whole(28,86),weeks};
+ const extra=(k,n,whole)=>problems.push({k,n,site:!!whole,real:false,ex:[]}),share=(a,b)=>Math.max(1,Math.round(pages*between(a,b)));
+ if(r()<.45)extra('p_dup',Math.max(2,share(.02,.1)));if(r()<.7)extra('p_orphan',share(.04,.3));if(r()<.35)extra('p_assets',whole(1,6));if(r()<.3)extra('secure',1,true);
+ if(r()<.6)extra('p_deep',share(.05,.3));if(r()<.65)extra('p_anchor',whole(1,24));if(r()<.5)extra('p_thin',share(.03,.2));if(r()<.8)extra('p_schema',share(.4,1));if(r()<.85)extra('aifile',1,true);
+ const n=k=>(problems.find(p=>p.k===k)?.n||0)/pages,pc=x=>Math.max(5,Math.min(100,Math.round(x*100))),mobile=between(.58,.84),tablet=between(.01,.04),india=between(.78,.95),rest=1-india,phone=[Math.round(between(1.6,4.8)*10)/10,Math.round(between(90,420)/10)*10,Math.round(between(.01,.3)*100)/100];
+ const areas=[['Google can reach pages',pc(1-n('missing')*2-n('p_deep')*.3-(site.b.includes('sitemap')?.12:0))],['Security',problems.some(p=>p.k==='secure')?whole(70,92):100],['Links between pages',pc(1-n('p_orphan')*.9-n('p_anchor')*.2)],['Structured data',pc(1-n('p_schema'))],['Ready for AI search',pc(.96-n('p_thin')-n('p_desc')*.2-(problems.some(p=>p.k==='aifile')?.1:0))]];
+ const devices=[['Mobile',mobile],['Desktop',1-mobile-tablet],['Tablet',tablet]],countries=[['India',india],['United States',rest*.4],['United Arab Emirates',rest*.25],['Other countries',rest*.35]];
+ const tracked=[...top.slice(1,4).map(x=>[x[0],x[2]]),...win.slice(0,4).map(x=>[x[0],x[2]])].filter((x,i,a)=>a.findIndex(y=>y[0]===x[0])===i).slice(0,6).map(([q,now])=>{const was=Math.max(1,Math.round((now+between(-3,4))*10)/10);return [q,now,Math.round((was-now)*10)/10,Math.max(1,Math.round((Math.min(now,was)-between(0,1.5))*10)/10)]});
+ return {h:site.h,access,areas,devices,countries,tracked,phone,clicks:access?clicks:null,chg:access?chg:null,pos:access?pos:null,shown:access?shown:null,months:{clicks:clicksM,shown:shownM,pos:posM},top,win,pages,pageRows:paths.map((p,i)=>[p,Math.max(1,tidy(clicks*[.42,.14,.09,.07,.05,.03][i]*between(.85,1.15))),Math.round(between(2,12)*10)/10]),problems,score,scoreReal:!!deep,indexed,why:[['Read by Google but not added',a],['Copy of another page',b],['Page not found',out-a-b]].filter(x=>x[1]>0),speed:whole(28,86),weeks};
 }
 return Object.freeze({make,MONTHS});
 })();
@@ -192,6 +204,15 @@ const C={
  p_longdesc:['Notice','Descriptions over 160 characters','Shorten them so the main point is visible.'],
  p_multih1:['Notice','Pages with several main headings','Keep one main heading and make the others subheadings.'],
  p_alt:['Notice','Pages with images that have no alternative text','Describe each meaningful image, and mark decorative ones as empty.'],
+ p_dup:['Warning','Pages with the same text','Rewrite or merge the copies, or point them to the main page with a canonical link.'],
+ p_orphan:['Warning','Pages nothing links to','Add a link from a menu or a related page, so visitors and Google can reach them.'],
+ p_assets:['Warning','Broken images, scripts or styles','Restore the missing files, or remove the code that asks for them.'],
+ secure:['Warning','Security settings incomplete','Send every visitor to the https address and turn on HSTS on the server.'],
+ p_deep:['Notice','Pages more than 3 clicks from the home page','Link important pages from the menu or the home page.'],
+ p_anchor:['Notice','Links with unclear text','Replace “click here” or empty links with words that name the page.'],
+ p_thin:['Notice','Pages with very little text','Add useful detail, or merge the page into a fuller one.'],
+ p_schema:['Notice','Pages without structured data','Mark up courses, events and contact details so Google can show them in results.'],
+ aifile:['Notice','No guide file for AI tools','Add an llms.txt file that points AI assistants to the main pages.'],
  p_slow:['Notice','Pages slower than 3 seconds','Check large images and slow database queries on these pages.']};
 const known=k=>Object.hasOwn(C,k),RANK={Error:0,Warning:1,Notice:2},HOME=['soft404','sitemap','desc','canon','h1','smhost','title'],chip=l=>`<span class="chip ${l}">${l}</span>`,REAL=' <span class="chip real">Real</span>';
 const chg=c=>c==null?'':c===0?'No change':(c>0?'▲ ':'▼ ')+Math.abs(c).toFixed(1)+'%',level=(m,l)=>m.problems.filter(p=>C[p.k][0]===l).reduce((n,p)=>n+p.n,0),link=h=>`<a class="hosts" href="#${id(h)}">${esc(h)}</a>`;
@@ -263,6 +284,11 @@ function site(s){
  $('#s-pages').innerHTML=m.access?grid(['Page','Clicks','Position'],m.pageRows.map(r=>[esc(r[0]),nf(r[1]),r[2].toFixed(1)])):'<tbody><tr><td class="mute">Needs Google access.</td></tr></tbody>';
  $('#s-prob').innerHTML=m.problems.slice().sort((a,b)=>RANK[C[a.k][0]]-RANK[C[b.k][0]]||b.site-a.site||b.n-a.n).map(p=>`<details><summary>${chip(C[p.k][0])}<span>${C[p.k][1]}${p.real?REAL:''}</span><b>${p.site?'Whole site':plural(p.n,'page')}</b></summary><div class="inside"><p><b>How to fix:</b> ${C[p.k][2]}</p>${p.ex.length?`<ul>${p.ex.map(e=>`<li><a href="${esc(e.u)}" target="_blank" rel="noopener">${esc(short(e.u))}</a>${e.d?`<span class="sub">${esc(e.d)}</span>`:''}</li>`).join('')}</ul>${p.n>p.ex.length?`<p class="mute" style="margin:8px 0 0">Showing ${p.ex.length} of ${nf(p.n)}. The finished dashboard lists up to 100.</p>`:''}`:p.site?'':'<p class="mute" style="margin:0">The affected pages are listed here, with links. See KJSCE for a real example.</p>'}</div></details>`).join('');
  $('#s-index').innerHTML=`Google has <b>${nf(m.indexed)}</b> of <b>${nf(m.pages)}</b> pages${m.indexed<m.pages?'. Why the others are missing:':'.'}`;$('#s-why').innerHTML=`<tbody>${m.why.map(([t,n])=>`<tr><td>${t}</td><td class="num">${nf(n)}</td></tr>`).join('')}</tbody>`;
+ const bars=(a,f)=>a.map(([t,v])=>`<div><span>${t}</span><span class="track"><i style="width:${f===100?v*100:v}%"></i></span><b class="num">${f===100?Math.round(v*100)+'%':v}</b></div>`).join('');
+ $('#s-area').innerHTML=bars(m.areas,1);$('#s-dev').innerHTML=bars(m.devices,100);$('#s-cty').innerHTML=bars(m.countries,100);$('#s-who').hidden=$('#s-track-box').hidden=!m.access;
+ $('#s-track').innerHTML=grid(['Keyword','Position','Change','Best'],m.tracked.map(([q,now,c,best])=>[esc(q),now.toFixed(1),c===0?'No change':(c>0?'▲ ':'▼ ')+Math.abs(c).toFixed(1),best.toFixed(1)]));
+ const rate=(v,good,poor)=>v<=good?'<span class="yes">Good</span>':v<=poor?'Needs work':'<span class="no">Poor</span>';
+ $('#s-cwv').innerHTML=`<tbody>${[['Main content appears',m.phone[0].toFixed(1)+' seconds',rate(m.phone[0],2.5,4)],['Responds to a tap',m.phone[1]+' ms',rate(m.phone[1],200,500)],['Layout stays still',m.phone[2].toFixed(2),rate(m.phone[2],.1,.25)]].map(([a,b,c])=>`<tr><td>${a}</td><td class="num">${b}</td><td class="num">${c}</td></tr>`).join('')}</tbody>`;
  $('#s-weeks').innerHTML=`<thead><tr><th>Week ending</th><th class="num">Found</th><th class="num">Fixed</th></tr></thead><tbody>${m.weeks.map((w,i)=>`<tr><td>${day((7-i)*7)}</td><td class="num">${w.found}</td><td class="num">${w.fixed}</td></tr>`).reverse().join('')}</tbody>`;
 }
 $('#print').addEventListener('click',()=>{$$('#s-prob details').forEach(d=>{d.open=true});print()});
@@ -271,6 +297,7 @@ $('#print').addEventListener('click',()=>{$$('#s-prob details').forEach(d=>{d.op
 function connection(){
  const rows=a=>`<tbody>${a.map(([x,y])=>`<tr><td>${x}</td><td class="num">${y}</td></tr>`).join('')}</tbody>`,pages=SITES.reduce((n,s)=>n+M[s.h].pages,0),no=SITES.filter(s=>!M[s.h].access);
  $('#c-run').innerHTML=rows([['Started',day(0)+', 00:30'],['Finished',day(0)+', 05:02'],['Result','<span class="yes">Completed</span>'],['Websites checked',nf(SITES.length)],['Pages known',nf(pages)],['Google data up to',day(3)],['Next check',day(-1)+', 00:30']]);
+ $('#c-mail').innerHTML=grid(['Report','When','Sent to'],[['Weekly summary: changes in clicks and new problems','Mondays, 08:00','Web and SEO team'],['Monthly report for each institute','1st of the month','Institute heads'],['Alert: website down, or its certificate is about to end','Same morning','Web team']]);
  $('#c-groups').innerHTML=rows([...['Institute','Admissions','Event','Other'].map(g=>[g,nf(SITES.filter(s=>s.g===g).length)]),['<b>Total</b>',`<b>${nf(SITES.length)}</b>`]]);
  $('#c-noacc').innerHTML=no.map(s=>`<li>${link(s.h)}</li>`).join('')||'<li>None</li>';$('#c-sheet').href='https://docs.google.com/spreadsheets/d/'+SeoSheet.SHEET_ID+'/edit';
 }
@@ -322,7 +349,7 @@ function clear(note){
 }
 function wipe(){
  SITES=[];DEEP={};SAMPLE={};PROP={};M={};byId={};ready=false;cur=null;for(const n of VIEWS)$('#v-'+n).hidden=true;
- for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#pick','#o-facts','#o-moves','#o-fix','#s-facts','#chart','#s-top','#s-win','#s-prob','#s-pages','#s-index','#s-why','#s-weeks','#c-run','#c-groups','#c-noacc'])$(x).innerHTML='';
+ for(const x of ['#p-intro','#grid','#found','#p-finding','#p-note','#p-compare','#p-plan','#p-cost','#p-need','#tbl tbody','#plist','#pick','#o-facts','#o-moves','#o-fix','#s-facts','#chart','#s-top','#s-win','#s-prob','#s-pages','#s-index','#s-why','#s-weeks','#s-track','#s-dev','#s-cty','#s-area','#s-cwv','#c-mail','#c-run','#c-groups','#c-noacc'])$(x).innerHTML='';
  for(const x of ['#s-h','#s-t','#have','#rest','#count','#k-now','#read','#run-line'])$(x).textContent='';
  $('#demo').hidden=$('#foot').hidden=true;$('#gate').hidden=false;
 }

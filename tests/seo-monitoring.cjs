@@ -32,7 +32,9 @@ assert.ok(one.score>=0&&one.score<=100&&!one.scoreReal);assert.ok(one.indexed<=o
 assert.ok(one.problems.filter(p=>p.real).every(p=>plain.b.includes(p.k)),'Only problems really found are marked Real');
 assert.ok(one.problems.filter(p=>!p.real).every(p=>p.ex.length===0),'Made-up problems never name a page');
 const real=G.make(plain,{score:71,checked:50,problems:[{k:'missing',n:3,site:false,ex:[]}]},undefined);
-assert.equal(real.score,71);assert.equal(real.problems.length,1);assert.ok(real.scoreReal&&real.problems[0].real,'A site read in depth shows only its real problems');
+same(real.problems.filter(p=>p.real).map(p=>[p.k,p.n]),[['missing',3]],'Real problems are kept exactly');assert.equal(real.score,71);assert.ok(real.scoreReal);
+for(const list of [one.devices,one.countries])assert.ok(Math.abs(list.reduce((n,x)=>n+x[1],0)-1)<1e-9&&list.every(x=>x[1]>=0),'Shares add up to the whole');
+assert.ok(one.areas.every(x=>x[1]>=0&&x[1]<=100)&&one.tracked.length>=5);
 const away=G.make({...plain,h:'fixture.example'},undefined,undefined);assert.equal(away.access,false);assert.equal(away.clicks,null,'No access is never shown as zero');
 assert.ok(html.includes('id="demo"')&&html.includes('SAMPLE DATA from the SEO Monitoring prototype'),'The page and its exports say the figures are sample data');
 
