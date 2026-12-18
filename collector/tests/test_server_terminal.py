@@ -2,6 +2,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -10,11 +11,12 @@ import time
 import unittest
 from unittest import mock
 
-from netmon import config, server
+from netmon import config, creds, server
 from netmon.server import NetmonServer, Verifier
 from tests import test_terminal as fake
 
 API = "/api/v1/terminal/"
+REAL_LOOKUP = creds._lookup
 NOT_OPEN = "This terminal is not open any more."
 CLIENT = "fixture.apps.googleusercontent.com"
 ORIGIN = "https://somaiya-vidyavihar-it.github.io"
@@ -206,6 +208,18 @@ class TerminalApi(unittest.TestCase):
             if beats or event["t"] != "beat":
                 return event
 
+    def raw(self, data):
+        """Everything the server sends back on one connection for `data`, until it closes (or 2 s pass)."""
+        got, until = b"", time.monotonic() + 2
+        with socket.create_connection(self.httpd.server_address, timeout=2) as sock:
+            sock.sendall(data)
+            try:
+                while time.monotonic() < until and (chunk := sock.recv(65536)):
+                    got += chunk
+            except TimeoutError:
+                pass
+        return got
+
     def audit(self, kind):
         try:
             with open(self.store.path("audit.log"), encoding="utf-8") as fh:
@@ -332,6 +346,17 @@ class TerminalOpen(TerminalApi):
             with self.subTest(stored=list(self.passwords)):
                 self.assertEqual(self.post("open", {"ip": "10.0.0.5", "cols": 80, "rows": 24}), (409, {
                     "error": "The password for this switch's login is not stored on the campus server."}))
+        self.assertEqual((self.tried, self.audit("terminal-open")), ([], []))
+
+    def test_passwords_that_cannot_be_read_are_not_called_missing(self):
+        self.patch("netmon.creds._lookup", REAL_LOOKUP)
+        with mock.patch("keyring.get_password", side_effect=RuntimeError("backend locked")):
+            self.assertEqual(self.post("open", {"ip": "10.0.0.5", "cols": 80, "rows": 24}), (409, {
+                "error": "The saved passwords could not be read on the campus server."}))
+        self.assertTrue(any("backend locked" in line for line in self.log), "the true reason is in the log")
+        with mock.patch("keyring.get_password", return_value=None):
+            self.assertEqual(self.post("open", {"ip": "10.0.0.5", "cols": 80, "rows": 24}), (409, {
+                "error": "The password for this switch's login is not stored on the campus server."}))
         self.assertEqual((self.tried, self.audit("terminal-open")), ([], []))
 
     def test_requests_that_make_no_sense(self):
@@ -520,10 +545,62 @@ class TerminalSession(TerminalApi):
         text = "\n".join(self.log)
         for secret in (sid, sid[:7], "typed-text", "printed-text", "fixture-pass", "Bearer", "a-renewed"):
             self.assertNotIn(secret.lower(), text.lower())
-        self.assertIn(f'"POST {API}{short}/input HTTP/1.1" 200', text)
         self.assertIn(f'"GET {API}{short}/output HTTP/1.1" 200', text)
-        self.assertGreaterEqual(text.lower().count(short), 14)
+        self.assertGreaterEqual(text.lower().count(short), 13)
         self.assertIn(f'"POST {API}open HTTP/1.1" 202', text)
+
+
+class TerminalLog(TerminalApi):
+    def test_typing_and_signs_of_life_that_worked_are_not_logged(self):
+        sid, _, shell = self.open_and_read()
+        short = sid[:6]
+        self.assertEqual(self.post(f"{sid}/input", {"seq": 1, "data": "x"})[0], 200)
+        self.assertEqual(self.post(f"{sid}/alive")[0], 200)
+        self.assertEqual(self.post(f"{sid}/input", {"seq": 9, "data": "x"})[0], 409)
+        self.assertEqual(self.post(f"{sid}/alive", token="desk")[0], 403)
+        self.assertEqual(self.post(f"{sid}/input", b"no")[0], 400)
+        self.assertEqual(self.post(f"{sid}/resize", {"cols": 80, "rows": 24})[0], 200)
+        self.assertEqual(self.post(f"{sid}/close")[0], 200)
+        text = "\n".join(self.log)
+        for gone in ("input HTTP/1.1\" 200", "alive HTTP/1.1\" 200"):
+            self.assertNotIn(gone, text)
+        for kept in ("input HTTP/1.1\" 409", "alive HTTP/1.1\" 403", "input HTTP/1.1\" 400",
+                     "resize HTTP/1.1\" 200", "close HTTP/1.1\" 200", "output HTTP/1.1\" 200", "open HTTP/1.1\" 202"):
+            self.assertIn(kept, text)
+        self.assertNotIn(sid, text)
+        self.assertIn(short, text)
+
+    def test_a_body_that_is_not_read_never_becomes_a_logged_request(self):
+        sid = self.open()
+        head = f"Host: x\r\nOrigin: {ORIGIN}\r\nAuthorization: Bearer a\r\n"
+        leftover = 'xx {"seq": 1, "data": "typed-secret"} HTTP/1.1\r\nAuthorization: Bearer leftover-token\r\n\r\n'
+        chunked = f"{len(leftover):x}\r\n{leftover}\r\n0\r\n\r\n"
+        cases = [f"POST {API}{sid}/input HTTP/1.1\r\n{head}Transfer-Encoding: chunked\r\n\r\n{chunked}",
+                 f"POST {API}{sid}/input HTTP/1.1\r\n{head}Transfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n"
+                 f"{chunked}",
+                 f"GET /api/v1/me HTTP/1.1\r\n{head}Content-Length: {len(leftover)}\r\n\r\n{leftover}",
+                 f"GET /api/v1/me HTTP/1.1\r\n{head}Content-Length: x\r\n\r\n{leftover}",
+                 f"GET /api/v1/me HTTP/1.1\r\n{head}Transfer-Encoding: chunked\r\n\r\n{chunked}",
+                 f"OPTIONS {API}{sid}/input HTTP/1.1\r\n{head}Content-Length: {len(leftover)}\r\n\r\n{leftover}"]
+        for request in cases:
+            with self.subTest(request=request.split("\r\n")[0]):
+                got = self.raw(request.encode())
+                self.assertEqual(got.count(b"HTTP/1.1 "), 1, got)
+        self.assertEqual(self.raw(cases[0].encode()).split(b"\r\n")[0], b"HTTP/1.1 400 Bad Request")
+        text = "\n".join(self.log)
+        for secret in ("typed-secret", "leftover-token", "Bearer"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(self.post(f"{sid}/input", {"seq": 1, "data": "x"})[0], 200, "the session is untouched")
+
+    def test_a_target_that_is_not_an_address(self):
+        follow = b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        for request in (b"GET http://[/api/v1/me HTTP/1.1\r\nHost: x\r\n\r\n",
+                        b"POST http://[/api/v1/terminal/open HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}"):
+            with self.subTest(request=request[:30]):
+                got = self.raw(request + follow)
+                self.assertEqual(re.findall(rb"HTTP/1\.1 (\d+) ", got),
+                                 [b"400", b"200"], got)
+                self.assertIn(b'{"error": "That is not a valid address."}', got)
 
 
 class TerminalServer(TerminalApi):

@@ -49,6 +49,8 @@ CCTV_REFUSAL = "This account is not on the CCTV dashboard list. Ask the IT Netwo
 TERMINAL = "/api/v1/terminal/"
 TERMINAL_ROUTE = re.compile(TERMINAL + "([0-9a-f]{32})/(output|input|alive|resize|close)")
 TERMINAL_REFUSAL = "This account may not use the switch terminal."
+# Answered terminal requests that are not written to the request log: one per key, or every 20 seconds.
+UNLOGGED = re.compile(TERMINAL + "[0-9a-f]{32}/(?:input|alive)")
 BEAT_SECONDS = 10  # a line in the terminal's output when nothing else is sent; also finds a browser that is gone
 # The id of a terminal in the request log: what follows /terminal/, or looks like an id anywhere else.
 LOGGED_ID = re.compile(r"(/terminal/+[^/?#\s]{6})[^/?#\s]*|([0-9a-f]{6})[0-9a-f]{26}", re.I)
@@ -204,6 +206,12 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, code, message, **more):
         self._send(code, {"error": message, **more})
 
+    def log_request(self, code="-", size="-"):
+        path = (getattr(self, "path", None) or "").partition("?")[0].rstrip("/")  # none: not understood
+        if self.command == "POST" and str(code).startswith("2") and UNLOGGED.fullmatch(path):
+            return
+        super().log_request(code, size)
+
     def log_message(self, fmt, *args):  # request line only; never headers (they carry the token)
         log.info("%s %s", self.client_address[0], LOGGED_ID.sub(r"\1\2", fmt % args))
 
@@ -228,8 +236,24 @@ class Handler(BaseHTTPRequestHandler):
         headers = {"Content-Disposition": f'attachment; filename="{download}"'} if download else None
         self._send(200, raw, ctype, headers, packed=None if download else packed)
 
+    def _path(self):
+        """The path of the request without a final "/", or None after a 400 when it is not a valid address."""
+        try:
+            return urllib.parse.urlsplit(self.path).path.rstrip("/")
+        except ValueError:  # e.g. "http://[/..."
+            self._error(400, "That is not a valid address.")
+            return None
+
+    def _close_if_body(self):
+        """GET and OPTIONS never read a body. One left on the connection would be read as the next request,
+        and its text would reach the request log: close the connection after the answer instead."""
+        length = (self.headers.get("Content-Length") or "0").strip()
+        if self.headers.get("Transfer-Encoding") is not None or length != "0":
+            self.close_connection = True
+
     # ---- routes ----
     def do_OPTIONS(self):
+        self._close_if_body()
         if not self._origin_allowed():
             return self._error(403, "Origin not allowed")
         self.send_response(204)
@@ -244,7 +268,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        path = urllib.parse.urlsplit(self.path).path.rstrip("/")
+        self._close_if_body()
+        path = self._path()
+        if path is None:
+            return
         if path == "/api/v1/health":
             return self._send(200, {"ok": True})
         if not path.startswith("/api/v1/"):
@@ -291,6 +318,10 @@ class Handler(BaseHTTPRequestHandler):
         # Read the body first, whatever the route. An answer sent with the body still unread leaves it
         # on the keep-alive connection, where it corrupts the browser's next request ("Failed to fetch";
         # seen live when the page posted to /api/v1/refresh on an API that did not have it yet).
+        # A body in pieces (Transfer-Encoding) is not read: refused, and the connection is closed.
+        if self.headers.get("Transfer-Encoding") is not None:
+            self.close_connection = True
+            return self._error(400, "Send the request body with a Content-Length.")
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -299,7 +330,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._error(400, "Request body too large.")
         body = self.rfile.read(length) if length else b""
-        path = urllib.parse.urlsplit(self.path).path.rstrip("/")
+        path = self._path()
+        if path is None:
+            return
         if path == "/api/v1/cctv/refresh":
             return self._cctv_refresh()
         if path == "/api/v1/cctv/recording-check":
@@ -463,6 +496,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(409, f"Every IP of {ip}'s switch is now out of scope or excluded.")
         try:
             logins = {name: (user, password) for name, user, password in creds.switch_sets(cfg)}
+        except creds.CredentialReadError as exc:
+            log.warning("terminal: %s", exc)
+            return self._error(409, "The saved passwords could not be read on the campus server.")
         except creds.CredentialError as exc:
             log.warning("terminal: %s", exc)
             logins = {}
