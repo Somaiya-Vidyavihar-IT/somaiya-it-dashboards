@@ -618,6 +618,31 @@ class Limits(MockedApply):
 
 
 # ----------------------------------------------------------------------------------------------- decision 5
+class AlreadySet(MockedApply):
+    def test_a_switch_the_snapshot_calls_default_only_but_the_live_read_has_our_server_is_not_ready(self):
+        self.many(4)
+        for ip, host, ntp in (("10.0.0.1", SERVERS[0], "synced"), ("10.0.0.2", SERVERS[0], "not-synced"),
+                              ("10.0.0.3", SERVERS[1], "not-synced")):
+            self.checks[ip] = {"clock": {"ntp": ntp, "servers": [{"host": host}]}}
+        self.assertEqual(self.run_it(["2", ]), 0)
+        text = self.text()
+        self.assertIn("Already set, read just now, left alone (2):", text)
+        self.assertIn("Ready for this run (2):", text)
+        self.assertEqual(self.started, ["10.0.0.3", "10.0.0.4"], "only the switches without our main server")
+        self.assertIn("2 switches are ready, 2 are skipped.", text)
+        rows = {r[2]: r[-2] for r in self.sheet()[1:]}
+        self.assertEqual((rows["10.0.0.1"], rows["10.0.0.2"]), ("Already done (read now)",) * 2)
+
+    def test_they_do_not_use_up_the_30_places(self):
+        self.many(45)
+        for n in range(1, 11):
+            self.checks[f"10.0.0.{n}"] = {"clock": {"ntp": "synced", "servers": [{"host": SERVERS[0]}]}}
+        self.run_it(["30"])
+        self.assertEqual(len(self.started), 30)
+        self.assertNotIn("10.0.0.5", self.started)
+        self.assertIn("5 more wait for the next run.", self.text())
+
+
 class Pilot(MockedApply):
     def test_a_normal_run_takes_only_tested_types(self):
         self.devices = [device(1, "SG350 2.5"), device(2, "SG350 2.4"), device(3, "SG300 1.3")]

@@ -325,6 +325,7 @@ STOP_FAILURE = ("no new switch starts after the first result that was not Done, 
                 "an earlier switch failed")
 STOP_CTRL_C = ("stopped with Ctrl+C", "stopped with Ctrl+C")
 OWN_LINES = {"configure terminal", "end", "Y", "(Enter)"}  # sent by apply_one; "(hidden)" is a person's typing
+ALREADY_SET = "Already done (read now)"  # the live reading shows our main server on the switch: not counted, not asked for
 HOLD_HINT = ("Ctrl+C: the held sessions stay open. To give one up, type close and its name at its prompt; Ctrl+C twice "
              "in a row at the prompt closes them all.")
 
@@ -703,6 +704,8 @@ class _Run:
             row.update(status="Not started", remark="")
             if row["result"] != "OK so far" or not row.get("plan"):
                 row["status"] = "Not ready"
+            elif any(x.get("host") == self.ntp["servers"][0] for x in (row.get("clock") or {}).get("servers") or []):
+                row["status"] = ALREADY_SET  # the live reading, not the snapshot: our main server is on the switch
             elif not self.pilot and row["type"] not in tested:
                 row["status"] = "Type not piloted yet"
             else:
@@ -714,7 +717,7 @@ class _Run:
     def show_list(self):
         out, rows = self.out, [r for r in self.rows if r.get("status") not in (None, PERSON)]
         out("")
-        for status, title in (("Not ready", "Not ready, left alone"), ("Type not piloted yet", "Type not piloted yet, left alone"),
+        for status, title in (("Not ready", "Not ready, left alone"), (ALREADY_SET, "Already set, read just now, left alone"), ("Type not piloted yet", "Type not piloted yet, left alone"),
                               ("Next run", f"Next run: more than {self.limit} are ready, these wait")):
             these = [r for r in rows if r["status"] == status]
             if these:
@@ -744,7 +747,7 @@ class _Run:
             out("    at the end, after the switch is synchronised and a new login works:")
             for line in save:
                 out(f"      {line}")
-        skipped = len([r for r in rows if r["status"] in ("Not ready", "Type not piloted yet")])
+        skipped = len([r for r in rows if r["status"] in ("Not ready", "Type not piloted yet", ALREADY_SET)])
         waiting = len([r for r in rows if r["status"] == "Next run"])
         out("")
         out(f"{_plural(len(self.ready), 'switch is', 'switches are')} ready, {skipped} {'is' if skipped == 1 else 'are'} skipped.")
