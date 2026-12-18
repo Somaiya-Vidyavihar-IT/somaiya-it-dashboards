@@ -17,7 +17,8 @@ Steps (design 2026-12-17-netmon-ntp-tool.md section 5; procedure v1.5 sections 3
     configuration differs from step 1 only by that; save, answer the question; the saved configuration shows
     `passwords aging 0`. Any failure: `passwords aging <before>` back, not saved again, Skipped. No clock line was sent.
     Except: the save was answered but the saved copy does not show the line: aging is NOT put back (the saved copy
-    may have it off), "Needs a person", session held, journal kept.
+    may have it off), "Needs a person", session held, journal kept. The same when the save answer was sent and, after a
+    lost session, the check finds a change: "Aging off may already be saved".
  3. NTP: the plan's lines in configuration mode; read back: our servers, the time zone and (1.x) the SNTP client
     lines are shown, old servers gone. A refused line or a missing setting: undo.
  4. Wait: every 30 s for up to 20 minutes, ntpread.synced twice in a row. Otherwise undo.
@@ -26,8 +27,10 @@ Steps (design 2026-12-17-netmon-ntp-tool.md section 5; procedure v1.5 sections 3
     HeldSession.finish_run() runs steps 6 and 7 after HeldSession.retry_login() worked.
  6. Save: the running configuration differs from step 1 only by our lines (else "Works, not saved"); compared in
     order, so a line moved to another port or changed inside one counts; this check runs again before every save
-    attempt (after a dropped session too). Save, answer the question; the saved configuration shows our servers and
-    time zone (else "Works, not saved").
+    attempt (after a dropped session too). Ours = exactly the plan's lines (the time zone by meaning); only the old
+    server lines we sent `no` for and the old time zone may go. Save, answer the question; the saved configuration
+    shows our servers and time zone (else "Works, not saved"). A save answered, then a lost session and a change:
+    "Needs a person", may already be saved.
  7. Done.
  Undo (after steps 3 and 4): leave configuration mode, the plan's undo lines, then the time lines must read back as in
  step 1 (aging aside). "Undone"; a refused undo line or other time lines: "Needs a person" (session held). Nothing is
@@ -48,6 +51,7 @@ No password and no configuration text is put in Outcome or the journal. `log(ip,
 ("sent"), every answer ("answer") and notes ("note"); the caller cleans and stores them (ntpclean).
 """
 import difflib
+import logging
 import os
 import re
 import threading
@@ -74,7 +78,8 @@ WAIT_SECONDS, POLL_SECONDS, GOOD_IN_A_ROW = 20 * 60, 30, 2
 LOGIN_TRIES, LOGIN_GAP_SECONDS = 3, 10
 MAX_NEW_LOGINS = 3  # after dropped sessions, per switch
 KEEPALIVE_SECONDS = 240  # a held session reads the clock this often (ASSUMPTION: exec-timeout 10 minutes on IOS and SG/CBS)
-PASSWORD_QUESTION_RE = re.compile(r"(?:password|secret)\s*[:?]?\s*$", re.I)
+# the last line of an answer that asks for a secret: typed answers to it are logged as "(hidden)"
+PASSWORD_QUESTION_RE = re.compile(r"(?:password|passwd|secret|key)(?:.*[:?])?\s*$", re.I)
 STOPPED = "Stopped before any change"
 EXPIRED = "Password expired"
 AUTH_WORDS = {"authenticate", "authentication-key", "trusted-key"}
@@ -179,6 +184,16 @@ def _close(conn):
         (close if callable(close) else conn.disconnect)()
     except Exception:
         pass
+    # the rest of netmiko's disconnect(), none of which types anything: the session log and the SecretsFilter (it
+    # holds the password) that each connection adds to netmiko's logger
+    try:
+        if getattr(conn, "session_log", None):
+            conn.session_log.close()
+    except Exception:
+        pass
+    secrets = getattr(conn, "_secrets_filter", None)
+    if secrets is not None:
+        logging.getLogger("netmiko").removeFilter(secrets)
 
 
 def apply_one(device, login, cfg, stop, log, *, connect=devices._connect, sleep=time.sleep, now=_utc_now, by=""):
@@ -385,13 +400,14 @@ class _Switch:
     def save(self, confirm, aging_only=False):
         """(status, info). Before every attempt (again after a dropped session) the running configuration is compared with
         step 1's: ("unexpected", count) and nothing is saved. Then the save command and the answer to its known question:
+        ("may be saved", count) when the check fails again after a save answer was sent (a question or a drop after it);
         ("not answered", why) when an unknown question came and nothing was ever answered; ("not confirmed", why) when
         confirm(saved configuration) is false; ("saved", "")."""
         command, answered = self.plan.save[0], False
         while True:
             n = self.unexpected(self.read("show running-config"), aging_only)
-            if n:
-                return "unexpected", n
+            if n:  # after an answered save the switch may have saved already: that is not "nothing saved"
+                return ("may be saved" if answered else "unexpected"), n
             try:
                 answer = self.send(command, timing=True)
                 if SAVE_QUESTION[self.platform].search(answer):
@@ -545,6 +561,10 @@ class _Switch:
         status, info = self.save(lambda startup: ntpcmd.AGING_OFF in [line.strip() for line in startup.splitlines()], aging_only=True)
         if status == "unexpected":
             return self.aging_back(f"{_lines(info)} in the running configuration before the aging save")
+        if status == "may be saved":
+            return self.finish(PERSON, f"Aging off may already be saved: the save was answered, then the session was lost "
+                                       f"and {_lines(info)} came into the running configuration. Password aging was not put "
+                                       "back; the clock was not touched.", hold=True)
         if status == "not answered":
             return self.aging_back(f"Aging save not done: {info}")
         if status == "not confirmed":  # it may be saved: putting aging back could leave the saved copy different
@@ -645,6 +665,10 @@ class _Switch:
         status, info = self.save(self.saved_ours)
         if status == "unexpected":
             return self.finish(NOT_SAVED, f"{_lines(info)} in the running configuration: not saved")
+        if status == "may be saved":
+            return self.finish(PERSON, f"The configuration may already be saved: the save was answered, then the session was "
+                                       f"lost and {_lines(info)} came into the running configuration. Not saved again.",
+                               hold=True)
         if status != "saved":
             return self.finish(NOT_SAVED, f"Save not confirmed: {info}")
         return self.finish(DONE)
@@ -661,10 +685,12 @@ class _Switch:
         order, so a line moved to another place (another port) or changed inside a section counts twice: removed there,
         added here. Only our own top-level lines may be inserted or deleted."""
         start, now = _compare_lines(self.start_running), _compare_lines(running)
+        ours = [_zone(l) for l in self.plan.set if _zone(l)]
+        zone_shown = any(not l[:1].isspace() and _zone(l) is not None and _zone(l) in ours for l in now)
         n = 0
         for op, a1, a2, b1, b2 in difflib.SequenceMatcher(None, start, now, autojunk=False).get_opcodes():
             if op != "equal":
-                n += sum(not self.expected_removed(line, aging_only) for line in start[a1:a2])
+                n += sum(not self.expected_removed(line, aging_only, zone_shown) for line in start[a1:a2])
                 n += sum(not self.expected_added(line, aging_only) for line in now[b1:b2])
         return n
 
@@ -675,18 +701,25 @@ class _Switch:
             return aging_only or self.aging_done
         if aging_only:
             return False
-        ours = [_zone(l) for l in self.plan.set if _zone(l)]
-        return line in self.plan.set or _server_host(line) in self.servers or (_zone(line) is not None and _zone(line) in ours)
+        if line in self.plan.set:  # exactly a line we sent
+            return True
+        ours = [_zone(l) for l in self.plan.set if _zone(l)]  # the switch may show our time zone in its own form
+        return _zone(line) is not None and _zone(line) in ours
 
-    def expected_removed(self, line, aging_only):
+    def expected_removed(self, line, aging_only, zone_shown):
         if line[:1].isspace():
             return False
         if ntpcmd.AGING_OLD_RE.fullmatch(line):
             return aging_only or self.aging_done
         if aging_only:
             return False
-        if _server_host(line) in self.old_hosts + self.servers or _zone(line):
-            return True
+        host = _server_host(line)
+        if host is not None:  # an old server line goes only when we sent `no` for it (or `no sntp server`, all of them)
+            kind = line.split()[0]
+            return host in self.old_hosts and (f"no {kind} server {host}" in self.plan.set
+                                               or kind == "sntp" and "no sntp server" in self.plan.set)
+        if _zone(line):  # the old time zone line, when ours is shown in its place
+            return zone_shown
         if line == "clock dhcp timezone" and "no clock dhcp timezone" in self.plan.set:
             return True
         return line.startswith("no ") and line[3:] in self.plan.set
@@ -695,7 +728,8 @@ class _Switch:
 class HeldSession:
     """The first session of a switch that "Needs a person". It stays open until close(): it may be the last way in.
     A thread reads the clock every KEEPALIVE_SECONDS so the switch does not close it for being idle (only while the
-    session is at the prompt). One lock keeps that thread, send(), retry_login() and finish_run() apart.
+    session is at the prompt). One lock keeps that thread, send(), retry_login() and finish_run() apart. Only close()
+    ends the session: a read or a line without an answer is logged and the session stays.
     send() is the one path not limited to the plan's lines: a person types; it is logged, except a line typed when the
     switch had just asked for a password or secret, which is logged as "(hidden)"."""
 
@@ -713,10 +747,15 @@ class HeldSession:
                     return
                 if not self._at_prompt:  # a question may be waiting: typing would answer it
                     continue
+                sw = self._switch
+                sw.log("sent", command)
                 try:
-                    self._switch.send(command)
-                except _Dropped:
-                    return
+                    answer = sw.conn.send_command(command, expect_string=sw.prompt_re, read_timeout=sw.timeout)
+                except Exception as exc:  # the session stays: only close() ends a held session
+                    sw.log("note", f"Keep-alive read failed, the session stays open: {devices._short_error(exc)}")
+                    self._at_prompt = False  # not known to be at the prompt: no more keep-alive until a person types
+                    continue
+                sw.log("answer", answer if isinstance(answer, str) else "")
 
     def retry_login(self):
         """One more separate login with the same account. True when it reaches #, level 15, no password question.
@@ -734,10 +773,10 @@ class HeldSession:
             sw.log("sent", "(hidden)" if PASSWORD_QUESTION_RE.search(tail) else line)
             try:
                 answer = sw.conn.send_command_timing(line, strip_prompt=False, read_timeout=sw.timeout)
-            except Exception as exc:
-                sw.log("note", f"Session lost: {devices._short_error(exc)}")
-                sw.drop()
-                return f"Session lost: {devices._short_error(exc)}"
+            except Exception as exc:  # the session stays: only close() ends a held session
+                sw.log("note", f"No answer: {devices._short_error(exc)}")
+                self._last, self._at_prompt = "", False
+                return f"No answer: {devices._short_error(exc)}. The session stays open until it is closed."
             answer = answer if isinstance(answer, str) else ""
             sw.log("answer", answer)
             self._last, self._at_prompt = answer, sw.ends_with_prompt(answer)
@@ -762,9 +801,9 @@ class HeldSession:
             if not self._at_prompt:
                 raise HoldError("The session is not at the prompt")
             try:
-                prompt = sw.on_conn(lambda c: c.find_prompt()).strip()
-            except _Dropped as exc:
-                raise HoldError("The held session is closed") from exc
+                prompt = (sw.conn.find_prompt() or "").strip()
+            except Exception as exc:  # the session stays for the person
+                raise HoldError(f"The session does not answer: {devices._short_error(exc)}") from exc
             if not prompt.endswith("#") or "(" in prompt:
                 raise HoldError("Leave configuration mode first (type end)")
             self._closed.set()

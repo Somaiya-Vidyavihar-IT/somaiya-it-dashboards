@@ -76,6 +76,18 @@ def change_during_wait(change):
     return hook
 
 
+def change_after_new_login(line):
+    """A hook: someone adds `line` before the first read of a new login that follows a save."""
+    def hook(sw, cmd):
+        if cmd == "show privilege" and len(sw.sessions) >= 2 and sw.saves and line not in sw.extra:
+            sw.extra.append(line)
+    return hook
+
+
+def netmiko_filters():
+    return len(logging.getLogger("netmiko").filters)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -226,6 +238,20 @@ class Aging(Base):
         self.assertNotIn("Y", fake.received)
         self.assertNotIn("", fake.received)
         self.assertEqual(fake.aging, 180)
+
+    def test_an_answered_aging_save_is_never_put_back(self):
+        """The save answer was sent, then a question, a new login and somebody's change: the save may have run."""
+        fake = self.switch(after_save={1: "\nSomething else? (Y/N)[N] ?"}, hooks=[change_after_new_login("logging host 10.0.0.9")])
+        p = the_plan(fake)
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Needs a person")
+        self.assertIn("Aging off may already be saved", out.detail)
+        self.assertIn(ntpcmd.AGING_OFF, fake.startup)
+        self.assertNotIn("passwords aging 180", fake.received)
+        self.assertFalse([c for c in fake.received if c in p.set], "no clock line was sent")
+        self.assertEqual((fake.answered, len(fake.saves)), ([], 1))
+        self.assertEqual(self.journal()["10.0.0.1"]["step"], "aging")
+        self.assertIsNotNone(out.held)
 
     def test_a_line_moved_before_the_aging_save_is_never_saved(self):
         fake = with_ports(self.switch(hooks=[lambda sw, cmd: cmd == "passwords aging 0" and moved(sw)]))
@@ -548,15 +574,64 @@ class NewLogin(Base):
             time.sleep(0.2)
             self.assertEqual(len(fake.received), count)
 
+    def test_a_failed_keep_alive_read_keeps_the_session(self):
+        from netmiko.exceptions import ReadTimeout
+        failed = []
+
+        def slow_once(sw, cmd):
+            if cmd == "show clock" and len(sw.sessions) and not failed:
+                failed.append(cmd)
+                raise ReadTimeout("Pattern not detected")
+        with mock.patch.object(ntpapply, "KEEPALIVE_SECONDS", 0.05):
+            fake, held = self.held()
+            fake.hooks.append(slow_once)
+            deadline = time.monotonic() + 5
+            while not failed and time.monotonic() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.2)
+            self.assertTrue(failed)
+            self.assertFalse(fake.sessions[0].closed, "the held session stays open")
+            self.assertTrue(any(kind == "note" and "Keep-alive" in text for _, kind, text in self.lines))
+            self.assertIn("Passwords aging", held.send("show passwords configuration"))
+            start = fake.received.count("show clock")
+            deadline = time.monotonic() + 5
+            while fake.received.count("show clock") < start + 2 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertGreaterEqual(fake.received.count("show clock"), start + 2, "the keep-alive goes on")
+            held.close()
+            self.assertTrue(fake.sessions[0].closed)
+
+    def test_a_failed_line_in_hold_keeps_the_session(self):
+        fake, held = self.held()
+        from netmiko.exceptions import ReadTimeout
+
+        def fail(sw, cmd):
+            if cmd == "show version":
+                raise ReadTimeout("no prompt")
+        fake.hooks.append(fail)
+        self.assertTrue(held.send("show version").startswith("No answer"))
+        self.assertFalse(fake.sessions[0].closed)
+        self.assertIn("Passwords aging", held.send("show passwords configuration"))
+        held.close()
+        self.assertTrue(fake.sessions[0].closed)
+
     def test_a_line_typed_at_a_password_question_is_not_logged(self):
         fake, held = self.held(texts={"passwd": "\nEnter old password:"})
-        for question in ("Enter old password:", "New Password", "Enter secret :", "Confirm password?"):
+        for question in ("Enter old password:", "New Password", "Enter secret :", "Confirm password?", "Enter password again:",
+                         "Password (again):", "Retype password:", "Confirm password:", "New key:", "Enable secret:",
+                         "Enter new passwd ?", "Key :"):
             with self.subTest(question):
                 fake.texts["passwd"] = "\n" + question
                 self.assertIn(question, held.send("passwd"))
                 held.send("S3cret-typed!")
-                self.assertIn(("10.0.0.1", "sent", "(hidden)"), self.lines)
+                self.assertEqual(self.lines[-2][1:], ("sent", "(hidden)"))
         self.assertNotIn("S3cret-typed!", repr(self.lines))
+        for question in ("Destination filename [startup-config]?", "Enter the host name:"):
+            with self.subTest(question):
+                fake.texts["ask"] = "\n" + question
+                held.send("ask")
+                held.send("plain")
+                self.assertEqual(self.lines[-2][1:], ("sent", "plain"))
         held.send("show clock")
         self.assertEqual(self.lines[-2][1:], ("sent", "show clock"))
 
@@ -632,6 +707,23 @@ class BeforeSave(Base):
         first = fake.received.index("copy running-config startup-config")
         self.assertEqual(fake.received[first + 2:first + 4], ["show privilege", "show running-config"])
 
+    def test_an_answered_final_save_then_a_change_may_already_be_saved(self):
+        fake = self.switch("C9200L 17.9", after_save={1: "\nOverwrite the previous NVRAM configuration?[confirm]"},
+                           hooks=[change_after_new_login("logging host 10.0.0.9")])
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Needs a person")
+        self.assertIn("may already be saved", out.detail)
+        self.assertIn(f"ntp server {A}", fake.startup)
+        self.assertEqual((fake.answered, len(fake.saves)), ([], 1))
+        self.assertEqual(self.journal()["10.0.0.1"]["step"], "save")
+
+    def test_someone_adds_a_line_with_our_server_during_the_wait(self):
+        fake = self.switch("C9200L 17.9")
+        fake.hooks = [change_during_wait(lambda sw: sw.extra.append(f"ntp server {A} key 7"))]
+        out = self.apply(fake)
+        self.assertEqual((out.result, out.detail), ("Works, not saved", "1 unexpected line in the running configuration: not saved"))
+        self.assertEqual(fake.saves, [])
+
     def test_a_question_on_a_configuration_line_is_never_answered(self):
         fake = self.switch("C9200L 17.9", questions={"ntp server 10.9.0.25": "Really? [confirm]"})
         out = self.apply(fake)
@@ -658,6 +750,53 @@ class BeforeSave(Base):
                 self.assertEqual(fake.received[-1], p.save[0])
                 self.assertEqual(fake.saves, [])
                 self.assertTrue(all(s.closed for s in fake.sessions))
+
+
+class Compare(unittest.TestCase):
+    """_Switch.unexpected: only the exact lines we sent may appear; only the old server lines we sent `no` for may go."""
+
+    def count(self, start, now, plan_set, old_hosts=("10.1.1.1",)):
+        sw = object.__new__(ntpapply._Switch)
+        sw.servers, sw.old_hosts, sw.aging_done = list(SERVERS), list(old_hosts), False
+        sw.plan = ntpcmd.Plan(aging=[], set=list(plan_set), undo=[], save=["write memory"])
+        sw.start_running = "\n".join(start)
+        return sw.unexpected("\n".join(now))
+
+    IOS_SET = [f"ntp server {A}", f"ntp server {B}", "clock timezone IST 5 30"]
+    SG_SET = ["clock source sntp", "no sntp server", f"sntp server {A} poll", f"sntp server {B} poll",
+              "sntp unicast client enable", "sntp unicast client poll", "no clock dhcp timezone", "clock timezone IST +5 minutes 30"]
+
+    def test_our_exact_lines(self):
+        start = ["hostname x", "clock timezone ist 5 30", "interface Gi1/0/1", " shutdown", "end"]
+        self.assertEqual(self.count(start, ["hostname x", *self.IOS_SET, "interface Gi1/0/1", " shutdown", "end"], self.IOS_SET), 0)
+
+    def test_a_line_with_our_server_that_we_did_not_send(self):
+        start = ["hostname x", "end"]
+        now = ["hostname x", *self.IOS_SET, f"ntp server {A} key 7", "end"]
+        self.assertEqual(self.count(start, now, self.IOS_SET), 1)
+        now = ["hostname x", f"ntp server {A} prefer", f"ntp server {B}", "clock timezone IST 5 30", "end"]
+        self.assertEqual(self.count(start, now, self.IOS_SET), 1)
+
+    def test_the_zone_as_the_switch_shows_it(self):
+        start = ["hostname x", "clock timezone IST 5 minutes 30", "end"]
+        now = ["hostname x", f"sntp server {A} poll", f"sntp server {B} poll", "clock timezone IST 5 minutes 30", "end"]
+        self.assertEqual(self.count(start, now, self.SG_SET), 0)
+        now = ["hostname x", f"sntp server {A} poll", f"sntp server {B} poll", "clock timezone X 6", "end"]
+        self.assertEqual(self.count(start, now, self.SG_SET), 2)
+
+    def test_old_server_lines_go_only_when_we_sent_no(self):
+        start = ["hostname x", "ntp server 10.1.1.1", "end"]
+        now = ["hostname x", *self.IOS_SET, "end"]
+        self.assertEqual(self.count(start, now, self.IOS_SET), 1)
+        self.assertEqual(self.count(start, now, ["no ntp server 10.1.1.1", *self.IOS_SET]), 0)
+        start = ["hostname x", "sntp server 10.1.1.1 poll", "end"]
+        now = ["hostname x", f"sntp server {A} poll", f"sntp server {B} poll", "clock timezone IST +5 minutes 30", "end"]
+        self.assertEqual(self.count(start, now, self.SG_SET), 0)
+
+    def test_our_server_line_from_before_may_not_go(self):
+        start = ["hostname x", f"ntp server {A}", "end"]
+        now = ["hostname x", f"ntp server {B}", "clock timezone IST 5 30", "end"]
+        self.assertEqual(self.count(start, now, self.IOS_SET, old_hosts=(A,)), 1)
 
 
 class Drops(Base):
@@ -790,6 +929,29 @@ class OverRealSsh(Base):
 
     def test_catalyst_over_ssh(self):
         self.run_ssh("C9200L 17.9", "password")
+
+    def test_netmiko_filters_are_removed(self):
+        """netmiko adds a SecretsFilter (holding the password) to its logger per connection; closing removes it."""
+        before = netmiko_filters()
+        self.run_ssh("C9200L 17.9", "password")
+        self.assertEqual(netmiko_filters(), before, "a good run")
+        self.test_an_unknown_question_over_ssh_is_never_answered()
+        self.assertEqual(netmiko_filters(), before, "a run that closed on a question")
+        quiet = logging.getLogger("paramiko")
+        self.addCleanup(quiet.setLevel, quiet.level)
+        quiet.setLevel(logging.CRITICAL)
+        fake = self.switch("C9200L 17.9", refuse={"ntp server 10.9.0.26": "% Invalid input detected", f"no ntp server {A}": "% Invalid input detected"})
+        sock = serve(fake, self.host_key, "password")
+        self.addCleanup(sock.close)
+        cfg = make_cfg(self.data, ssh_port=sock.getsockname()[1])
+        self.forget()
+        out = ntpapply.apply_one({"ip": "127.0.0.1", "hostname": "asw-1", "platform": fake.platform, "version": fake.version},
+                                 ("fixture-user", "right"), cfg, self.stop, self.log, sleep=fake.vm.sleep, now=fake.vm.now, by="tester")
+        self.assertEqual(out.result, "Needs a person")
+        self.assertIsNotNone(out.held)
+        self.assertEqual(netmiko_filters(), before + 1, "the held session's connection")
+        out.held.close()
+        self.assertEqual(netmiko_filters(), before, "a held session's close()")
 
     def test_an_unknown_question_over_ssh_is_never_answered(self):
         logging.getLogger("paramiko").setLevel(logging.CRITICAL)
