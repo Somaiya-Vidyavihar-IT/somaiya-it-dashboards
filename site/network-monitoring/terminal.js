@@ -9,7 +9,7 @@
 const PATH='/api/v1/terminal/';
 const PIECE=150;               // most characters of typing in one request (a body stays under 1,024 bytes)
 const RETRIES=3;               // a failed typing request is sent again up to 3 times, with the same seq
-const BUSY_MS=60000;           // "not taking input right now" (retry) is sent again for up to 60 seconds
+const BUSY_MS=60000;           // "not taking input right now" (retry) and 503 are sent again for up to 60 seconds
 const ALIVE_MS=20000;          // sign of life; the server closes after 150 s without one (hidden tabs slow timers)
 const CHECK_MS=5000;           // how often the sign-in warning is worked out
 const SIGN_IN_WARN_MS=5*60000; // the sign-in warning comes 5 minutes before the Google sign-in ends
@@ -22,6 +22,11 @@ const WAIT='Wait until connected.';
 const NO_COPY='The browser did not allow copying. The text is still selected.';
 const NO_READ='The browser did not allow reading the clipboard. Paste with Ctrl+V; right-click now opens the browser menu.';
 const ID_FORM=/^[0-9a-f]{32}$/;   // the only session ids that go into a URL
+// What xterm.js sends by itself, not typed: its answers to the switch's questions (device attributes ESC[?..c and
+// ESC[>..c, cursor position ESC[<row>;<col>R) and the focus (ESC[I, ESC[O) and mouse reports the switch can turn on.
+// They are not sent and do not count as typing. ESC[1;<2-16>R is Shift/Ctrl/Alt+F3, the same form as a cursor
+// position in row 1: it stays a key.
+const REPLY=/^(?:\x1b\[[?>][\d;]*c|\x1b\[(?!1;(?:[2-9]|1[0-6])R)\d+;\d+R|\x1b\[[IO]|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[\d+;\d+;\d+M|\x1b\[M[\s\S]{3})+$/;
 const screens=new WeakMap();   // screen element -> how to end and remove the session last drawn in it
 
 // How much of `text` goes in the next request: at most PIECE UTF-16 units, without cutting a character in two.
@@ -100,8 +105,9 @@ function open(options){
   try{r=await post('input',{seq:job.seq,data:job.data})}catch(e){}
   if(ended)return;
   if(r&&r.ok){sending=null;idleWarned=false;update({notice:''});pump();return}
-  // Only a network error, a server error or "not taking input right now" (retry) may be sent again.
-  if(r&&r.status===409&&r.data.retry===true){
+  // Only a network error, a server error or "not taking input right now" (retry) may be sent again. Retry and 503
+  // (Google sign-in could not be checked for a moment) are sent again every second for up to 60 seconds.
+  if(r&&(r.status===409&&r.data.retry===true||r.status===503)){
    job.busySince=job.busySince||Date.now();
    if(Date.now()-job.busySince>=BUSY_MS){finish(NOT_SENT);return}
    setTimeout(sendTyping,1000);return;
@@ -117,7 +123,7 @@ function open(options){
   if(!waitNoted){waitNoted=true;update({notice:WAIT})}
   return true;
  }
- term.onData(data=>{if(notOpen())return;waiting+=data;pump()});
+ term.onData(data=>{if(REPLY.test(data)||notOpen())return;waiting+=data;pump()});
 
  // ---- copy and paste ----
  term.attachCustomKeyEventHandler(ev=>{

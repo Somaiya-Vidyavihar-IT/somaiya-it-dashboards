@@ -12,6 +12,9 @@ is not Done / Already done / Skipped, after Ctrl+C or in the window (and a switc
 stops there). Switches from the journal (ntpapply) are listed as "Needs a person" and never touched. A switch held by
 apply_one ("Needs a person" with an open session) is offered to the person (r / t / close NAME) after the switches in
 progress have finished; the run never closes such a session on its own, and one Ctrl+C never closes it either.
+
+Also here: --check-pilot (the pilot switches 15 minutes after their save), --mark-tested (a type piloted by hand, after
+a read-only check of its pilot switch) and --clear-journal (takes one switch off the journal; no switch is touched).
 """
 import getpass
 import logging
@@ -325,7 +328,8 @@ STOP_FAILURE = ("no new switch starts after the first result that was not Done, 
                 "an earlier switch failed")
 STOP_CTRL_C = ("stopped with Ctrl+C", "stopped with Ctrl+C")
 OWN_LINES = {"configure terminal", "end", "Y", "(Enter)"}  # sent by apply_one; "(hidden)" is a person's typing
-ALREADY_SET = "Already done (read now)"  # the live reading shows our main server on the switch: not counted, not asked for
+ALREADY_SET = "Already done (read now)"  # the live reading shows our main server, synced: not counted, not asked for
+SET_NOT_SYNCED = "Our server set, not synced: by hand"  # our main server is there but the switch is not synced: left alone
 HOLD_HINT = ("Ctrl+C: the held sessions stay open. To give one up, type close and its name at its prompt; Ctrl+C twice "
              "in a row at the prompt closes them all.")
 
@@ -705,7 +709,8 @@ class _Run:
             if row["result"] != "OK so far" or not row.get("plan"):
                 row["status"] = "Not ready"
             elif any(x.get("host") == self.ntp["servers"][0] for x in (row.get("clock") or {}).get("servers") or []):
-                row["status"] = ALREADY_SET  # the live reading, not the snapshot: our main server is on the switch
+                # the live reading, not the snapshot: our main server is on the switch; a person looks at one not synced
+                row["status"] = ALREADY_SET if (row.get("clock") or {}).get("ntp") == "synced" else SET_NOT_SYNCED
             elif not self.pilot and row["type"] not in tested:
                 row["status"] = "Type not piloted yet"
             else:
@@ -717,7 +722,8 @@ class _Run:
     def show_list(self):
         out, rows = self.out, [r for r in self.rows if r.get("status") not in (None, PERSON)]
         out("")
-        for status, title in (("Not ready", "Not ready, left alone"), (ALREADY_SET, "Already set, read just now, left alone"), ("Type not piloted yet", "Type not piloted yet, left alone"),
+        for status, title in (("Not ready", "Not ready, left alone"), (ALREADY_SET, "Already set, read just now, left alone"),
+                              (SET_NOT_SYNCED, f"{SET_NOT_SYNCED}, left alone"), ("Type not piloted yet", "Type not piloted yet, left alone"),
                               ("Next run", f"Next run: more than {self.limit} are ready, these wait")):
             these = [r for r in rows if r["status"] == status]
             if these:
@@ -747,7 +753,7 @@ class _Run:
             out("    at the end, after the switch is synchronised and a new login works:")
             for line in save:
                 out(f"      {line}")
-        skipped = len([r for r in rows if r["status"] in ("Not ready", "Type not piloted yet", ALREADY_SET)])
+        skipped = len([r for r in rows if r["status"] in ("Not ready", "Type not piloted yet", ALREADY_SET, SET_NOT_SYNCED)])
         waiting = len([r for r in rows if r["status"] == "Next run"])
         out("")
         out(f"{_plural(len(self.ready), 'switch is', 'switches are')} ready, {skipped} {'is' if skipped == 1 else 'are'} skipped.")
@@ -786,7 +792,8 @@ class _Run:
             device = self.by_ip[row["ip"]]
             try:
                 outcome = ntpapply.apply_one(device, self.logins.get(device.get("credentialSet")), self.cfg, stop, self.logs,
-                                             connect=self.env.connect, sleep=self.env.sleep, now=self.env.now, by=self.by)
+                                             connect=self.env.connect, sleep=self.env.sleep, now=self.env.now, by=self.by,
+                                             shown=row["plan"])  # the lines shown and approved: a new plan must match
             except Exception as exc:  # apply_one never raises; if it ever does, a person must look
                 outcome = ntpapply.Outcome(PERSON, f"The run stopped on an error: {devices._short_error(exc)}")
             if outcome.held is not None:
@@ -1118,8 +1125,9 @@ def check_pilot(cfg, *, out=print, env=None):
         store.release("ntp.lock")
 
 
-def _pilot_check_one(rec, login, cfg, env):
-    """(True, "") or (False, why). Read-only, a new login with the saved account."""
+def _pilot_check_one(rec, login, cfg, env, sync_to=None):
+    """(True, "") or (False, why). Read-only, a new login with the saved account. sync_to: the servers it must be
+    synchronised to (default: either of ours)."""
     servers, timeout, platform = cfg["ntp"]["servers"], cfg["collector"]["command_timeout"], rec.get("platform")
     if platform not in SAMPLE_COMMANDS or not rec.get("ip"):
         return False, "The pilot record does not say which switch this is"
@@ -1141,7 +1149,7 @@ def _pilot_check_one(rec, login, cfg, env):
         if level and level.group(1) != "15":
             return False, f"The new login has privilege level {level.group(1)}, not 15"
         record, status, assoc = _read_clock(session, platform, timeout, env.now)
-        ok, why = ntpread.synced(platform, status, assoc, servers, record, env.now())
+        ok, why = ntpread.synced(platform, status, assoc, sync_to or servers, record, env.now())
         if not ok:
             return False, f"Not synchronised: {why}"
         startup = session.send_command("show startup-config", read_timeout=timeout) or ""
@@ -1172,8 +1180,12 @@ def _read_clock(session, platform, timeout, now):
     return clock.build_record(platform, answers, at or now()), answers.get("status"), answers.get("servers")
 
 
-def mark_tested(cfg, kind, by, *, out=print, env=None):
-    """Record a type piloted by hand (Amey's rule, 18 Dec: the team pilots by hand). Changes no switch."""
+def mark_tested(cfg, kind, by, *, ip="", out=print, env=None):
+    """Record a type piloted by hand (Amey's rule, 18 Dec: the team pilots by hand). Changes no switch.
+
+    ip: the switch piloted by hand. The type must be on the dashboard (latest.json) and be that switch's type; the switch
+    is read first, read-only with a new login (as --check-pilot): synchronised to our main server, our servers in the
+    saved configuration, # at level 15. Then the person types how many switches on the dashboard have the type."""
     env = _env(env)
     if not isinstance(kind, str) or not TYPE_RE.fullmatch(kind):
         out(f"Not a switch type: {kind!r}. Write it as the reports show it, the model family and the firmware, "
@@ -1183,17 +1195,109 @@ def mark_tested(cfg, kind, by, *, out=print, env=None):
         out("Say who piloted it: --by NAME (letters, digits, spaces and . _ @ -, at most 64).")
         return 1
     store = Store(cfg["collector"]["data_dir"])
+    devices_now = (store.read("latest.json", default={}) or {}).get("devices") or []
+    count = sum(switch_type(d.get("model"), d.get("version")) == kind for d in devices_now)
+    if not count:
+        out(f'No switch on the dashboard is a {kind}. Write the type as the reports show it, e.g. "CBS350 3.5". '
+            "Nothing was recorded.")
+        return 1
+    device = next((d for d in devices_now if ip and ip in [d.get("ip"), *(d.get("ips") or [])]), None)
+    if device is None:
+        out(f"No switch on the dashboard has the IP {ip}. Nothing was recorded.")
+        return 1
+    name, its = _name(_row_head(device)), switch_type(device.get("model"), device.get("version"))
+    if its != kind:
+        out(f"{name} is a {its or 'switch of a model or firmware the tool does not support'}, not {kind}. Give the IP of the "
+            "switch piloted by hand. Nothing was recorded.")
+        return 1
+    if store.running():
+        out("A discovery run is active. Try again when it finishes.")
+        return 2
     if not store.acquire({"action": "ntp-set", "mark-tested": kind}, "ntp.lock"):  # one writer of ntp-tested.json
         out("Another ntp-set is running. Try again when it finishes.")
         return 2
     try:
+        logins = {set_name: (user, password) for set_name, user, password in creds.switch_sets(cfg)}
+        main = cfg["ntp"]["servers"][0]
+        out(f"Reading {name} (read-only, a new login) ...")
+        rec = {"ip": device["ip"], "platform": device.get("platform")}
+        ok, why = _pilot_check_one(rec, logins.get(device.get("credentialSet")), cfg, env, sync_to=[main])
+        if not ok:
+            out(f"{name} {kind}: not passed: {why}. {kind} is not recorded as tested. Nothing was recorded.")
+            return 1
+        out(f"{name} {kind}: synchronised to our main NTP server {main}, our NTP servers are in the saved configuration, "
+            "a new login reaches # at level 15.")
+        out(f"{_plural(count, 'switch', 'switches')} on the dashboard {'is' if count == 1 else 'are'} {kind}: normal runs "
+            f"take {'it' if count == 1 else 'them'} once it is recorded.")
+        try:
+            answer = env.ask(f"Type {count} to record {kind} as tested, or anything else to stop: ")
+        except (EOFError, KeyboardInterrupt):
+            answer = None
+        if not isinstance(answer, str) or answer.strip() != str(count):
+            out("Nothing was recorded.")
+            return 1
         tested = _read_dict(store, TESTED)
         before = tested.get(kind)
-        tested[kind] = {"by": by, "at": _iso(env.now()), "how": "by hand"}
+        tested[kind] = {"by": by, "at": _iso(env.now()), "how": "by hand", "ip": device["ip"]}
         store.write(tested, *TESTED)
         store.audit(f'ntp-mark-tested type={kind.replace(" ", "_")} by="{by}"')
+    except creds.CredentialError as exc:
+        out(str(exc))
+        return 1
     finally:
         store.release("ntp.lock")
     out(f"{kind} is recorded as tested by hand, by {by}." + (" This replaces the earlier record." if before else "")
         + f" Normal runs now take {kind}.")
     return 0
+
+
+def clear_journal(cfg, ip, by, *, out=print, env=None):
+    """Takes one switch off the journal (the tool's list of unfinished switches), after a person finished it by hand.
+    Never touches the switch. The person types the switch's name to confirm. Not while another ntp-set runs."""
+    from . import ntpapply
+    env = _env(env)
+    if not isinstance(by, str) or not BY_RE.fullmatch(by) or by != by.strip():
+        out("Say who runs it: --by NAME (letters, digits, spaces and . _ @ -, at most 64). Nothing was removed.")
+        return 1
+    store = Store(cfg["collector"]["data_dir"])
+    if not store.acquire({"action": "ntp-set", "clear-journal": ip}, "ntp.lock"):
+        out(("An ntp-set --apply run is active" if store.ntp_changing() else "Another ntp-set is running")
+            + ". Try again when it finishes. Nothing was removed.")
+        return 2
+    try:
+        journal = _journal(store)
+        if journal is None:
+            out(f"{JOURNAL_UNREADABLE} A person must look at it first. Nothing was removed.")
+            return 1
+        if ip not in journal:
+            listed = f"The list has: {', '.join(sorted(journal, key=_ip_key))}." if journal else "The list is empty."
+            out(f"{ip} is not in the tool's list of unfinished switches. {listed} Nothing was removed.")
+            return 1
+        devices_now = (store.read("latest.json", default={}) or {}).get("devices") or []
+        device = next((d for d in devices_now if ip in [d.get("ip"), *(d.get("ips") or [])]), {})
+        switch = device.get("hostname") or ip
+        entry = journal[ip] if isinstance(journal[ip], dict) else {}
+        label = _name({"ip": ip, "hostname": device.get("hostname")})
+        out(f"{label}: unfinished at the step '{entry.get('step', '?')}' since {entry.get('since', '?')}, "
+            f"by {entry.get('by') or '?'}")
+        out("Removing it only takes it off the tool's list; the switch is not touched. Remove it only after the switch was "
+            "finished by hand.")
+        try:
+            answer = env.ask("Type the switch name to remove it from the tool's list: ")
+        except (EOFError, KeyboardInterrupt):
+            answer = None
+        if not isinstance(answer, str) or answer.strip() != switch:
+            out("Nothing was removed.")
+            return 1
+        with ntpapply._JOURNAL_LOCK:
+            data = store.read(*ntpapply.JOURNAL)
+            if not isinstance(data, dict) or ip not in data:
+                out("The journal changed meanwhile. Nothing was removed.")
+                return 1
+            data.pop(ip)
+            store.write(data, *ntpapply.JOURNAL)
+        store.audit(f'ntp-journal-clear ip={ip} by="{by}"')
+        out(f"{label} is removed from the tool's list. The next check reads it again like any other switch.")
+        return 0
+    finally:
+        store.release("ntp.lock")

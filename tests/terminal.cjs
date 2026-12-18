@@ -304,6 +304,38 @@ test('"not taking input" is tried again for up to 60 seconds; other failures onl
  await env.advance(10_000);assert.equal(env.session.active,false);assert.match(env.state().message,/could not be sent/);
 });
 
+test('a 503 on typing (sign-in check unavailable) is tried again every second like "retry", for up to 60 seconds',async()=>{
+ const unavailable={status:503,body:{error:'Google sign-in could not be checked from the campus server. Try again shortly.'}};
+ let busy=10;
+ let env=await start({route:(call,base)=>call.action==='input'&&busy-->0?unavailable:base(call)});
+ env.term.type('a');await settle();env.term.type('b');await env.advance(10_000);
+ assert.equal(env.session.active,true,'more than 3 failures do not end the session');
+ assert.equal(typed(env).filter(b=>b.seq===1&&b.data==='a').length,11,'the same seq and text every second');
+ assert.deepEqual(typed(env).pop(),{seq:2,data:'b'});
+ env=await start({route:(call,base)=>call.action==='input'?unavailable:base(call)});
+ env.term.type('a');await env.advance(55_000);
+ assert.equal(env.session.active,true);assert.ok(of(env,'input').length>50);
+ await env.advance(10_000);assert.equal(env.session.active,false);assert.match(env.state().message,/could not be sent/);
+});
+
+test("xterm.js's own replies (device attributes, cursor position, focus, mouse) are not sent and are not activity",async()=>{
+ const replies=['\x1b[?1;2c','\x1b[?62;22c','\x1b[>0;276;0c','\x1b[>41;354;0c','\x1b[24;80R','\x1b[3;1R','\x1b[1;20R','\x1b[I','\x1b[O',
+  '\x1b[<0;10;5M','\x1b[<0;10;5m','\x1b[<64;3;4M','\x1b[32;10;5M','\x1b[M #!','\x1b[?1;2c\x1b[24;80R'];
+ let env=await start({open:false});
+ for(const reply of replies)env.term.type(reply);
+ await settle();assert.equal(env.state().notice,'','a reply before the switch is open is no key: no "wait" note');
+ env=await start();
+ env.out.send({t:'warn',reason:'idle'});await settle();assert.equal(env.state().warning,'idle');
+ for(const reply of replies)env.term.type(reply);
+ await env.advance(5_000);
+ assert.equal(of(env,'input').length,0,'none is sent to the switch');assert.equal(env.state().warning,'idle','the idle warning stays');
+ const keys=['\x1b[A','\x1b[B','\x1b[C','\x1b[D','\x1bOA','\x1bOD','\x1b[H','\x1b[F','\x1bOH','\x1bOF','\x1b[1~','\x1b[4~','\x1bOP','\x1bOR',
+  '\x1b[15~','\x1b[24~','\x1b[1;2R','\x1b[1;5P','\x1b[1;3A','\x1b[2~','\x1b[3~','\x1b[5~','\x1b[6~','\x1b[Z','\x1b','\x1b\x1b','a','\r','\x03'];
+ for(const k of keys){env.term.type(k);await settle()}
+ assert.equal(typed(env).map(b=>b.data).join(''),keys.join(''),'arrows, Home/End, function keys (also Shift+F3) and Esc are sent');
+ assert.equal(env.state().warning,'');
+});
+
 test('no sign-in warning when the expiry is not known',async()=>{
  const env=await start();
  for(const value of [0,undefined,NaN]){env.expires=value;await env.advance(10_000);assert.equal(env.state().warning,'',String(value))}

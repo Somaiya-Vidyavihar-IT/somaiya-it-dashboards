@@ -615,6 +615,18 @@ class Limits(MockedApply):
         d, login, stop, kw = self.calls[0]
         self.assertEqual((login, kw["by"], kw["now"](), kw["connect"]), (LOGIN, "Tester", START, devices._connect))
         self.assertFalse(stop.is_set())
+        self.assertEqual(kw["shown"], ready_row(d)["plan"], "the lines shown and approved")
+
+    def test_the_lines_shown_are_the_lines_apply_one_compares(self):
+        self.devices = [device(1, "SG350 2.5"), device(2, "CBS350 3.5")]
+        self.checks["10.0.0.2"] = {"plan": {"aging": ["passwords aging 0"], "set": ["clock source sntp", "sntp server 10.9.0.25 poll"],
+                                            "save": ["write memory"]}}
+        self.run_it(["2"])
+        text = self.text()
+        for d, _, _, kw in self.calls:
+            self.assertEqual(kw["shown"], ready_row(d, **self.checks.get(d["ip"], {}))["plan"])
+            for line in kw["shown"]["set"]:
+                self.assertIn(f"      {line}", text)
 
 
 # ----------------------------------------------------------------------------------------------- decision 5
@@ -626,12 +638,21 @@ class AlreadySet(MockedApply):
             self.checks[ip] = {"clock": {"ntp": ntp, "servers": [{"host": host}]}}
         self.assertEqual(self.run_it(["2", ]), 0)
         text = self.text()
-        self.assertIn("Already set, read just now, left alone (2):", text)
-        self.assertIn("Ready for this run (2):", text)
+        self.assertIn("Already set, read just now, left alone (1):\n  asw-1 (10.0.0.1) SG350 2.5\n", text)
+        self.assertIn("Our server set, not synced: by hand, left alone (1):\n  asw-2 (10.0.0.2) SG350 2.5\n", text)
+        self.assertLess(text.index("Already set, read just now"), text.index("Our server set, not synced"))
+        self.assertLess(text.index("Our server set, not synced"), text.index("Ready for this run (2):"))
         self.assertEqual(self.started, ["10.0.0.3", "10.0.0.4"], "only the switches without our main server")
         self.assertIn("2 switches are ready, 2 are skipped.", text)
         rows = {r[2]: r[-2] for r in self.sheet()[1:]}
-        self.assertEqual((rows["10.0.0.1"], rows["10.0.0.2"]), ("Already done (read now)",) * 2)
+        self.assertEqual((rows["10.0.0.1"], rows["10.0.0.2"]), ("Already done (read now)", "Our server set, not synced: by hand"))
+
+    def test_not_synced_ones_do_not_use_up_the_30_places_either(self):
+        self.many(32)
+        for n in (1, 2, 3):
+            self.checks[f"10.0.0.{n}"] = {"clock": {"ntp": "not-synced", "servers": [{"host": SERVERS[0]}]}}
+        self.run_it(["29"])
+        self.assertEqual(self.started, [f"10.0.0.{n}" for n in range(4, 33)])
 
     def test_they_do_not_use_up_the_30_places(self):
         self.many(45)
@@ -770,22 +791,192 @@ class CheckPilot(Base):
         self.assertIn("[ntp] enabled is false", self.text())
         self.assertEqual(self.fakes["10.0.0.1"].connects, 0)
 
-    def test_mark_tested_by_hand(self):
+
+class MarkTested(Base):
+    """--mark-tested TYPE --ip IP --by NAME: a type piloted by hand. The pilot switch is read first (read-only, a new
+    login); then the person types how many switches the type opens."""
+
+    def setUp(self):
+        super().setUp()
         self.store.write({}, "state", "ntp-tested.json")
-        self.assertEqual(ntpset.mark_tested(self.cfg, "CBS350 3.5", "Amey", out=self.lines.append, env=self.env()), 0)
-        self.assertEqual(self.store.read("state", "ntp-tested.json"),
-                         {"CBS350 3.5": {"by": "Amey", "at": "2026-12-17T06:00:00Z", "how": "by hand"}})
+        self.pilot = self.add(1, "CBS350 3.5")
+        self.pilot.presync()
+        self.add(2, "CBS350 3.5")
+        self.add(3, "SG350 2.5")
+
+    def mark(self, kind="CBS350 3.5", ip="10.0.0.1", by="Amey", answers=("2",)):
+        self.store.write({"devices": self.devices}, "latest.json")
+        self.inputs.extend(answers)
+        return ntpset.mark_tested(self.cfg, kind, by, ip=ip, out=self.lines.append, env=self.env())
+
+    def tested(self):
+        return self.store.read("state", "ntp-tested.json")
+
+    def test_a_good_pilot_switch_and_the_count_typed(self):
+        self.assertEqual(self.mark(), 0)
+        text = self.text()
+        self.assertIn("asw-1 (10.0.0.1) CBS350 3.5: synchronised to our main NTP server 10.9.0.25, our NTP servers are in the "
+                      "saved configuration, a new login reaches # at level 15.", text)
+        self.assertIn("2 switches on the dashboard are CBS350 3.5: normal runs take them once it is recorded.", text)
+        self.assertIn("[asked] Type 2 to record CBS350 3.5 as tested, or anything else to stop: ", self.lines)
+        self.assertIn("CBS350 3.5 is recorded as tested by hand, by Amey. Normal runs now take CBS350 3.5.", text)
+        self.assertEqual(self.tested(), {"CBS350 3.5": {"by": "Amey", "at": "2026-12-17T06:00:00Z", "how": "by hand", "ip": "10.0.0.1"}})
         self.assertTrue(any('ntp-mark-tested type=CBS350_3.5 by="Amey"' in line for line in self.audit()))
+        self.assertTrue(set(self.pilot.received) <= ntpset.SHOWS, "read-only")
+        self.assertEqual((self.pilot.connects, self.fakes["10.0.0.2"].connects, self.fakes["10.0.0.3"].connects), (1, 0, 0))
+        self.assertFalse(self.store.running("ntp.lock"))
+        # a type marked by hand is taken by a normal run (asw-1 is already set: the live read shows it)
+        self.lines.clear()
+        self.assertEqual(self.run_it(["1"]), 0)
+        self.assertTrue(self.changed(self.fakes["10.0.0.2"]))
+        self.assertFalse(self.changed(self.pilot))
+
+    def test_anything_but_the_count_records_nothing(self):
+        for answers in (["3"], ["1"], [""], ["two"], [], [KeyboardInterrupt]):
+            with self.subTest(answers=answers):
+                self.inputs.clear()
+                self.lines.clear()
+                self.assertEqual(self.mark(answers=answers), 1)
+                self.assertIn("Nothing was recorded.", self.text())
+                self.assertEqual(self.tested(), {})
+                self.assertFalse(self.store.running("ntp.lock"))
+        self.assertFalse(any("ntp-mark-tested" in line for line in self.audit()))
+
+    def test_a_type_that_no_switch_has_is_refused_before_any_login(self):
+        self.assertEqual(self.mark("CBS350 3.6"), 1)
+        self.assertIn('No switch on the dashboard is a CBS350 3.6. Write the type as the reports show it, e.g. "CBS350 3.5". '
+                      "Nothing was recorded.", self.text())
+        self.assertEqual((self.pilot.connects, self.tested()), (0, {}))
+        self.assertNotIn("[asked]", self.text())
+
+    def test_the_switch_must_be_on_the_dashboard_and_of_that_type(self):
+        self.assertEqual(self.mark("SG350 2.5"), 1)
+        self.assertIn("asw-1 (10.0.0.1) is a CBS350 3.5, not SG350 2.5. Give the IP of the switch piloted by hand. "
+                      "Nothing was recorded.", self.text())
+        self.assertEqual(self.mark(ip="10.0.0.99"), 1)
+        self.assertIn("No switch on the dashboard has the IP 10.0.0.99. Nothing was recorded.", self.text())
+        self.assertEqual((self.pilot.connects, self.tested()), (0, {}))
+
+    def test_a_pilot_switch_that_is_not_right_records_nothing(self):
+        def not_synced(f):
+            f.never_sync, f.polls, f.last_synced = True, 0, False
+
+        def backup_only(f):
+            f.model.servers.reverse()  # synchronised to the backup server
+
+        def not_saved(f):
+            f.startup = [line for line in f.startup if "server" not in line]
+        for name, change, words in [("not synced", not_synced, "Not synchronised"),
+                                    ("backup", backup_only, f"Not synchronised: Synchronised to another server ({SERVERS[1]})"),
+                                    ("not saved", not_saved, "The saved configuration does not have our NTP servers"),
+                                    ("login", lambda f: f.logins.append("auth"), "The new login failed"),
+                                    ("user", lambda f: f.logins.append("user"), "The new login does not reach the # prompt"),
+                                    ("level", lambda f: f.logins.append("level5"), "The new login has privilege level 5, not 15")]:
+            with self.subTest(name):
+                self.fakes, self.devices, self.lines = {}, [], []
+                fake = self.add(1, "CBS350 3.5")
+                fake.presync()
+                self.add(2, "CBS350 3.5")
+                change(fake)
+                self.assertEqual(self.mark(), 1)
+                self.assertIn(f"asw-1 (10.0.0.1) CBS350 3.5: not passed: {words}", self.text())
+                self.assertIn("CBS350 3.5 is not recorded as tested. Nothing was recorded.", self.text())
+                self.assertNotIn("[asked]", self.text())
+                self.assertEqual(self.tested(), {})
+                self.assertTrue(set(fake.received) <= ntpset.SHOWS, "read-only")
+
+    def test_the_form_of_type_and_name(self):
         for bad in ("CBS 3.5", "CBS350 3", "CBS350 3.5x", "cbs350 3.5", "C9300 17.9", "", "SG350 2.5\nSG300 1.3"):
             with self.subTest(bad=bad):
-                self.assertEqual(ntpset.mark_tested(self.cfg, bad, "Amey", out=self.lines.append, env=self.env()), 1)
-        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "", out=self.lines.append, env=self.env()), 1)
-        self.assertEqual(sorted(self.store.read("state", "ntp-tested.json")), ["CBS350 3.5"])
-        # a type marked by hand is taken by a normal run
-        self.devices = [device(1, "CBS350 3.5")]
-        self.fakes["10.0.0.1"] = FakeSwitch("CBS350 3.5", vm=self.clock)
-        self.assertEqual(self.run_it(["1"]), 0)
-        self.assertTrue(self.changed(self.fakes["10.0.0.1"]))
+                self.assertEqual(self.mark(bad), 1)
+        self.assertEqual(self.mark(by=""), 1)
+        self.assertIn("Say who piloted it", self.text())
+        self.assertEqual((self.pilot.connects, self.tested()), (0, {}))
+
+    def test_not_while_a_discovery_run_is_active(self):
+        self.store.acquire({"trigger": "manual"})
+        self.assertEqual(self.mark(), 2)
+        self.assertIn("A discovery run is active. Try again when it finishes.", self.text())
+        self.assertEqual(self.pilot.connects, 0)
+
+
+class ClearJournal(Base):
+    """--clear-journal IP --by NAME: takes one switch off the tool's list of unfinished switches. No switch is touched."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = self.add(9)
+        self.journal_before = {"10.0.0.9": {"step": "new login", "since": "2026-12-17T05:00:00Z", "by": "Amey"},
+                               "10.0.0.8": {"step": "save", "since": "2026-12-17T05:10:00Z", "by": "Amey"},
+                               "10.0.0.50": {"step": "wait", "since": "2026-12-17T05:20:00Z", "by": "Tester"}}
+        self.store.write(self.journal_before, "state", "ntp-journal.json")
+        self.store.write({"devices": self.devices}, "latest.json")
+
+    def clear(self, ip="10.0.0.9", by="Amey", answers=("asw-9",)):
+        self.inputs.extend(answers)
+        return ntpset.clear_journal(self.cfg, ip, by, out=self.lines.append, env=self.env())
+
+    def test_typing_the_switch_name_removes_only_that_entry(self):
+        held = []
+        write = Store.write
+
+        def watch(store, data, *parts):
+            if parts == ntpapply.JOURNAL:
+                held.append(ntpapply._JOURNAL_LOCK.locked())
+            return write(store, data, *parts)
+        with mock.patch.object(Store, "write", watch):
+            self.assertEqual(self.clear(), 0)
+        text = self.text()
+        self.assertIn("asw-9 (10.0.0.9): unfinished at the step 'new login' since 2026-12-17T05:00:00Z, by Amey", text)
+        self.assertIn("[asked] Type the switch name to remove it from the tool's list: ", self.lines)
+        self.assertIn("asw-9 (10.0.0.9) is removed from the tool's list. The next check reads it again like any other switch.", text)
+        self.assertEqual(self.journal(), {k: v for k, v in self.journal_before.items() if k != "10.0.0.9"})
+        self.assertEqual(held, [True], "written once, under the journal lock")
+        self.assertTrue(any('ntp-journal-clear ip=10.0.0.9 by="Amey"' in line for line in self.audit()))
+        self.assertEqual(self.fake.connects, 0, "the switch is never touched")
+        self.assertFalse(self.store.running("ntp.lock"))
+
+    def test_a_switch_the_dashboard_does_not_know_is_named_by_its_ip(self):
+        self.assertEqual(self.clear("10.0.0.50", answers=["10.0.0.50"]), 0)
+        self.assertNotIn("10.0.0.50", self.journal())
+
+    def test_anything_but_the_name_removes_nothing(self):
+        for answers in (["asw-8"], ["10.0.0.9"], ["ASW-9"], [""], [], [KeyboardInterrupt]):
+            with self.subTest(answers=answers):
+                self.inputs.clear()
+                self.lines.clear()
+                self.assertEqual(self.clear(answers=answers), 1)
+                self.assertIn("Nothing was removed.", self.text())
+                self.assertEqual(self.journal(), self.journal_before)
+                self.assertFalse(self.store.running("ntp.lock"))
+        self.assertFalse(any("ntp-journal-clear" in line for line in self.audit()))
+
+    def test_an_ip_that_is_not_in_the_journal(self):
+        self.assertEqual(self.clear("10.0.0.7"), 1)
+        self.assertIn("10.0.0.7 is not in the tool's list of unfinished switches. The list has: 10.0.0.8, 10.0.0.9, 10.0.0.50. "
+                      "Nothing was removed.", self.text())
+        self.assertNotIn("[asked]", self.text())
+
+    def test_refused_while_an_apply_run_holds_the_lock(self):
+        self.store.acquire({"action": "ntp-set", "apply": True, "by": "Tester"}, "ntp.lock")
+        self.assertEqual(self.clear(), 2)
+        self.assertIn("An ntp-set --apply run is active. Try again when it finishes. Nothing was removed.", self.text())
+        self.assertEqual(self.journal(), self.journal_before)
+        self.assertTrue(self.store.running("ntp.lock"), "the run keeps its lock")
+        self.store.release("ntp.lock")
+        self.store.acquire({"action": "ntp-set", "check": "pilot"}, "ntp.lock")
+        self.assertEqual(self.clear(), 2)
+        self.assertIn("Another ntp-set is running. Try again when it finishes. Nothing was removed.", self.text())
+        self.assertEqual(self.journal(), self.journal_before)
+
+    def test_a_name_and_a_readable_journal_are_needed(self):
+        self.assertEqual(self.clear(by=""), 1)
+        self.assertIn("Say who runs it: --by NAME", self.text())
+        with open(self.store.path("state", "ntp-journal.json"), "w") as fh:
+            fh.write("{broken")
+        self.assertEqual(self.clear(), 1)
+        self.assertIn("cannot be read. A person must look at it first. Nothing was removed.", self.text())
+        self.assertNotIn("[asked]", self.text())
 
 
 # ----------------------------------------------------------------------------------------------- decision 7
@@ -1209,13 +1400,17 @@ class Fix1(Base):
         self.assertEqual(fake.connects, 0)
 
     def test_mark_tested_waits_for_no_other_ntp_set(self):
+        self.add(1, "SG300 1.3").presync()
+        self.store.write({"devices": self.devices}, "latest.json")
         self.store.acquire({"action": "ntp-set", "check": "pilot"}, "ntp.lock")
-        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "Amey", out=self.lines.append, env=self.env()), 2)
+        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "Amey", ip="10.0.0.1", out=self.lines.append, env=self.env()), 2)
         self.assertIn("Another ntp-set is running", self.text())
         self.assertNotIn("SG300 1.3", self.store.read("state", "ntp-tested.json"))
+        self.assertEqual(self.fakes["10.0.0.1"].connects, 0)
         self.assertTrue(self.store.running("ntp.lock"), "the other one keeps its lock")
         self.store.release("ntp.lock")
-        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "Amey", out=self.lines.append, env=self.env()), 0)
+        self.inputs.append("1")
+        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "Amey", ip="10.0.0.1", out=self.lines.append, env=self.env()), 0)
         self.assertFalse(self.store.running("ntp.lock"))
 
 
@@ -1262,7 +1457,8 @@ class CommandLine(unittest.TestCase):
         with mock.patch.object(config, "load", return_value=cfg), mock.patch("logging.basicConfig"), \
                 mock.patch("logging.FileHandler"), mock.patch("netmon.ntpset.run", return_value=0) as run, \
                 mock.patch("netmon.ntpset.check_pilot", return_value=0) as check, \
-                mock.patch("netmon.ntpset.mark_tested", return_value=0) as mark:
+                mock.patch("netmon.ntpset.mark_tested", return_value=0) as mark, \
+                mock.patch("netmon.ntpset.clear_journal", return_value=0) as clear:
             self.assertEqual(cli.main(["ntp-set", "--institute", "A B", "--apply", "--by", "Amey"]), 0)
             run.assert_called_once_with(cfg, every=False, institutes=["A B"], ips=[], pilot=False, samples=False,
                                         apply=True, by="Amey")
@@ -1270,15 +1466,28 @@ class CommandLine(unittest.TestCase):
             self.assertTrue(run.call_args.kwargs["pilot"])
             self.assertEqual(cli.main(["ntp-set", "--check-pilot"]), 0)
             check.assert_called_once_with(cfg)
-            self.assertEqual(cli.main(["ntp-set", "--mark-tested", "CBS350 3.5", "--by", "Amey"]), 0)
-            mark.assert_called_once_with(cfg, "CBS350 3.5", "Amey")
-            for argv in (["ntp-set", "--all", "--apply"], ["ntp-set", "--mark-tested", "CBS350 3.5"],
+            self.assertEqual(cli.main(["ntp-set", "--mark-tested", "CBS350 3.5", "--ip", "10.0.0.1", "--by", "Amey"]), 0)
+            mark.assert_called_once_with(cfg, "CBS350 3.5", "Amey", ip="10.0.0.1")
+            self.assertEqual(cli.main(["ntp-set", "--clear-journal", "10.0.0.9", "--by", "Amey"]), 0)
+            clear.assert_called_once_with(cfg, "10.0.0.9", "Amey")
+            errors = {}
+            for argv in (["ntp-set", "--all", "--apply"], ["ntp-set", "--mark-tested", "CBS350 3.5", "--ip", "10.0.0.1"],
+                         ["ntp-set", "--mark-tested", "CBS350 3.5", "--by", "A"],
+                         ["ntp-set", "--mark-tested", "CBS350 3.5", "--ip", "10.0.0.1", "--ip", "10.0.0.2", "--by", "A"],
+                         ["ntp-set", "--mark-tested", "CBS350 3.5", "--all", "--by", "A"],
+                         ["ntp-set", "--mark-tested", "CBS350 3.5", "--ip", "10.0.0.1", "--check-pilot", "--by", "A"],
                          ["ntp-set", "--all", "--apply", "--by", "A", "--samples"], ["ntp-set", "--check-pilot", "--apply", "--by", "A"],
-                         ["ntp-set", "--check-pilot", "--all"], ["ntp-set", "--mark-tested", "X", "--apply", "--by", "A"]):
-                with self.subTest(argv=argv), mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stop:
+                         ["ntp-set", "--check-pilot", "--all"], ["ntp-set", "--mark-tested", "X", "--ip", "10.0.0.1", "--apply", "--by", "A"],
+                         ["ntp-set", "--clear-journal", "10.0.0.9"], ["ntp-set", "--clear-journal", "10.0.0.9", "--apply", "--by", "A"],
+                         ["ntp-set", "--clear-journal", "10.0.0.9", "--all", "--by", "A"], ["ntp-set", "--by", "A"], ["ntp-set"]):
+                with self.subTest(argv=argv), mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as stop:
                     cli.main(argv)
                 self.assertEqual(stop.exception.code, 2)
-            self.assertEqual((run.call_count, check.call_count, mark.call_count), (2, 1, 1))
+                errors[" ".join(argv[1:])] = err.getvalue()
+            self.assertEqual((run.call_count, check.call_count, mark.call_count, clear.call_count), (2, 1, 1, 1))
+        self.assertIn("--mark-tested needs one --ip IP: the switch piloted by hand", errors["--mark-tested CBS350 3.5 --by A"])
+        self.assertIn("--apply, --mark-tested and --clear-journal need --by NAME: who runs it", errors["--clear-journal 10.0.0.9"])
+        self.assertIn("one of --all, --pilot, --institute, --ip, --check-pilot, --mark-tested or --clear-journal", errors[""])
 
     def test_config(self):
         raw = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "10.0.0.0/24"}]}

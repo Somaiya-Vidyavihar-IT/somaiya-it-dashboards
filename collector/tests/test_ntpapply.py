@@ -2,6 +2,7 @@
 Invented names and 10.x addresses only."""
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -42,7 +43,7 @@ def expected(fake, polls=3):
     aging = [] if ios or fake.aging == 0 else ["configure terminal", "passwords aging 0", "end", "show passwords configuration",
                                               "show running-config", "write memory", "Y", "show startup-config"]
     ntp = ["configure terminal", *p.set, "end", "show running-config"]
-    save = ["show privilege", "show running-config", p.save[0], "\n" if ios else "Y", "show startup-config"]
+    save = ["show privilege", "show running-config", "show startup-config", p.save[0], "\n" if ios else "Y", "show startup-config"]
     return reads + aging + ntp + clock_reads(fake) * polls + save
 
 
@@ -101,10 +102,10 @@ class Base(unittest.TestCase):
             setattr(fake, key, value)
         return fake
 
-    def apply(self, fake, login=("u", "pw-fixture"), version=None, ip="10.0.0.1"):
+    def apply(self, fake, login=("u", "pw-fixture"), version=None, ip="10.0.0.1", shown=None):
         device = {"ip": ip, "hostname": "asw-1", "platform": fake.platform, "version": version or fake.version}
         out = ntpapply.apply_one(device, login, self.cfg, self.stop, self.log, connect=fake.connect, sleep=fake.vm.sleep,
-                                 now=fake.vm.now, by="tester")
+                                 now=fake.vm.now, by="tester", shown=shown)
         if out.held is not None:
             self.addCleanup(out.held.close)
         return out
@@ -178,6 +179,66 @@ class GoodRun(Base):
         out = self.apply(fake)
         self.assertEqual(out.result, "Done")
         self.assertIn(f"Backup NTP server {B} did not answer a ping", out.detail)
+
+
+    def test_a_long_hostname_shortened_in_configuration_mode(self):
+        for kind in ("SG350 2.5", "C9200L 17.9", "CBS350 3.5"):
+            with self.subTest(kind):
+                self.forget()
+                fake = FakeSwitch(kind, hostname="asw-library-floor2-rack1")
+                fake.config_name_max = 20
+                self.assertEqual(len(fake.hostname), 24)
+                want = expected(fake)
+                out = self.apply(fake)
+                self.assertEqual((out.result, out.detail), ("Done", ""))
+                self.assertEqual(fake.received, want)
+                self.assertEqual(len(fake.sessions), 2, "the first session and the new login: none was lost")
+
+
+class PromptPattern(unittest.TestCase):
+    def test_at_least_16_characters_of_the_hostname_before_config(self):
+        long = ntpapply._prompt_re("asw-library-floor2-rack1#")
+        for prompt in ("asw-library-floor2-rack1#", "asw-library-floor2-rack1(config)#", "asw-library-floor2-r(config)#",
+                       "asw-library-floo(config)#", "asw-library-floor2-rack1(config-if)#", "asw-library-floor2-rac(config-line)#"):
+            self.assertRegex(prompt, rf"^{long}$")
+        for prompt in ("asw-library-flo(config)#", "asw-library-floor2-r#", "asw-library-floor2-rack1x#", "asw-library-floor2-rackX(config)#",
+                       "asw-library-floor2-rack1(config", "asw-1#"):
+            self.assertIsNone(re.fullmatch(long, prompt), prompt)
+        short = ntpapply._prompt_re("asw-1#")
+        for prompt in ("asw-1#", "asw-1(config)#", "asw-1>"):
+            self.assertRegex(prompt, rf"^{short}$")
+        self.assertIsNone(re.fullmatch(short, "asw-(config)#"))
+        exact = ntpapply._prompt_re("asw-library-floo1#")  # 16 characters: the whole name
+        self.assertIsNone(re.fullmatch(exact, "asw-library-flo(config)#"))
+        self.assertRegex("asw-library-floo1(config)#", rf"^{exact}$")
+
+
+class ShownPlan(Base):
+    """The lines a person approved are the lines sent: apply_one plans again and compares."""
+
+    def shown(self, fake):
+        p = the_plan(fake)
+        return {"aging": list(p.aging), "set": list(p.set), "save": list(p.save)}
+
+    def test_the_plan_that_was_shown_goes_on(self):
+        fake = self.switch("SG300 1.4")
+        out = self.apply(fake, shown=self.shown(fake))
+        self.assertEqual((out.result, out.detail), ("Done", ""))
+
+    def test_a_plan_that_differs_from_the_one_shown_is_skipped_before_any_change(self):
+        fake = self.switch("SG300 1.4")
+        shown = self.shown(fake)
+        fake.model.run(["sntp server 10.1.1.2 poll"])  # someone adds a server between the check and the change, and saves
+        fake.startup = fake.saved_lines()
+        self.assertNotEqual(self.shown(fake), shown)
+        self.assertSkipped(self.apply(fake, shown=shown), "Plan changed since it was shown", fake)
+        for part in ("aging", "set", "save"):
+            with self.subTest(part):
+                self.forget()
+                fake = self.switch("CBS350 3.5")
+                shown = self.shown(fake)
+                shown[part] = shown[part][:-1] + ["something else"]
+                self.assertSkipped(self.apply(fake, shown=shown), "Plan changed since it was shown", fake)
 
 
 class Aging(Base):
@@ -729,6 +790,34 @@ class BeforeSave(Base):
         out = self.apply(fake)
         self.assertEqual(fake.answered, [])
         self.assertEqual(out.result, "Needs a person")
+
+    def test_a_save_by_someone_else_during_the_change_is_not_saved_over(self):
+        def someone_saves(sw):
+            sw.startup = sw.saved_lines()  # the running configuration with our NTP lines, saved before the switch synced
+        for kind in ("SG350 2.5", "C9200L 17.9", "CBS350 3.5", "SG300 1.4"):
+            with self.subTest(kind):
+                self.forget()
+                fake = self.switch(kind, hooks=[change_during_wait(someone_saves)])
+                ours = 1 if TYPES[kind][3] else 0  # the aging save before the clock
+                out = self.apply(fake)
+                self.assertEqual((out.result, out.detail), ("Works, not saved", "The saved configuration changed during the change"))
+                self.assertEqual(len(fake.saves), ours, "our final save was not made")
+                self.assertEqual(fake.received[-1], "show startup-config")
+                self.assertEqual(self.journal()["10.0.0.1"]["step"], "save")
+                self.assertIsNone(out.held)
+                self.assertTrue(all(s.closed for s in fake.sessions))
+
+    def test_a_line_saved_by_someone_else_is_not_saved_over(self):
+        fake = self.switch("C9200L 17.9", hooks=[change_during_wait(lambda sw: sw.startup.insert(-1, "logging host 10.0.0.9"))])
+        out = self.apply(fake)
+        self.assertEqual((out.result, out.detail), ("Works, not saved", "The saved configuration changed during the change"))
+        self.assertEqual(fake.saves, [])
+
+    def test_our_own_aging_save_is_not_a_change_by_someone_else(self):
+        fake = self.switch("SG350 2.5")
+        self.assertEqual(fake.aging, 180)
+        out = self.apply(fake)
+        self.assertEqual((out.result, len(fake.saves)), ("Done", 2))
 
     def test_an_unconfirmed_final_save(self):
         fake = self.switch(fail_saves={2})

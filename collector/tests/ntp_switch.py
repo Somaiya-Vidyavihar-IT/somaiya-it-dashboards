@@ -87,6 +87,7 @@ class FakeSwitch:
         self.time_ranges = False
         self.ping = {A: True, B: True}  # True, False or the answer text
         self.level = 15
+        self.config_name_max = None  # IOS shortens the hostname in configuration mode (to 20 characters)
         self.refuse = {}  # line -> answer, once
         self.fail_saves = set()  # numbers (1 = first save) that fail
         self.slow_save = False
@@ -351,7 +352,10 @@ class FakeConn:
         self.mode, self.alive, self.pending, self.closed, self.rest = "exec", True, None, False, ""
 
     def prompt(self):
-        return self.switch.hostname + ("(config)" if self.mode == "config" else "") + self.char
+        name, cut = self.switch.hostname, self.switch.config_name_max
+        if self.mode == "config":
+            return (name[:cut] if cut else name) + "(config)" + self.char
+        return name + self.char
 
     def find_prompt(self, *args, **kwargs):
         self._alive()

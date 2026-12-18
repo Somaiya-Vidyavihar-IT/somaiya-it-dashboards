@@ -12,7 +12,8 @@ Steps (design 2026-12-17-netmon-ntp-tool.md section 5; procedure v1.5 sections 3
     NTP state, password aging (SG / CBS / C1300), time ranges, running and saved configuration (Catalyst: the archive
     differences), and a ping to each server. Skipped, with the reason, when anything is not known or not fine;
     "Already done" when the main server is configured and synced and nothing is unsaved. `stop` set before the first
-    change: Skipped. A switch already in the journal (an earlier run) is Skipped before any login.
+    change: Skipped. A switch already in the journal (an earlier run) is Skipped before any login. `shown` (the lines
+    the person approved) differs from the plan made now: Skipped "Plan changed since it was shown".
  2. Aging off, and save (SG / CBS / C1300 with aging on only): `passwords aging 0`; read back 0; the running
     configuration differs from step 1 only by that; save, answer the question; the saved configuration shows
     `passwords aging 0`. Any failure: `passwords aging <before>` back, not saved again, Skipped. No clock line was sent.
@@ -28,9 +29,10 @@ Steps (design 2026-12-17-netmon-ntp-tool.md section 5; procedure v1.5 sections 3
  6. Save: the running configuration differs from step 1 only by our lines (else "Works, not saved"); compared in
     order, so a line moved to another port or changed inside one counts; this check runs again before every save
     attempt (after a dropped session too). Ours = exactly the plan's lines (the time zone by meaning); only the old
-    server lines we sent `no` for and the old time zone may go. Save, answer the question; the saved configuration
-    shows our servers and time zone (else "Works, not saved"). A save answered, then a lost session and a change:
-    "Needs a person", may already be saved.
+    server lines we sent `no` for and the old time zone may go. The saved configuration is read too and compared in
+    the same way with step 1's (only our own aging save may differ): a difference means someone saved meanwhile,
+    "Works, not saved". Save, answer the question; the saved configuration shows our servers and time zone (else
+    "Works, not saved"). A save answered, then a lost session and a change: "Needs a person", may already be saved.
  7. Done.
  Undo (after steps 3 and 4): leave configuration mode, the plan's undo lines, then the time lines must read back as in
  step 1 (aging aside). "Undone"; a refused undo line or other time lines: "Needs a person" (session held). Nothing is
@@ -124,9 +126,19 @@ def _utc_now():
     return datetime.now(timezone.utc)
 
 
+CONFIG_NAME_MIN = 16  # IOS shortens the hostname in configuration mode (to 20 characters); SG may too
+
+
 def _prompt_re(prompt):
+    """The pattern of the exec prompt, also in configuration mode, where a long hostname may be shortened: there the
+    first 16 characters at least (all of a shorter name) come before "(config...)"."""
     base = re.sub(r"\([^)]*\)$", "", prompt.strip().rstrip("#>").strip())
-    return re.escape(base) + r"(?:\([\w-]{1,20}\))?[#>]"
+    mode = r"\([\w-]{1,20}\)"
+    if len(base) <= CONFIG_NAME_MIN:
+        return re.escape(base) + rf"(?:{mode})?[#>]"
+    rest = base[CONFIG_NAME_MIN:]
+    shortened = "".join(f"(?:{re.escape(c)}" for c in rest) + ")?" * len(rest)  # any first part of the rest
+    return rf"(?:{re.escape(base)}(?:{mode})?|{re.escape(base[:CONFIG_NAME_MIN])}{shortened}{mode})[#>]"
 
 
 def _server_host(line):
@@ -196,17 +208,18 @@ def _close(conn):
         logging.getLogger("netmiko").removeFilter(secrets)
 
 
-def apply_one(device, login, cfg, stop, log, *, connect=devices._connect, sleep=time.sleep, now=_utc_now, by=""):
+def apply_one(device, login, cfg, stop, log, *, connect=devices._connect, sleep=time.sleep, now=_utc_now, by="", shown=None):
     """One switch, every step (see the module text). Never raises; returns an Outcome.
 
     device: ip, platform, version (the dashboard's text). login: (user, password) or None. stop: threading.Event,
     honoured only before the first change. log(ip, kind, text). connect / sleep / now (aware UTC): for tests.
-    by: who runs it, for the journal."""
-    return _Switch(device, login, cfg, log, connect, sleep, now, by).go(stop)
+    by: who runs it, for the journal. shown: {"aging", "set", "save"}, the lines shown to the person and approved;
+    when the plan made at step 1 differs, the switch is skipped before any change (None: not compared)."""
+    return _Switch(device, login, cfg, log, connect, sleep, now, by, shown).go(stop)
 
 
 class _Switch:
-    def __init__(self, device, login, cfg, log, connect, sleep, now, by):
+    def __init__(self, device, login, cfg, log, connect, sleep, now, by, shown=None):
         self.ip, self.platform, self.version = device["ip"], device["platform"], device.get("version") or ""
         self.login, self.cfg, self._log = login, cfg, log
         self.connect, self.sleep, self.now, self.by = connect, sleep, now, by
@@ -216,7 +229,7 @@ class _Switch:
         self.conn = self.prompt_re = None
         self.in_config = self.changed = self.aging_done = self.wrote = False
         self.new_logins, self.step, self.notes = 0, "read", []
-        self.plan, self.old_hosts, self.start_running = None, [], ""
+        self.plan, self.old_hosts, self.start_running, self.start_startup, self.shown = None, [], "", "", shown
         self.out = Outcome(SKIPPED)
 
     # ----- records -----
@@ -399,7 +412,9 @@ class _Switch:
 
     def save(self, confirm, aging_only=False):
         """(status, info). Before every attempt (again after a dropped session) the running configuration is compared with
-        step 1's: ("unexpected", count) and nothing is saved. Then the save command and the answer to its known question:
+        step 1's: ("unexpected", count) and nothing is saved. For the final save (not aging_only), while no save answer
+        was sent, the saved configuration is compared with step 1's too: ("saved changed", count), nothing saved.
+        Then the save command and the answer to its known question:
         ("may be saved", count) when the check fails again after a save answer was sent (a question or a drop after it);
         ("not answered", why) when an unknown question came and nothing was ever answered; ("not confirmed", why) when
         confirm(saved configuration) is false; ("saved", "")."""
@@ -408,6 +423,10 @@ class _Switch:
             n = self.unexpected(self.read("show running-config"), aging_only)
             if n:  # after an answered save the switch may have saved already: that is not "nothing saved"
                 return ("may be saved" if answered else "unexpected"), n
+            if not aging_only and not answered:  # someone else saved meanwhile: our save would take their lines along
+                n = self.saved_changed(self.read("show startup-config"))
+                if n:
+                    return "saved changed", n
             try:
                 answer = self.send(command, timing=True)
                 if SAVE_QUESTION[self.platform].search(answer):
@@ -490,6 +509,9 @@ class _Switch:
             self.plan = ntpcmd.plan(self.platform, self.version, lines, self.servers)
         except ValueError:
             return self.finish(SKIPPED, "Unusual NTP settings: by hand")
+        if self.shown is not None and self.shown != {"aging": list(self.plan.aging), "set": list(self.plan.set),
+                                                     "save": list(self.plan.save)}:
+            return self.finish(SKIPPED, "Plan changed since it was shown")
         main = ntpread.ping_ok(f["pings"][0])
         if main is False:
             return self.finish(SKIPPED, f"The switch does not reach the main NTP server {self.servers[0]} (no ping reply)")
@@ -499,7 +521,7 @@ class _Switch:
             if ntpread.ping_ok(text) is not True:
                 self.notes.append(f"Backup NTP server {server} did not answer a ping")
                 self.log("note", self.notes[-1])
-        self.start_running = running
+        self.start_running, self.start_startup = running, f["startup"]
         self.old_hosts = [h for h in (_server_host(line) for line in lines) if h]
         return None
 
@@ -665,6 +687,8 @@ class _Switch:
         status, info = self.save(self.saved_ours)
         if status == "unexpected":
             return self.finish(NOT_SAVED, f"{_lines(info)} in the running configuration: not saved")
+        if status == "saved changed":
+            return self.finish(NOT_SAVED, "The saved configuration changed during the change")
         if status == "may be saved":
             return self.finish(PERSON, f"The configuration may already be saved: the save was answered, then the session was "
                                        f"lost and {_lines(info)} came into the running configuration. Not saved again.",
@@ -692,6 +716,17 @@ class _Switch:
             if op != "equal":
                 n += sum(not self.expected_removed(line, aging_only, zone_shown) for line in start[a1:a2])
                 n += sum(not self.expected_added(line, aging_only) for line in now[b1:b2])
+        return n
+
+    def saved_changed(self, startup):
+        """How many lines of the saved configuration differ from step 1's, compared in order as unexpected() does. Only
+        our own aging save may be there: `passwords aging 0` in place of the old aging line."""
+        start, now = _compare_lines(self.start_startup), _compare_lines(startup)
+        n = 0
+        for op, a1, a2, b1, b2 in difflib.SequenceMatcher(None, start, now, autojunk=False).get_opcodes():
+            if op != "equal":
+                n += sum(not (self.aging_done and bool(ntpcmd.AGING_OLD_RE.fullmatch(line))) for line in start[a1:a2])
+                n += sum(not (self.aging_done and line == ntpcmd.AGING_OFF) for line in now[b1:b2])
         return n
 
     def expected_added(self, line, aging_only):
