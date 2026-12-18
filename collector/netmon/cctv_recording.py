@@ -193,7 +193,10 @@ class _Round:
         self.hours = (snap.get("emailConfig") or {}).get("recordingHours") or {}
         self.prev = store.read(RESULT_FILE, default={}) or {}
         self.state = store.read(*STATE_FILE, default={}) or {}
-        self.cam_tab = {d["ip"]: d.get("tab") for d in self.devices if d.get("kind") == "camera"}
+        self.cam_tab = {}                   # a shared camera's own (first) tab decides its recording hours
+        for d in self.devices:
+            if d.get("kind") == "camera":
+                self.cam_tab.setdefault(d["ip"], d.get("tab"))
         username, password = creds.get(cfg, "nvr")
         try:
             hik_user, hik_password = creds.get(cfg, "hikvision")
@@ -471,6 +474,8 @@ class _Round:
             if d.get("kind") != "camera":
                 continue
             ip = d["ip"]
+            if ip in cams:                  # a shared camera's second listing: judged once, by its own (first) tab
+                continue
             st = dict(old.get(ip) or {})
             here = places.get(ip) or []
             fresh = [p for p in here if not p[1].get("stale")]
@@ -574,11 +579,17 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
     not_in_sheet = [{"tab": n["tab"], "nvr": n["ip"], "nvrName": n["name"], "channel": ch["channel"],
                      "name": ch["name"], "ip": ch["ip"]}
                     for n in nvrs if n["tab"] in entity_ok for ch in n["channels"] if ch["ip"] not in sheet_ips]
-    names = {d["ip"]: d for d in r.devices if d.get("kind") == "camera"}
+    names = {}
+    for d in r.devices:
+        if d.get("kind") == "camera":
+            names.setdefault(d["ip"], d)
+    # A camera listed in its own tab and a shared (security) tab may record on one NVR of each (Amey, 2026-12-18).
+    expected = {ip: 1 + len(d.get("sharedWith") or []) for ip, d in names.items()}
     twice = [{"tab": (names.get(ip) or here[0][0]).get("tab"),
               "ip": ip, "name": (names[ip].get("name") if ip in names else here[0][1].get("name")),
               "places": [[n["ip"], ch["channel"]] for n, ch in here]}
-             for ip, here in places.items() if len(here) > 1]
+             for ip, here in places.items() if len(here) > 1
+             and not (len(here) <= expected.get(ip, 1) and len({n["ip"] for n, _ in here}) == len(here))]
     usernames = {b: g.username for b, g in r.gates.items()}
     problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, usernames)}
                 for n in nvrs if n["status"] in PROBLEM_STATUSES]

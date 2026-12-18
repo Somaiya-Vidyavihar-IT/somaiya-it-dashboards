@@ -689,6 +689,22 @@ class Join(RoundBase):
         self.assertEqual(r["recordedTwice"], [{"tab": "Hall", "ip": "192.0.2.21", "name": "Cam 192.0.2.21",
                                                "places": [[NVR_A, 1], [NVR_B, 4]]}])
 
+    def test_shared_camera_on_one_nvr_per_tab_is_not_recorded_twice(self):
+        # Listed in Hall and in the shared Security tab, recorded on Hall's NVR and on Security's (Amey, 2026-12-18).
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")]), NVR_B: Nvr([(4, "192.0.2.21")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), dict(cam("192.0.2.21", "Hall", 3), sharedWith=["Security"]),
+                        nvr(NVR_B, "Security", 2), dict(cam("192.0.2.21", "Security", 3), sharedWith=["Hall"])]
+        r = self.run_round()
+        self.assertEqual((r["recordedTwice"], r["notOnNvr"], r["notInSheet"]), ([], [], []))
+        self.assertEqual(r["cameras"]["192.0.2.21"]["places"], [[NVR_A, 1], [NVR_B, 4]])
+
+    def test_shared_camera_twice_on_one_nvr_is_still_recorded_twice(self):
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21"), (2, "192.0.2.21")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), dict(cam("192.0.2.21", "Hall", 3), sharedWith=["Security"]),
+                        dict(cam("192.0.2.21", "Security", 3), sharedWith=["Hall"])]
+        r = self.run_round()
+        self.assertEqual([x["ip"] for x in r["recordedTwice"]], ["192.0.2.21"])
+
     def test_mismatch_only_when_all_entity_nvrs_ok(self):
         self.nvrs[NVR_A2] = Nvr(login=NvrUnreachable("global.login: timed out"))
         self.devices.append(nvr(NVR_A2, "Hall", 5))

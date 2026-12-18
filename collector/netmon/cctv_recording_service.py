@@ -37,6 +37,7 @@ def merge_recording(snap, rec, cc, now, status=None):
     rec = rec if isinstance(rec, dict) and not stale else {}
     cams, nvrs = rec.get("cameras") or {}, rec.get("nvrs") or {}
     counts = {"notRecording": 0, "gaps": 0, "nvrsShortRetention": 0, "nvrsProblem": 0}
+    counted = set()                         # a shared camera (listed in two tabs) is counted once
     for d in snap["devices"]:
         if d.get("kind") == "camera":
             c = cams.get(d["ip"])
@@ -44,7 +45,8 @@ def merge_recording(snap, rec, cc, now, status=None):
             if c and c.get("nvr"):
                 d["nvr"] = "%s (%s)" % (c.get("nvrName") or c["nvr"], c["nvr"])
                 d["nvrChannel"] = c.get("channel")
-            if d.get("status") != "down":      # a ping-down camera is reported only as down, never as a recording fault
+            if d.get("status") != "down" and d["ip"] not in counted:   # a ping-down camera is reported only as down
+                counted.add(d["ip"])
                 counts["notRecording"] += d["recording"]["verdict"] == "not-recording"
                 counts["gaps"] += d["recording"]["verdict"] == "gaps"
         elif d.get("kind") == "nvr":

@@ -245,6 +245,10 @@ def validate_cctv(raw):
     # Emails (sheet mode). Each entity's Off / Test / On switch (its Emails column) and the recipients are in the
     # sheet's email_config_tab.
     cc.setdefault("email_config_tab", "Email Config")
+    # Tabs that list cameras also listed in their own entity's tab (Amey, 2026-12-18: the security team's tab of
+    # common entrances, lobbies and roads). Such a camera is monitored under both tabs and both get its emails;
+    # any other repeated IP stays a sheet problem.
+    cc.setdefault("shared_tabs", [])
     cc.setdefault("mail_from", "itsurveillance@somaiya.edu")
     cc.setdefault("mail_from_name", "Somaiya CCTV Monitoring")
     cc.setdefault("smtp_host", "smtp.gmail.com")
@@ -307,6 +311,10 @@ def validate_cctv(raw):
             raise ConfigError('cctv.sheet_tabs must be a list of tab names, e.g. ["VTI", "HPC"]')
         cc["sheet_tabs"] = [t.strip() for t in tabs]
         cc["email_config_tab"] = str(cc["email_config_tab"]).strip()
+        shared = cc["shared_tabs"]
+        if not isinstance(shared, list) or not all(isinstance(t, str) and t.strip() for t in shared):
+            raise ConfigError('cctv.shared_tabs must be a list of tab names, e.g. ["Security"]')
+        cc["shared_tabs"] = [t.strip() for t in shared]
         if cc["enabled"] and not cc["sheet_tabs"] and not cc["email_config_tab"]:
             raise ConfigError("cctv.sheet_tabs is empty and there is no email_config_tab: list the tabs to monitor, "
                               "or add a Monitor column to the Email Config tab")
