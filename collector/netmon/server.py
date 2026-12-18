@@ -244,6 +244,15 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, "That is not a valid address.")
             return None
 
+    def _two_lengths(self):
+        """More than one Content-Length header (same values or not): True after a 400, with the connection closed.
+        Otherwise a part of the body could be read as the next request, and its text would reach the request log."""
+        if len(self.headers.get_all("Content-Length") or ()) < 2:
+            return False
+        self.close_connection = True
+        self._error(400, "Send one Content-Length header.")
+        return True
+
     def _close_if_body(self):
         """GET and OPTIONS never read a body. One left on the connection would be read as the next request,
         and its text would reach the request log: close the connection after the answer instead."""
@@ -253,6 +262,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routes ----
     def do_OPTIONS(self):
+        if self._two_lengths():
+            return
         self._close_if_body()
         if not self._origin_allowed():
             return self._error(403, "Origin not allowed")
@@ -268,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self._two_lengths():
+            return
         self._close_if_body()
         path = self._path()
         if path is None:
@@ -322,6 +335,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Transfer-Encoding") is not None:
             self.close_connection = True
             return self._error(400, "Send the request body with a Content-Length.")
+        if self._two_lengths():
+            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:

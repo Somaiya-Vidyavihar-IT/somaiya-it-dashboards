@@ -592,6 +592,27 @@ class TerminalLog(TerminalApi):
             self.assertNotIn(secret, text)
         self.assertEqual(self.post(f"{sid}/input", {"seq": 1, "data": "x"})[0], 200, "the session is untouched")
 
+    def test_more_than_one_content_length_is_refused(self):
+        sid = self.open()
+        head = f"Host: x\r\nOrigin: {ORIGIN}\r\nAuthorization: Bearer a\r\n"
+        leftover = 'xx {"seq": 1, "data": "typed-secret"} HTTP/1.1\r\nAuthorization: Bearer leftover-token\r\n\r\n'
+        first = '{"seq": 1, "data": "a"}'
+        body = first + leftover
+        lengths = [(len(first), len(body)), (len(first), len(first)), (len(body), len(first))]
+        cases = [f"POST {API}{sid}/input HTTP/1.1\r\n{head}Content-Length: {a}\r\nContent-Length: {b}\r\n\r\n{body}"
+                 for a, b in lengths]
+        cases += [f"POST {API}{sid}/input HTTP/1.1\r\n{head}Content-Length: {len(first)}, {len(body)}\r\n\r\n{body}"]
+        cases += [f"{method} {path} HTTP/1.1\r\n{head}Content-Length: 0\r\nContent-Length: 0\r\n\r\n{leftover}"
+                  for method, path in (("GET", "/api/v1/me"), ("OPTIONS", f"{API}{sid}/input"), ("GET", f"{API}{sid}/output"))]
+        for request in cases:
+            with self.subTest(request=request.split("\r\n")[0], lengths=re.findall("Content-Length: [^\r]*", request)):
+                got = self.raw(request.encode())
+                self.assertEqual(re.findall(rb"HTTP/1\.1 (\d+) ", got), [b"400"], got)
+        text = "\n".join(self.log)
+        for secret in ("typed-secret", "leftover-token", "Bearer"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(self.post(f"{sid}/input", {"seq": 1, "data": "x"})[0], 200, "nothing was typed")
+
     def test_a_target_that_is_not_an_address(self):
         follow = b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
         for request in (b"GET http://[/api/v1/me HTTP/1.1\r\nHost: x\r\n\r\n",
