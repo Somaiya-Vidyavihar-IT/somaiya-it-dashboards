@@ -12,7 +12,8 @@ from dataclasses import dataclass
 PRINTABLE_RE = re.compile(r"[ -~]*")
 IPV4_RE = re.compile(r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})")
 LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-VERSION_RE = re.compile(r"\s*(?:v(?:ersion)?\s*)?(\d+)\.\d+", re.I)
+SG_VERSION_RE = re.compile(r"v?(\d+)(?:\.\d+){1,4}")  # 1.4.8.6, 3.5.4.05
+IOS_VERSION_RE = re.compile(r"\d[0-9A-Za-z.()]{2,31}")  # 15.2(7)E4, 17.9.4
 
 HOST = r"(?P<host>[A-Za-z0-9.-]{1,253})"
 SNTP_SERVER_RE = re.compile(rf"sntp server {HOST}(?: poll)?")
@@ -20,7 +21,8 @@ NTP_SERVER_RE = re.compile(rf"ntp server {HOST}(?: (?:prefer|burst|iburst|versio
 ZONE_LABEL = r'(?:"[ A-Za-z0-9_-]{1,16}"|[A-Za-z0-9_-]{1,16})'
 SG_ZONE_RE = re.compile(rf"clock timezone {ZONE_LABEL} [+-]?\d{{1,2}}(?: (?:minutes )?\d{{1,2}})?")
 IOS_ZONE_RE = re.compile(rf"clock timezone {ZONE_LABEL} [+-]?\d{{1,2}}(?: \d{{1,2}})?")
-CLOCK_SOURCE_RE = re.compile(r"clock source [a-z]{3,10}")
+CLOCK_SOURCE_RE = re.compile(r"clock source (?:sntp|browser)")  # old lines only; undo never sends one
+IOS_KEPT_RE = re.compile(r"ntp clock-period \d{1,10}|ntp update-calendar")  # read, left alone: not removed, not restored
 AGING_OLD_RE = re.compile(r"passwords aging \d{1,3}")  # an old aging line is read and ignored: aging is never undone
 
 AGING_OFF = "passwords aging 0"
@@ -59,13 +61,15 @@ def _check_servers(servers):
 
 def _family(platform, version):
     """'sg1' (SG300/SG500X 1.x, section 5), 'sg2' (2.x to 4.x, section 6) or 'ios' (Catalyst, section 7)."""
-    if not isinstance(version, str) or not version.strip() or not PRINTABLE_RE.fullmatch(version):
+    if not isinstance(version, str):
         raise ValueError("firmware version not known")
     if platform == "cisco_ios":
+        if not IOS_VERSION_RE.fullmatch(version):
+            raise ValueError("firmware version not known")
         return "ios"
     if platform != "cisco_s300":
         raise ValueError("platform not known")
-    m = VERSION_RE.match(version)
+    m = SG_VERSION_RE.fullmatch(version)
     major = int(m.group(1)) if m else 0
     if major == 1:
         return "sg1"
@@ -80,11 +84,15 @@ class _Old:
     def __init__(self, family, lines):
         self.servers, self.zone, self.source, self.dhcp_zone = [], None, None, False
         self.enable = self.poll = False
+        self.seen = set()
         if not isinstance(lines, (list, tuple)):
             raise ValueError("old time lines: need a list")
         for line in lines:
             if not isinstance(line, str) or not PRINTABLE_RE.fullmatch(line) or line != line.strip() or not line:
                 raise ValueError("old time line is not plain printable text")
+            if line in self.seen:
+                raise ValueError("old time line given twice")
+            self.seen.add(line)
             self._read(family, line)
 
     def _once(self, current, line):
@@ -97,12 +105,15 @@ class _Old:
         if m:
             if not _host_ok(m.group("host")):
                 raise ValueError("old server is not an address or host name")
-            if m.group("host") not in self.hosts():
-                self.servers.append((m.group("host"), line))
+            if m.group("host") in self.hosts():
+                raise ValueError("old server given twice")
+            self.servers.append((m.group("host"), line))
             return
         if family == "ios":
             if IOS_ZONE_RE.fullmatch(line):
                 self.zone = self._once(self.zone, line)
+                return
+            if IOS_KEPT_RE.fullmatch(line):
                 return
         else:
             if SG_ZONE_RE.fullmatch(line):
@@ -152,38 +163,42 @@ def plan(platform, version, lines, servers):
                     [f"no ntp server {s}" for s in servers] + old.server_lines() + _restore(old.zone, IOS_ZONE, "no clock timezone"),
                     [SAVE_IOS])
     sntp_servers = [f"sntp server {s} poll" for s in servers]
-    tail_undo = (["no sntp unicast client poll"] if not old.poll else []) + (["no sntp unicast client enable"] if not old.enable else [])
-    # ASSUMPTION: `no clock source sntp` is the undo when the old configuration had no clock source line; the pilot confirms the syntax.
-    tail_undo += _restore(old.source, "clock source sntp", "no clock source sntp") + _restore(old.zone, SG_ZONE, "no clock timezone")
+    zone_undo = _restore(old.zone, SG_ZONE, "no clock timezone")
     if family == "sg1":
+        # 1.x: SNTP is off by default and shown when on, so what was not there before is switched off again.
+        # ASSUMPTION: `no clock source sntp` when the old configuration had no `clock source sntp`; the pilot confirms the syntax.
+        # An old `clock source browser` is not put back (a different setting; it only takes the time from the web page).
+        tail_undo = ((["no sntp unicast client poll"] if not old.poll else []) + (["no sntp unicast client enable"] if not old.enable else [])
+                     + ([] if old.source == "clock source sntp" else ["no clock source sntp"]) + zone_undo)
         set_ = no_old + ["clock source sntp", "sntp unicast client enable", "sntp unicast client poll"] + sntp_servers + [SG_ZONE]
         undo = [f"no sntp server {s}" for s in servers] + old.server_lines() + tail_undo
     else:
         set_ = (["clock source sntp", "no sntp server"] + sntp_servers
                 + ["sntp unicast client enable", "sntp unicast client poll", "no clock dhcp timezone", SG_ZONE])
-        undo = ["no sntp server"] + (old.server_lines() or ["sntp server default"]) + tail_undo + (["clock dhcp timezone"] if old.dhcp_zone else [])
+        # 2.x-4.x: clock source sntp and unicast client enable/poll are ON by default and not shown, so undo never sends their `no` form.
+        # The factory servers are hidden entries: `sntp server default` always puts them back, then the old explicit servers.
+        undo = ["no sntp server", "sntp server default"] + old.server_lines() + zone_undo + (["clock dhcp timezone"] if old.dhcp_zone else [])
     return Plan([AGING_OFF], set_, undo, [SAVE_SG])
 
 
 def allowed(line, servers, old_hosts):
     """True only for a line this module can produce for these servers and old hosts, as a whole string.
 
-    Lines that put an old clock source or time zone back are checked by shape (they are old text from the switch).
+    Lines that put an old time zone back are checked by shape (it is old text from the switch).
     `configure terminal` and `end` are not produced here, so they are not allowed here."""
     if not isinstance(line, str) or not line or not PRINTABLE_RE.fullmatch(line):
         return False
     if line in FIXED:
         return True
-    if CLOCK_SOURCE_RE.fullmatch(line) or SG_ZONE_RE.fullmatch(line) or IOS_ZONE_RE.fullmatch(line):
+    if SG_ZONE_RE.fullmatch(line) or IOS_ZONE_RE.fullmatch(line):
         return True
-    try:
-        ours = [s for s in servers if _host_ok(s)]
-        theirs = [h for h in old_hosts if _host_ok(h)]
-    except TypeError:
-        return False
-    for kind in ("sntp", "ntp"):
-        if line in {f"{n}{kind} server {h}" for h in ours + theirs for n in ("no ",)}:
-            return True
+    for hosts in (servers, old_hosts):
+        if not isinstance(hosts, (list, tuple)) or not all(isinstance(h, str) for h in hosts):
+            return False
+    ours = [s for s in servers if _host_ok(s)]
+    theirs = [h for h in old_hosts if _host_ok(h)]
+    if any(line in (f"no sntp server {h}", f"no ntp server {h}") for h in ours + theirs):
+        return True
     if line in {f"sntp server {h} poll" for h in ours + theirs} or line in {f"sntp server {h}" for h in theirs} or line in {f"ntp server {h}" for h in ours}:
         return True
     m = NTP_SERVER_RE.fullmatch(line)
