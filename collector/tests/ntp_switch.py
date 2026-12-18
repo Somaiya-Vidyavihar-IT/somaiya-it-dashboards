@@ -90,14 +90,17 @@ class FakeSwitch:
         self.refuse = {}  # line -> answer, once
         self.fail_saves = set()  # numbers (1 = first save) that fail
         self.slow_save = False
+        self.after_save = {}  # save number -> a question asked after that save's answer (only recorded in `answered`)
         self.drop_at = None  # index into received: the session dies instead of answering that command
         self.logins = []  # outcome per connect: ok, auth, timeout, expired, expired-flag, user, level5
         self.hooks = []  # fn(switch, command), called before a command is handled
         self.extra = []  # running-only lines (unsaved changes)
+        self.questions = {}  # configuration line -> a question it asks; the answer is only recorded in `answered`
+        self.texts = {}  # exec command -> a question it asks (e.g. for a password); the answer goes to `answered`
         # state
         self.on = self.ever_synced = self.last_synced = self.expired = False
         self.polls = 0
-        self.received, self.sessions, self.saves, self.unknown = [], [], [], []
+        self.received, self.sessions, self.saves, self.unknown, self.answered = [], [], [], [], []
         self.connects = 0
         self.changed_at = self.local()
         self.startup = self.saved_lines()
@@ -148,8 +151,8 @@ class FakeSwitch:
         lines += ["clock timezone IST 5 30"] if self.family == "ios" else ["clock timezone IST +5 minutes 30"]
         lines += ["clock source sntp", "sntp unicast client enable", "sntp unicast client poll"] if self.family == "sg1" else []
         self.model = TimeModel(self.family, lines)
-        self.on, self.polls, self.clock_off = True, 99, 0
-        self.startup = self.saved_lines()
+        self.on, self.polls, self.clock_off, self.ever_synced = True, 99, 0, True
+        self.startup = self.saved_lines()  # synced, then saved (with the Catalyst's ntp clock-period line)
 
     def poll(self):
         if not self.on:
@@ -308,6 +311,8 @@ class FakeSwitch:
 
     def configure(self, line):
         """One line in configuration mode. The answer ("" = accepted)."""
+        if line in self.questions:
+            return self.questions[line]
         if line in self.refuse:
             return self.refuse.pop(line)
         words = line.split()
@@ -359,6 +364,13 @@ class FakeConn:
             raise OSError("Socket is closed")
 
     def disconnect(self):
+        """Like netmiko: cleanup() first presses Enter (check_config_mode), which answers a waiting question."""
+        if self.alive and self.pending:
+            self._send("")
+        self.paramiko_cleanup()
+
+    def paramiko_cleanup(self):
+        """Closes the transport; nothing is typed."""
         self.alive, self.closed = False, True
 
     def send_command(self, cmd, expect_string=None, read_timeout=None, cmd_verify=True, **kwargs):
@@ -378,6 +390,8 @@ class FakeConn:
 
     def read_until_pattern(self, pattern, read_timeout=None, **kwargs):
         self._alive()
+        if self.pending:  # a question is not the prompt
+            raise ReadTimeout("Pattern not detected")
         out, self.rest = self.rest + "\n" + self.prompt(), ""
         if not re.search(pattern, out):
             raise ReadTimeout("Pattern not detected")
@@ -409,7 +423,10 @@ class FakeConn:
             if line == "exit":
                 self.mode = "exec"
                 return ""
-            return sw.configure(line)
+            answer = sw.configure(line)
+            if line in sw.questions:
+                self.pending = "ask"
+            return answer
         if line == "configure terminal":
             self.mode = "config"
             return "Enter configuration commands, one per line.  End with CNTL/Z." if sw.family == "ios" else ""
@@ -423,15 +440,24 @@ class FakeConn:
             return IOS_QUESTION
         if line == "show privilege":
             return f"\nCurrent privilege level is {self.level}\n"
+        if line in sw.texts:  # a question: the next line is its answer
+            self.pending = "ask"
+            return sw.texts[line]
         return sw.show(line)
 
     def _answer(self, cmd):
-        self.pending = None
+        pending, self.pending = self.pending, None
         sw = self.switch
+        if pending == "ask":
+            sw.answered.append(cmd)
+            return ""
         yes = cmd.strip() == "Y" if sw.family != "ios" else cmd.strip() == ""
         if not yes:
             return "Copy operation aborted." if sw.family != "ios" else "%Error opening flash:" + cmd.strip()
         out = sw.save()
+        if len(sw.saves) in sw.after_save:
+            self.pending = "ask"
+            return out + sw.after_save[len(sw.saves)]
         if sw.slow_save and sw.family != "ios":
             out, self.rest = out.split("\n17-Dec-2026 18:00:03")[0], "Copy succeeded"
         return out

@@ -46,12 +46,30 @@ def expected(fake, polls=3):
     return reads + aging + ntp + clock_reads(fake) * polls + save
 
 
+TWO_PORTS = ["interface gi1/0/2", " shutdown", "!", "interface gi1/0/3", " switchport access vlan 10", "!"]
+
+
+def with_ports(fake):
+    fake.extra[:] = TWO_PORTS
+    fake.startup = fake.saved_lines()
+    return fake
+
+
+def moved(sw):
+    """Someone moves `shutdown` to the other port and the VLAN with it: the same lines, in other places."""
+    sw.extra[:] = ["interface gi1/0/2", " switchport access vlan 10", "!", "interface gi1/0/3", " shutdown", "!"]
+
+
+def edited(sw):
+    sw.extra[4] = " switchport access vlan 20"
+
+
 def change_during_wait(change):
     """A hook: someone changes the running configuration at the second poll."""
     polls = []
 
     def hook(sw, cmd):
-        if cmd == "show sntp status" and sw.on:
+        if cmd in ("show sntp status", "show ntp status") and sw.on:
             polls.append(cmd)
             if len(polls) == 2:
                 change(sw)
@@ -84,6 +102,13 @@ class Base(unittest.TestCase):
 
     def journal(self):
         return Store(self.data).read("state", "ntp-journal.json", default={}) or {}
+
+    def forget(self):
+        """Between subtests on the same IP: a kept journal entry would make the next run 'Unfinished from an earlier run'."""
+        try:
+            os.remove(os.path.join(self.data, "state", "ntp-journal.json"))
+        except FileNotFoundError:
+            pass
 
     def only_reads(self, fake):
         self.assertEqual([c for c in fake.received if c not in READS], [])
@@ -181,12 +206,31 @@ class Aging(Base):
         self.check_put_back(fake, self.apply(fake), "refused")
         self.assertEqual(fake.aging, 180)
 
-    def test_an_unconfirmed_aging_save_is_put_back_and_not_saved_again(self):
+    def test_an_answered_aging_save_that_is_not_confirmed_needs_a_person(self):
         fake = self.switch(fail_saves={1})
+        p = the_plan(fake)
         out = self.apply(fake)
-        self.check_put_back(fake, out, "not confirmed", saves=1)
+        self.assertEqual(out.result, "Needs a person")
+        self.assertIn("Aging off may not be saved", out.detail)
+        self.assertNotIn("passwords aging 180", fake.received)
+        self.assertFalse([c for c in fake.received if c in p.set], "no clock line was sent")
         self.assertEqual(fake.received.count("write memory"), 1)
+        self.assertEqual(self.journal()["10.0.0.1"]["step"], "aging")
+        self.assertIsNotNone(out.held)
+
+    def test_an_unknown_aging_save_question_is_not_answered_and_aging_is_put_back(self):
+        fake = self.switch()
+        with mock.patch("tests.ntp_switch.SG_QUESTION", "Proceed? [confirm]"):
+            out = self.apply(fake)
+        self.check_put_back(fake, out, "unexpected question")
+        self.assertNotIn("Y", fake.received)
+        self.assertNotIn("", fake.received)
         self.assertEqual(fake.aging, 180)
+
+    def test_a_line_moved_before_the_aging_save_is_never_saved(self):
+        fake = with_ports(self.switch(hooks=[lambda sw, cmd: cmd == "passwords aging 0" and moved(sw)]))
+        self.check_put_back(fake, self.apply(fake), "unexpected")
+        self.assertNotIn("write memory", fake.received)
 
     def test_another_change_before_the_aging_save_is_never_saved(self):
         def someone(sw, cmd):
@@ -288,6 +332,23 @@ class Skips(Base):
                 self.only_reads(fake)
                 self.assertEqual(self.journal(), {})
 
+    def test_already_done_with_unsaved_changes_is_not_done(self):
+        for kind in ("SG350 2.5", "C9200L 17.9"):
+            with self.subTest(kind):
+                fake = self.switch(kind)
+                fake.presync()
+                fake.extra.append("vlan 99")
+                self.assertSkipped(self.apply(fake), "Has unsaved changes: someone must look first", fake)
+
+    def test_unfinished_from_an_earlier_run(self):
+        fake = self.switch()
+        entry = {"10.0.0.1": {"step": "new login", "since": "2026-12-16T10:00:00Z", "by": "someone"}}
+        Store(self.data).write(entry, "state", "ntp-journal.json")
+        out = self.apply(fake)
+        self.assertEqual((out.result, out.detail), ("Skipped", "Unfinished from an earlier run"))
+        self.assertEqual((fake.connects, fake.received), (0, []))
+        self.assertEqual(self.journal(), entry)
+
     def test_stopped_before_the_start(self):
         fake = self.switch()
         self.stop.set()
@@ -308,6 +369,7 @@ class Refused(Base):
         for kind in TYPES:
             for line in the_plan(self.switch(kind)).set:
                 with self.subTest(kind=kind, line=line):
+                    self.forget()
                     fake = self.switch(kind)
                     fake.refuse = {line: fake.refused_text()}
                     time_before, aging_saves = fake.model.shown(), 0 if fake.aging in (0, None) else 1
@@ -327,6 +389,7 @@ class Refused(Base):
         for answer in ("% bad parameter value", "Bad parameter value", "Wrong number of parameters", "% Incomplete command",
                        "% Ambiguous command", "Invalid input detected", "\n% something new\n", "unrecognized command"):
             with self.subTest(answer):
+                self.forget()
                 out = self.apply(self.switch("CBS350 3.5", refuse={line: answer}))
                 self.assertEqual(out.result, "Undone")
         self.assertEqual(self.apply(self.switch("CBS350 3.5", refuse={line: "\nWarning text\n"})).result, "Done")
@@ -403,6 +466,7 @@ class NewLogin(Base):
         for kind in ("SG350 2.5", "C9200L 17.9"):
             with self.subTest(kind):
                 fake = self.switch(kind, expire_on_jump=True)
+                self.forget()
                 p = the_plan(fake)
                 out = self.apply(fake)
                 self.assertEqual(out.result, "Needs a person")
@@ -424,9 +488,82 @@ class NewLogin(Base):
                 held.close()
                 self.assertTrue(fake.sessions[0].closed)
 
+    def held(self, kind="SG350 2.5", **attrs):
+        fake = self.switch(kind, expire_on_jump=True, **attrs)
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Needs a person")
+        return fake, out.held
+
+    def test_finish_run_after_the_login_works_again(self):
+        for kind in ("SG350 2.5", "C9200L 17.9"):
+            with self.subTest(kind):
+                self.forget()
+                fake, held = self.held(kind)
+                with self.assertRaises(ntpapply.HoldError):
+                    held.finish_run()  # the login has not worked yet
+                fake.expired = False
+                self.assertTrue(held.retry_login())
+                out = held.finish_run()
+                self.assertEqual((out.result, out.detail, out.held), ("Done", "", None))
+                self.assertIn(A, "\n".join(fake.startup))
+                self.assertEqual(self.journal(), {})
+                self.assertTrue(fake.sessions[0].closed)
+                with self.assertRaises(ntpapply.HoldError):
+                    held.finish_run()  # the session is gone
+
+    def test_finish_run_checks_the_configuration_first(self):
+        fake, held = self.held()
+        with_ports(fake)  # (also in the saved copy)
+        fake.expired = False
+        self.assertTrue(held.retry_login())
+        moved(fake)
+        out = held.finish_run()
+        self.assertEqual(out.result, "Works, not saved")
+        self.assertEqual(len(fake.saves), 1)  # the aging save only
+
+    def test_finish_run_refuses_after_another_step(self):
+        fake, held = self.held()
+        fake.expired = False
+        self.assertTrue(held.retry_login())
+        Store(self.data).write({"10.0.0.1": {"step": "save", "since": "x", "by": "y"}}, "state", "ntp-journal.json")
+        with self.assertRaises(ntpapply.HoldError):
+            held.finish_run()
+        held.close()
+        with self.assertRaises(ntpapply.HoldError):
+            held.finish_run()
+
+    def test_the_held_session_is_kept_alive(self):
+        with mock.patch.object(ntpapply, "KEEPALIVE_SECONDS", 0.05):
+            fake, held = self.held()
+            start = len(fake.received)
+            deadline = time.monotonic() + 5
+            while fake.received[start:].count("show clock") < 3 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertGreaterEqual(fake.received[start:].count("show clock"), 3)
+            self.assertIn(("10.0.0.1", "sent", "show clock"), self.lines)
+            self.assertIn("Passwords aging", held.send("show passwords configuration"))
+            held.close()
+            time.sleep(0.2)
+            count = len(fake.received)
+            time.sleep(0.2)
+            self.assertEqual(len(fake.received), count)
+
+    def test_a_line_typed_at_a_password_question_is_not_logged(self):
+        fake, held = self.held(texts={"passwd": "\nEnter old password:"})
+        for question in ("Enter old password:", "New Password", "Enter secret :", "Confirm password?"):
+            with self.subTest(question):
+                fake.texts["passwd"] = "\n" + question
+                self.assertIn(question, held.send("passwd"))
+                held.send("S3cret-typed!")
+                self.assertIn(("10.0.0.1", "sent", "(hidden)"), self.lines)
+        self.assertNotIn("S3cret-typed!", repr(self.lines))
+        held.send("show clock")
+        self.assertEqual(self.lines[-2][1:], ("sent", "show clock"))
+
     def test_the_new_login_must_reach_admin_rights_without_a_password_question(self):
         for outcome in ("user", "level5", "expired-flag", "expired", "auth"):
             with self.subTest(outcome):
+                self.forget()
                 fake = self.switch("CBS350 3.5", logins=["ok", outcome, outcome, outcome])
                 out = self.apply(fake)
                 self.assertEqual(out.result, "Needs a person")
@@ -456,6 +593,51 @@ class BeforeSave(Base):
         out = self.apply(fake)
         self.assertEqual((out.result, out.detail), ("Works, not saved", "2 unexpected lines in the running configuration: not saved"))
 
+    def test_a_line_moved_between_ports_during_the_wait_is_not_saved(self):
+        for kind in ("SG350 2.5", "C9200L 17.9", "CBS350 3.5"):
+            with self.subTest(kind):
+                self.forget()
+                fake = with_ports(self.switch(kind))
+                fake.hooks = [change_during_wait(moved)]
+                out = self.apply(fake)
+                self.assertEqual(out.result, "Works, not saved")
+                self.assertRegex(out.detail, r"^[24] unexpected lines in the running configuration: not saved$")
+                self.assertEqual(len(fake.saves), 1 if TYPES[kind][3] else 0)
+                self.assertNotIn(" switchport access vlan 10", fake.startup[fake.startup.index("interface gi1/0/2"):][:2])
+
+    def test_a_line_changed_inside_a_port_during_the_wait_is_not_saved(self):
+        fake = with_ports(self.switch("C9200L 17.18"))
+        fake.hooks = [change_during_wait(edited)]
+        out = self.apply(fake)
+        self.assertEqual((out.result, out.detail), ("Works, not saved", "2 unexpected lines in the running configuration: not saved"))
+        self.assertEqual(fake.saves, [])
+
+    def test_the_check_runs_again_after_a_drop_in_the_save(self):
+        fake = self.switch()
+        at = [i for i, c in enumerate(expected(fake)) if c == "write memory"][1]
+        fake.drop_at = at
+        fake.hooks = [lambda sw, cmd: cmd == "show privilege" and len(sw.received) > at + 1 and sw.extra.append("vlan 99")]
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Works, not saved")
+        self.assertEqual(len(fake.saves), 1)
+        self.assertEqual(fake.received[at + 1:at + 3], ["show privilege", "show running-config"])
+
+    def test_a_question_after_the_save_answer_is_never_answered(self):
+        fake = self.switch("C9200L 17.9", after_save={1: "\nOverwrite the previous NVRAM configuration?[confirm]"})
+        out = self.apply(fake)
+        self.assertEqual(fake.answered, [], "closing the session typed nothing")
+        self.assertTrue(fake.sessions[0].closed)
+        self.assertEqual((out.result, out.detail), ("Done", ""))
+        self.assertEqual(len(fake.saves), 2)
+        first = fake.received.index("copy running-config startup-config")
+        self.assertEqual(fake.received[first + 2:first + 4], ["show privilege", "show running-config"])
+
+    def test_a_question_on_a_configuration_line_is_never_answered(self):
+        fake = self.switch("C9200L 17.9", questions={"ntp server 10.9.0.25": "Really? [confirm]"})
+        out = self.apply(fake)
+        self.assertEqual(fake.answered, [])
+        self.assertEqual(out.result, "Needs a person")
+
     def test_an_unconfirmed_final_save(self):
         fake = self.switch(fail_saves={2})
         out = self.apply(fake)
@@ -466,10 +648,11 @@ class BeforeSave(Base):
     def test_an_unexpected_save_question_is_not_answered(self):
         for kind in ("CBS350 3.5", "C1000 15.2"):
             with self.subTest(kind):
+                self.forget()
                 fake = self.switch(kind)
                 p = the_plan(fake)
                 with mock.patch("tests.ntp_switch.SG_QUESTION", "Proceed? [confirm]"), \
-                        mock.patch("tests.ntp_switch.IOS_QUESTION", "Destination file? "):
+                        mock.patch("tests.ntp_switch.IOS_QUESTION", "Overwrite the previous NVRAM configuration?[confirm]"):
                     out = self.apply(fake)
                 self.assertEqual(out.result, "Works, not saved")
                 self.assertEqual(fake.received[-1], p.save[0])
@@ -484,6 +667,7 @@ class Drops(Base):
             p = the_plan(self.switch(kind))
             for k in range(1, len(good)):
                 with self.subTest(kind=kind, at=k, command=good[k]):
+                    self.forget()
                     fake = self.switch(kind, drop_at=k)
                     out = self.apply(fake)
                     self.assertEqual((out.result, out.detail), ("Done", ""))
@@ -606,6 +790,22 @@ class OverRealSsh(Base):
 
     def test_catalyst_over_ssh(self):
         self.run_ssh("C9200L 17.9", "password")
+
+    def test_an_unknown_question_over_ssh_is_never_answered(self):
+        logging.getLogger("paramiko").setLevel(logging.CRITICAL)
+        self.addCleanup(logging.getLogger("paramiko").setLevel, logging.NOTSET)
+        fake = self.switch("C9200L 17.9")
+        sock = serve(fake, self.host_key, "password")
+        self.addCleanup(sock.close)
+        cfg = make_cfg(self.data, ssh_port=sock.getsockname()[1], command_timeout=10)
+        device = {"ip": "127.0.0.1", "hostname": "asw-1", "platform": fake.platform, "version": fake.version}
+        with mock.patch("tests.ntp_switch.IOS_QUESTION", "Overwrite the previous NVRAM configuration?[confirm]"):
+            out = ntpapply.apply_one(device, ("fixture-user", "right"), cfg, self.stop, self.log, sleep=fake.vm.sleep,
+                                     now=fake.vm.now, by="tester")
+            time.sleep(0.5)  # anything typed after the close would reach the fake now
+        self.assertEqual(out.result, "Works, not saved")
+        self.assertEqual(fake.saves, [])
+        self.assertEqual(fake.received[-1], "copy running-config startup-config")
 
 
 if __name__ == "__main__":
