@@ -50,7 +50,7 @@ function open(options){
  term.open(screen);fit.fit();
 
  let state={phase:'',user:'',ip:String(options.ip||''),message:'',warning:'',notice:''};
- let id='',lastToken='',ended=false,serverEnded=false,closeSent=false,idleWarned=false,waitNoted=false,menuOff=false;
+ let id='',lastToken='',closeToken='',ended=false,serverEnded=false,closeSent=false,idleWarned=false,waitNoted=false,menuOff=false;
  let waiting='',seq=0,sending=null;                // typing not sent yet; the typing request on its way
  let sentSize={cols:term.cols,rows:term.rows},size=sentSize,sizing=false;
  const output=new AbortController(),timers=[];
@@ -77,10 +77,11 @@ function open(options){
  // Tells the server once, also while the page is being left, and with the token from before a sign-out.
  function sendClose(){
   if(!id||closeSent||serverEnded)return;closeSent=true;
-  fetchFn(base+id+'/close',{method:'POST',headers:{Authorization:'Bearer '+(token()||lastToken)},cache:'no-store',keepalive:true}).catch(()=>{});
+  fetchFn(base+id+'/close',{method:'POST',headers:{Authorization:'Bearer '+closeToken},cache:'no-store',keepalive:true}).catch(()=>{});
  }
  function finish(message){
   if(ended)return;ended=true;
+  closeToken=token()||lastToken;                   // the sign-in when it ended: a close sent later (once open answers) uses it too
   timers.forEach(clearInterval);term.options.disableStdin=true;
   update({phase:'ended',message});
   sendClose();

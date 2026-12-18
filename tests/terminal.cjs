@@ -247,6 +247,15 @@ test('close() sends one close with keepalive and the token from before a sign-ou
  assert.equal(of(env,'close').length,1,'closed as soon as its id is known');assert.equal(of(env,'close')[0].init.keepalive,true);assert.equal(of(env,'output').length,0);
 });
 
+test('close() while connecting: the late close carries the sign-in from the moment of close(), not a later one',async()=>{
+ for(const later of ['token-of-another-account','']){
+  let openCall;const env=await start({open:false,route:(call,base)=>{if(call.action==='open'){openCall=call;return 'pending'}return base(call)}});
+  env.session.close();env.token=later;await settle();
+  openCall.answer({status:202,body:{id:ID}});await settle();
+  const closes=of(env,'close');assert.equal(closes.length,1);assert.equal(closes[0].auth,'Bearer token-one','token later '+JSON.stringify(later));
+ }
+});
+
 test('a lost output connection ends the session and frees the switch',async()=>{
  const env=await start();env.out.end();await settle();
  assert.equal(env.state().phase,'ended');assert.match(env.state().message,/lost/);

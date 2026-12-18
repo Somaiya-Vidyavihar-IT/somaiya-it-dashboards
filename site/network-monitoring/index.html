@@ -90,7 +90,7 @@ async function loadAll(force){
   const rf=st.refresh||{},rk=rf.ip||rf.id;if(wasRefreshing&&!st.refreshing&&rk)toast(rf.action==='forget'?(rf.state==='failed'?`Removing ${rf.hostname||rk} failed: ${rf.error||'see the collector logs'}`:`${rf.hostname||rk} removed from the dashboard.`):rf.state==='failed'?`Refresh of ${rk} failed: ${rf.error||'see the collector logs'}`:rf.ok?`${rf.hostname||rk} refreshed.`:`${rk}: login still fails (${rf.error||'unknown error'}).`);
  }catch(e){
   if(generation!==authGeneration)return;
-  if(e.status===401)expire(e.message);else if(e.status===403){denied=e.message;clearData()}else{apiError=e.message+(snap?' Showing the last loaded data.':'');apiUnreachable=!!e.network}
+  if(e.status===401)expire(e.message);else if(e.status===403){denied=e.message;hideTerminal();clearData()}else{apiError=e.message+(snap?' Showing the last loaded data.':'');apiUnreachable=!!e.network}
  }finally{loading=false;renderSync()}
 }
 async function runNow(){if(!me?.canRun)return;$('run-now').disabled=true;try{await api('/api/v1/run','POST');setView('discovery');toast('Discovery started. Each switch appears here as it is read; a full run takes about 40 minutes.');await loadAll()}catch(e){toast(e.status===409?'A discovery run is already in progress.':e.message);if(e.status===401)expire(e.message)}finally{renderSync()}}
@@ -527,8 +527,9 @@ function loginHtml(d){
 // key: the switch id, or any of its IPs (old rows without an id are found by IP).
 function openDevice(key){
  const d=findDev(snap,key);if(!d){toast('This address is not a collected switch.');return}
+ // The terminal's switch under a new key (it gained an id): the same switch, so the terminal follows the key.
  // Another switch: a running terminal is closed only if the user agrees; an ended one just goes.
- if(termKey&&devKey(d)!==termKey){if(termActive()&&!window.confirm?.(`Close the terminal on ${termName}?`))return;hideTerminal()}
+ if(termKey&&devKey(d)!==termKey){if(findDev(snap,termKey)===d)termKey=devKey(d);else{if(termActive()&&!window.confirm?.(`Close the terminal on ${termName}?`))return;hideTerminal()}}
  const ip=d.ip;detailKey=devKey(d);detailSnap=snap;detailUp=uplinks;
  const mine=new Set([ip,...(d.ips||[])].filter(Boolean)),own=x=>!!x&&mine.has(x);
  const r=ip?reachOf(ip):null,pp=snap.problemPorts.filter(p=>own(p.ip)),links=snap.links.filter(l=>own(l.a)||own(l.b)),up=upPorts().filter(p=>own(p.ip)).sort((a,b)=>upKey(b)-upKey(a));
@@ -576,7 +577,7 @@ $('close-details').addEventListener('click',()=>{if(termActive()&&!window.confir
 // and if the browser closes the window anyway it opens again. Leaving the page closes the session.
 $('details').addEventListener('click',e=>{if(e.target===$('details')&&!termActive())closeDetails()});
 $('details').addEventListener('cancel',e=>{if(termActive())e.preventDefault()});
-$('details').addEventListener('close',()=>{if(termActive())$('details').showModal();else if(termState)hideTerminal()});
+$('details').addEventListener('close',()=>{if(termActive()){try{$('details').showModal();term.focus()}catch(e){hideTerminal()}}else if(termState)hideTerminal()});// cannot show it again: end the session
 $('open-terminal').addEventListener('click',openTerminal);$('term-again').addEventListener('click',openTerminal);$('term-end').addEventListener('click',()=>term?.close());$('term-stay').addEventListener('click',()=>connectGoogle(false));
 window.addEventListener('resize',()=>{if(termActive())term.fit()});window.addEventListener('pagehide',()=>{if(term)term.close()});
 setInterval(()=>{if(termState?.phase==='open')renderTerm()},1000);

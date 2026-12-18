@@ -570,6 +570,22 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    // Once it has ended: a click outside closes the window, and the box goes with it; Close does not ask.
    el('details').listeners.click({target:el('details')});assert.equal(el('details').open,false);assert.equal(el('term-box').hidden,true);
    run("openDevice('10.0.1.1')");q='';click(h,'close-details');assert.equal(q,'','No question without a session');assert.equal(el('details').open,false);}
+  // The same switch under a new key (it gains an id between snapshots): the refresh asks nothing, now or on later polls.
+  // A window the browser cannot show again ends the session; one shown again gives the focus back to the screen.
+  // Access refused (403) on a refresh: the terminal closes before the data is cleared.
+  {let cur=snapshot,deny=false;const {h,ft,run}=await make(termMe,(p,m)=>deny&&p==='/api/v1/status'?{status:403,body:{error:'This account is not on the IT Network Team list for the network dashboard.'}}:p==='/api/v1/snapshot'?{status:200,body:cur}:team(p,m));const el=h.el;
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];
+   let q='';h.window.confirm=x=>{q=x;return false};
+   cur={...snapshot,devices:snapshot.devices.map(d=>d.ip==='10.0.1.1'?{...d,id:'FOC0000DDDD'}:d)};await run('loadAll(true)');
+   assert.equal(q,'','A new id for the same switch asks nothing');assert.equal(s.active,true);assert.equal(s.closes,0);assert.equal(el('details').open,true);assert.equal(el('term-box').hidden,false);
+   cur={...cur};await run('loadAll(true)');assert.equal(q,'','Nor on the next poll');assert.equal(s.active,true);
+   assert.equal(el('term-again').disabled,false,'Reconnect still finds the switch');
+   el('details').open=false;const focused=s.focused;el('details').listeners.close();assert.equal(el('details').open,true);assert.equal(s.focused,focused+1,'The screen gets the focus back');
+   el('details').open=false;el('details').showModal=()=>{throw Error('InvalidStateError')};el('details').listeners.close();
+   assert.equal(s.closes,1,'A window that cannot be shown again ends the session');assert.equal(el('term-box').hidden,true);
+   delete el('details').showModal;el('details').showModal=function(){this.open=true};
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s2=ft.sessions[1];assert.equal(s2.active,true);
+   deny=true;await run('loadAll()');assert.equal(s2.closes,1,'403: the terminal closes');assert.equal(s2.closedWith,'fixture-token');assert.equal(el('term-box').hidden,true);assert.ok(el('data-note').textContent.includes('IT Network Team list'));}
   // Closing the window while the libraries load opens nothing. A failed load says so and Reconnect tries again.
   {const {h,ft,run}=await make();run("openDevice('10.0.1.1')");click(h,'open-terminal');click(h,'close-details');await settle();assert.equal(ft.sessions.length,0,'Closed while loading: no session');assert.equal(h.el('term-box').hidden,true);}
   {const {h,ft,fail,run}=await make();run("openDevice('10.0.1.1')");fail.on=true;click(h,'open-terminal');await settle();
