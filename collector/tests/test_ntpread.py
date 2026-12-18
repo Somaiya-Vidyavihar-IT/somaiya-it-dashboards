@@ -1,6 +1,6 @@
 """ntpread: facts from switch output. Layouts follow real switches; names and addresses are invented (10.x)."""
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from netmon import clock, ntpread
 
@@ -59,26 +59,40 @@ class Aging(unittest.TestCase):
     def test_on_with_days(self):
         self.assertEqual(ntpread.aging("\n\nPasswords aging is enabled with aging time 180 days.\nPasswords complexity is enabled\n"), 180)
 
+    def test_enabled_with_zero_days_is_not_off(self):
+        self.assertIsNone(ntpread.aging("Passwords aging is enabled with aging time 0 days.\n"))
+
     def test_anything_else_is_none(self):
         for text in (None, "", "% Unrecognized command", "Passwords aging is sleeping.", "Passwords complexity is disabled."):
             self.assertIsNone(ntpread.aging(text), text)
 
 
 class TimeRanges(unittest.TestCase):
+    SG, IOS = "cisco_s300", "cisco_ios"
+
     def test_none_defined(self):
-        self.assertIs(ntpread.has_time_ranges("\nNo Time Ranges are defined.\n"), False)
+        for text in ("\nNo Time Ranges are defined.\n", "  no time ranges are defined.  "):
+            self.assertIs(ntpread.has_time_ranges(self.SG, text), False)
 
     def test_empty_catalyst_answer(self):
-        self.assertIs(ntpread.has_time_ranges("\n\n"), False)
-        self.assertIs(ntpread.has_time_ranges(""), False)
+        self.assertIs(ntpread.has_time_ranges(self.IOS, "\n\n"), False)
+        self.assertIs(ntpread.has_time_ranges(self.IOS, ""), False)
+
+    def test_empty_sg_answer_is_not_no_ranges(self):
+        for text in ("", "\n", "   "):
+            self.assertIsNone(ntpread.has_time_ranges(self.SG, text), repr(text))
 
     def test_a_listed_range(self):
-        self.assertIs(ntpread.has_time_ranges("time-range entry: lab-hours (inactive)\n   periodic weekdays 8:00 to 17:00\n"), True)
-        self.assertIs(ntpread.has_time_ranges("Time Range Name: lab-hours\n  Absolute start 08:00 1 Jan 2026\n"), True)
+        self.assertIs(ntpread.has_time_ranges(self.IOS, "time-range entry: lab-hours (inactive)\n   periodic weekdays 8:00 to 17:00\n"), True)
+        self.assertIs(ntpread.has_time_ranges(self.SG, "Time Range Name: lab-hours\n  Absolute start 08:00 1 Jan 2026\n"), True)
 
     def test_refused_or_not_read_is_none(self):
-        for text in ("% Unrecognized command", "\n% Invalid input detected at '^' marker.\n", "% Incomplete command.", None):
-            self.assertIsNone(ntpread.has_time_ranges(text), text)
+        for platform in (self.SG, self.IOS):
+            for text in ("% Unrecognized command", "\n% Invalid input detected at '^' marker.\n", "% Incomplete command.", None):
+                self.assertIsNone(ntpread.has_time_ranges(platform, text), text)
+
+    def test_unknown_platform_is_none(self):
+        self.assertIsNone(ntpread.has_time_ranges("cisco_nxos", "No Time Ranges are defined."))
 
 
 class Ping(unittest.TestCase):
@@ -134,6 +148,22 @@ class Unsaved(unittest.TestCase):
 
     def test_catalyst_a_line_after_a_block_is_not_swallowed_by_it(self):
         self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", "+crypto pki certificate chain T\n+  3082 0330\n+  quit\n+hostname x\n"), True)
+
+    def test_catalyst_the_chain_ends_at_its_quit(self):
+        chain = "+crypto pki certificate chain T\n+ certificate self-signed 01\n+  3082 0330\n+  quit\n"
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", chain), False)
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", chain + "+ace\n"), True)
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", chain + "+quit\n"), True)
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", chain + "+  3082 0330\n"), True)
+
+    def test_catalyst_a_chain_with_two_certificates(self):
+        two = ("+crypto pki certificate chain T\n+ certificate ca 01\n+  3082 0330\n+  quit\n"
+               "+ certificate 02\n+  AB12 CD\n+  quit\n")
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", two), False)
+
+    def test_catalyst_hex_looking_line_outside_a_chain_is_a_change(self):
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", "+ace\n"), True)
+        self.assertIs(ntpread.unsaved("cisco_ios", "x", "y", "+hostname x\n+ 3082 0330\n"), True)
 
     def test_catalyst_refused_or_not_read_is_none(self):
         for text in (None, "", "% Invalid input detected at '^' marker.", "% Archive feature is not enabled\n"):
@@ -242,7 +272,34 @@ class SynchronisedCatalyst(unittest.TestCase):
 
     def test_nothing_listed(self):
         self.check(ios_status(), "", False, "Not synchronised")
-        self.check(None, None, False, "Not synchronised")
+
+    def test_a_star_row_alone_is_not_enough(self):
+        good = ios_assoc(row("*", A))
+        self.check(None, good, False, "status was not read")
+        self.check("", good, False, "status was not read")
+        self.check("%NTP is not enabled.\n", good, False, "Not synchronised")
+        self.check("Clock is", good, False, "Not synchronised")
+        self.check(None, None, False, "status was not read")
+
+
+class OldClockRecord(unittest.TestCase):
+    def test_a_record_read_long_ago_fails_on_both_platforms(self):
+        for platform, status, assoc, ctext in (("cisco_s300", lines(A, GOOD, GOOD), None, SX_CLOCK),
+                                               ("cisco_ios", ios_status(), ios_assoc(row("*", A)), IOS_CLOCK)):
+            answers = {"clock": ctext, "status": status, "servers": assoc}
+            for delta, ok in ((0, True), (120, True), (-120, True), (121, False), (-121, False), (3600, False)):
+                rec = clock.build_record(platform, answers, NOW)
+                got = ntpread.synced(platform, status, assoc, SERVERS, rec, NOW + timedelta(seconds=delta))
+                self.assertEqual(got[0], ok, (platform, delta, got))
+                if not ok:
+                    self.assertEqual(got[1], "The clock reading is too old")
+
+    def test_a_record_without_a_read_time_fails(self):
+        rec = clock.build_record("cisco_s300", {"clock": SX_CLOCK, "status": lines(A, GOOD, GOOD)}, NOW)
+        for bad in (None, "", "yesterday"):
+            ok, why = ntpread.synced("cisco_s300", lines(A, GOOD, GOOD), None, SERVERS, {**rec, "readAt": bad}, NOW)
+            self.assertFalse(ok)
+            self.assertIn("clock reading", why)
 
 
 class TimeLines(unittest.TestCase):
@@ -250,11 +307,12 @@ class TimeLines(unittest.TestCase):
         running = ("hostname sw-lab-01\n clock timezone IST +5 minutes 30\n!\nclock timezone IST 5 30\nsntp unicast client enable\n"
                    "sntp server 10.9.0.25 poll\nno sntp server time-a.example.test\nntp server 10.9.0.26 prefer\n"
                    "ntp authentication-key 1 md5 <PLACEHOLDER>\nntp trusted-key 1\nsntp authentication-key 2 md5 <PLACEHOLDER>\n"
-                   "ntp server 10.9.0.27 key 1\nntp authenticate\nclocks nothing\nclock summer-time recurring\n"
+                   "ntp server 10.9.0.27 key 1\nntp server key.example.test\nntp server md5sum.example.test\nntp authenticate\nclocks nothing\nclock summer-time recurring\n"
                    "passwords aging 180\nno passwords aging\nip name-server 10.9.0.2\n")
         self.assertEqual(ntpread.time_lines(running), [
             "clock timezone IST +5 minutes 30", "clock timezone IST 5 30", "sntp unicast client enable", "sntp server 10.9.0.25 poll",
-            "no sntp server time-a.example.test", "ntp server 10.9.0.26 prefer", "ntp authenticate", "clock summer-time recurring",
+            "no sntp server time-a.example.test", "ntp server 10.9.0.26 prefer", "ntp server 10.9.0.27 key 1",
+            "ntp server key.example.test", "ntp server md5sum.example.test", "clock summer-time recurring",
             "passwords aging 180", "no passwords aging"])
 
     def test_nothing(self):

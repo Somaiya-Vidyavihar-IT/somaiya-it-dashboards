@@ -4,7 +4,7 @@ Later steps decide from these facts whether a production switch may be touched. 
 recognised the answer is None ("skip this switch"), never a guess. None is never "fine".
 """
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from . import clock
 
@@ -14,7 +14,7 @@ MAX_OFFSET_SEC = 120
 ERROR_RE = re.compile(r"^\s*%|invalid input|unrecognized command|incomplete command|ambiguous command|unknown command", re.I | re.M)
 AGING_OFF_RE = re.compile(r"passwords aging is disabled", re.I)
 AGING_ON_RE = re.compile(r"passwords aging is enabled with aging time (\d+) days?", re.I)
-NO_RANGES_RE = re.compile(r"no time ranges? (?:are|is) defined", re.I)
+NO_RANGES_RE = re.compile(r"no time ranges? (?:are|is) defined", re.I)  # matched against the whole trimmed answer
 PING_SG_RE = re.compile(r"(\d+) packets? transmitted, (\d+) packets? received", re.I)
 PING_IOS_RE = re.compile(r"success rate is (\d+) percent", re.I)
 HEX_RE = re.compile(r"^[0-9A-Fa-f ]+$")
@@ -22,7 +22,7 @@ CERT_CHAIN_RE = re.compile(r"^crypto pki certificate chain\b", re.I)
 CERT_PART_RE = re.compile(r"^(?:certificate\b.*|quit)$", re.I)
 DIFF_NOISE_RE = re.compile(r"^(?:contextual config diffs:?|no changes were found)$", re.I)
 TIME_LINE_RE = re.compile(r"^(?:no\s+)?(?:sntp|ntp|clock|passwords aging)\b", re.I)
-SECRET_WORDS = ("key", "md5")
+SECRET_WORDS = {"authentication-key", "trusted-key", "authenticate", "md5"}  # whole words only
 MONTHS = clock.MONTHS
 # "16:20:22.438 IST Dec 16 2026", "00:00:00.0  Jan 1 1900"; the year is optional here so that its absence can be told.
 LAST_RE = re.compile(r"(\d{1,2}):(\d\d):(\d\d)(?:\.\d+)?\s*(?:[A-Za-z]{2,5}(?:\(UTC[^)]*\))?)?\s+"
@@ -43,15 +43,20 @@ def aging(text):
     if AGING_OFF_RE.search(text or ""):
         return 0
     m = AGING_ON_RE.search(text or "")
-    return int(m.group(1)) if m else None
+    return int(m.group(1)) if m and int(m.group(1)) > 0 else None  # "enabled ... 0 days" is not off
 
 
-def has_time_ranges(text):
-    """True = at least one time range is defined; False = none; None = refused or not read."""
-    if text is None or ERROR_RE.search(text):
+def has_time_ranges(platform, text):
+    """True = at least one time range is defined; False = none; None = refused, not read or not recognised.
+
+    SG / CBS / C1300 (cisco_s300): only "No Time Ranges are defined." is False, so an empty or cut-off answer is None.
+    Catalyst (cisco_ios): an empty answer means none."""
+    if platform not in ("cisco_s300", "cisco_ios") or text is None or ERROR_RE.search(text):
         return None
-    if not text.strip() or NO_RANGES_RE.search(text):
+    if NO_RANGES_RE.fullmatch(text.strip().rstrip(".").strip()):
         return False
+    if not text.strip():
+        return False if platform == "cisco_ios" else None
     return True  # something is listed, or something unknown: either way the switch must not be touched
 
 
@@ -75,15 +80,23 @@ def _config_lines(text):
 
 
 def _diff_has_changes(text):
-    """Catalyst: does the comparison list anything besides certificate blocks and '!' lines?"""
-    in_chain = False
+    """Catalyst: does the comparison list anything besides certificate blocks and '!' lines?
+
+    A chain is "crypto pki certificate chain", then certificates: a "certificate ..." line, hex lines, "quit".
+    Hex lines are accepted only between a chain's header or certificate line and its quit; the chain ends at
+    the first line that is none of those."""
+    in_chain = hex_ok = False
     for raw in text.splitlines():
         line = raw.strip().lstrip("+-").strip()
         if not line or line.startswith("!") or DIFF_NOISE_RE.match(line):
             continue
         if CERT_CHAIN_RE.match(line):
-            in_chain = True
-        elif in_chain and (HEX_RE.match(line) or CERT_PART_RE.match(line)):
+            in_chain = hex_ok = True
+        elif in_chain and line.lower().startswith("certificate") and CERT_PART_RE.match(line):
+            hex_ok = True
+        elif in_chain and hex_ok and line.lower() == "quit":
+            hex_ok = False
+        elif in_chain and hex_ok and HEX_RE.match(line):
             continue
         else:
             return True
@@ -108,7 +121,7 @@ def time_lines(running):
     out = []
     for raw in (running or "").splitlines():
         line = raw.strip()
-        if TIME_LINE_RE.match(line) and not any(w in line.lower() for w in SECRET_WORDS):
+        if TIME_LINE_RE.match(line) and not SECRET_WORDS.intersection(line.lower().split()):
             out.append(line)
     return out
 
@@ -178,6 +191,15 @@ def _switch_time(record):
         return None
 
 
+def _record_problem(record, now):
+    """The clock record must be of this reading: the 40-minute rule runs against the switch's clock as read then."""
+    try:
+        read = datetime.strptime((record or {}).get("readAt") or "", "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return "The clock reading has no read time"
+    return "The clock reading is too old" if abs((now - read).total_seconds()) > MAX_OFFSET_SEC else ""
+
+
 def _synced_sx(status, servers, record):
     if not SYNCED_NOW_RE.search(status or ""):
         return False, "Not synchronised"
@@ -212,7 +234,9 @@ def _when_seconds(text):
 
 
 def _synced_ios(status, assoc, servers, record):
-    if clock.UNSYNCED_RE.search(status or ""):
+    if _blank(status):
+        return False, "The NTP status was not read"
+    if not clock.SYNCED_RE.search(status):
         return False, "Not synchronised"
     rows = IOS_ASSOC_RE.findall(assoc or "")
     chosen = [r for r in rows if r[0] == "*"]
@@ -238,7 +262,11 @@ def synced(platform, status, assoc, servers, clock_record, now):
     SG / CBS / C1300: "Clock is synchronized", the reference is ours, that server is up, it answered less than 40
     minutes before the switch's own clock, and the switch is within 120 s of the VM. Catalyst: `*` in front of our
     server, reach not 0, the same time rules. clock_record: clock.build_record of the same reading (offsetSec is the
-    switch minus the VM). now: aware datetime of the VM, kept for the caller's records; times compare on the switch's clock."""
+    switch minus the VM). now: aware datetime of the VM; the record's readAt must be within 120 s of it, else
+    (False, "The clock reading is too old"). The 40-minute rule compares on the switch's own clock."""
+    problem = _record_problem(clock_record, now)
+    if problem:
+        return False, problem
     if platform == "cisco_s300":
         return _synced_sx(status, servers, clock_record)
     if platform == "cisco_ios":
