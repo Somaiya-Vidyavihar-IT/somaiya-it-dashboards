@@ -40,6 +40,14 @@ Status headers: Key, Salesforce org, Institute, Programme type, Batch, Academic 
 
 `tests/fee-migration.cjs` adds synthetic stage rules, step-11 handling, activity window, rendering, escaping, CSV and connection lifecycle checks to `node tests/check.cjs`.
 
+## NetSuite Sync (preview, sample data)
+
+`site/netsuite-sync/index.html` (`#netsuite-sync`) shows whether each SVU institute's daily transactions and fee demand reach Oracle NetSuite from Salesforce: status, last sent, sent today and the dates that failed. It is linked only from the dev preview and shows made-up data until it is connected.
+
+When live it reads a private Google Sheet with the hub's shared sign-in. The job in `netsuite-sync/` fills that Sheet from Salesforce production every 30 minutes, read-only; setup is in [netsuite-sync/README.md](netsuite-sync/README.md). Only people the Sheet is shared with can see the figures.
+
+`tests/netsuite-sync.cjs` is part of `node tests/check.cjs`; the job's own tests are in `netsuite-sync/tests/`.
+
 ### SEO Monitoring (prototype, dev preview only)
 
 `site/seo-monitoring/index.html` (`#seo-monitoring`) is a working prototype of the finished dashboard for search performance and technical problems on every Somaiya website: Overview, Website (tabs: Summary, Searches, Problems, Pages, Statistics, History), Problems and Connection, with a view of each page (links in and out, main address, markup and its problems), CSV export and a printable report, plus the proposal (linked from the page footer). The hub links to it only on `/dev/` (and on `127.0.0.1`), never on the live site. It reads one private Sheet (`SeoSheet.SHEET_ID`; tabs Proposal, Sites, Checked, Problems, Problem pages, Page details, Sample data) with the shared Google sign-in, on connecting and on **Refresh** only. Hiding a problem lasts until the page is reloaded. Figures that cannot be collected yet are made up by `SeoSample` in the page (the same on every visit) and labelled as sample data on the page and in exports; real results are marked Real. `tests/seo-monitoring.cjs` covers it.
@@ -185,9 +193,11 @@ site/
   koha-support/index.html         # KOHA UI, logic, and mapper
   uat-observations/index.html     # UAT Observations UI, logic, and mapper
   fee-migration/index.html        # Fee Migration progress UI and mapper (tool's status Sheet)
+  netsuite-sync/index.html       # NetSuite Sync status UI and mapper (status Sheet); sample.js = made-up preview data
   network-monitoring/index.html   # Network Monitoring UI (data from the campus collector API)
   cctv-monitoring/index.html      # CCTV Monitoring UI (CCTV sheet or SolarWinds, via the campus collector API)
   vendor/viz/                     # Viz.js 3.31.0 (Graphviz in WebAssembly) for the topology diagram; see its README
+netsuite-sync/                    # nssync: read-only Salesforce to status Sheet job (AWS server, not Pages)
 collector/                        # netmon: read-only network + CCTV collector and HTTPS API (campus host, not Pages)
 tests/
   check.cjs                       # Main checks, including KOHA fixtures

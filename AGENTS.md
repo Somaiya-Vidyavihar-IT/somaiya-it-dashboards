@@ -16,13 +16,15 @@ Somaiya IT Dashboards is a read-only GitHub Pages hub for the support team. Goog
 - `site/shared/session.js` and `session-worker.js`: portal-owned and shared in-memory authorization, tab exchange, and recovery.
 - `site/config.js`: public Google OAuth client ID and the campus network API address (`netmonApiBase`).
 - `site/seo-monitoring/index.html`: SEO Monitoring **prototype**, linked only from the dev preview. Findings, figures and proposal text stay in its private Sheet, never in this public repository.
+- `site/netsuite-sync/index.html`: NetSuite Sync status UI and its mapper `NsSheet`, linked only from the dev preview while it shows `sample.js` (made-up data).
+- `netsuite-sync/`: the Python job that reads Salesforce production and fills the NetSuite Sync status Sheet. It runs on the internal AWS server and is never deployed to Pages.
 - `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API, not Google Sheets.
 - `site/cctv-monitoring/index.html`: CCTV Monitoring UI. Same campus API (`/api/v1/cctv/*`); device list from the CCTV Google Sheet (collector pings each device) or SolarWinds; separate access list.
 - `site/vendor/viz/`: unmodified Viz.js (Graphviz in WebAssembly), the one approved browser dependency. Required to lay out the topology DOT file; loaded only by the Topology diagram. Update it only from the npm tarball with a checked integrity hash (see its README).
 - `collector/`: the Python network collector, the SolarWinds reader for CCTV (`netmon/cctv.py`) and the HTTPS API (`netmon`) that run on a campus Windows host. It is never deployed to Pages.
 - `.github/workflows/pages.yml`: validation and deployment of `site/` only. It also runs the collector's unit tests.
 
-Preserve the existing structure for focused changes. Do not introduce a framework, server, database, dependencies, or build pipeline without a concrete requirement. The one approved exception is `collector/`, for Network Monitoring: switches can only be read from inside campus, and its data must not be public. Keep `site/` buildless and its dependency-free browser code separate from `collector/`.
+Preserve the existing structure for focused changes. Do not introduce a framework, server, database, dependencies, or build pipeline without a concrete requirement. The approved exceptions are `collector/`, for Network Monitoring (switches can only be read from inside campus, and its data must not be public), and `netsuite-sync/` (Salesforce needs a login that must never reach the browser). Keep `site/` buildless and its dependency-free browser code separate from both.
 
 ### Network Monitoring
 
@@ -85,6 +87,16 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 - Activity grows forever: read `Activity!1:1`, then `Activity!A:A`, then only the last 200 rows; show 50 newest production rows; at most every 2 minutes. An Activity failure keeps the Status view.
 - Absent years are absent; never show them as 0 % or not started. No student data in the Sheet, fixtures or exports.
 
+### NetSuite Sync
+
+`site/netsuite-sync/index.html` (`#netsuite-sync`) shows, per SVU institute, whether Daily Transactions and Demand data reach Oracle NetSuite from Salesforce **production**. Design: `docs/superpowers/specs/2026-12-17-netsuite-sync-dashboard-design.md`. **All policy (rules, what is shown, who sees it) is Anand sir's decision**: do not change a rule without it.
+
+- `netsuite-sync/` (`python -m nssync --config ...`) runs every 30 minutes, reads three fixed `SELECT` statements and replaces all tabs in one request. A failed read keeps the old figures and writes only Last attempt and Last result. It never writes to Salesforce; never add another query type, and never log a record, a query or a token.
+- Sheet tabs, all cells text, columns matched by name, times IST: **Info** (Data as of, Last attempt, Last result, Institutes, Records outside SVU), **Daily** / **Demand** (Institute, Records, Successful, Synced up to / Categories, Last sent, Counts date, Sent ok, Sent failed, Pending), **Failures** (Sync, Institute, Date, Category, Last failed, Failed attempts). `rules.HEADERS` and `NsSheet` must stay in step.
+- Only `SUCCESS` is success. A failure is pending until a later success with the same key: Daily = institute + transaction date, Demand = institute + voucher date + category (`rules.DAILY_KEY`, `rules.DEMAND_KEY`).
+- The page works out Up to date (0 to 3 days), Lagging (4 to 30) and Behind from today's date in IST, warns when the figures are over 90 minutes old or the last read failed, and shows "Not read yet today" when the counts are of an earlier day.
+- A blank `NsSheet.SHEET_ID` means sample mode: no Sheets request. At go-live set it, delete `sample.js` and the sample mode, and move the hub link to the normal tabs and cards.
+
 ## Security and authorization
 
 - Preserve Google Identity Services' browser token flow and the existing read-only Sheets and email scopes.
@@ -120,6 +132,8 @@ node tests/browser-flow.cjs
 For `collector/` changes, also run `python -m unittest discover -s tests -t .` from `collector/` with its requirements installed (CI does this too). These tests use synthetic device output and prove nothing about real switch output. Validate parser changes against `python -m netmon capture` output on the collector host, and never commit that output.
 
 Add focused regression checks for changed behavior, especially date semantics, blank/reordered fields, escaped reviews, filters, session handoff/expiry/logout, and exports. Avoid tests that merely repeat implementation details.
+
+For `netsuite-sync/` changes, run `python -m unittest discover -s tests -t .` from `netsuite-sync/` (CI does this too). Its tests use made-up records and prove nothing about production Salesforce.
 
 For documentation-only changes, check paths, commands, and consistency with the code; avoid unrelated application edits or redundant test runs.
 

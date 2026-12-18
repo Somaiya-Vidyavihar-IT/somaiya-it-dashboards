@@ -9,3 +9,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+# NetSuite Sync job: real settings and keys stay on the server.
+netsuite-sync/config.ini
+netsuite-sync/instance/
+netsuite-sync/*.json

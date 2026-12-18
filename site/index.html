@@ -16,6 +16,13 @@ if(preview||location.hostname==='127.0.0.1'){
  card.querySelector('.tag').textContent='PROTOTYPE · DEV PREVIEW ONLY';card.querySelector('h2').id='card-seo';card.querySelector('h2').textContent='SEO Monitoring';
  card.querySelector('p').textContent='Working prototype with sample data: search performance, health scores and technical problems for every Somaiya website.';
  link.setAttribute('href','seo-monitoring/');link.setAttribute('aria-label','Open SEO Monitoring prototype');document.querySelector('.grid').append(card);
+ // NetSuite Sync shows made-up data until it is connected to Salesforce production; then it moves to the normal tabs and cards.
+ routes['netsuite-sync']='NetSuite Sync (sample data)';
+ const nsTab=document.createElement('a');nsTab.href='#netsuite-sync';nsTab.textContent='NetSuite Sync';document.getElementById('dash-tabs').append(nsTab);
+ const nsCard=document.querySelector('.card').cloneNode(true),nsLink=nsCard.querySelector('a');nsCard.setAttribute('aria-labelledby','card-netsuite');
+ nsCard.querySelector('.tag').textContent='PREVIEW · SAMPLE DATA';nsCard.querySelector('h2').id='card-netsuite';nsCard.querySelector('h2').textContent='NetSuite Sync';
+ nsCard.querySelector('p').textContent='Whether each SVU institute’s daily transactions and fee demand are reaching Oracle NetSuite from Salesforce.';
+ nsLink.setAttribute('href','netsuite-sync/');nsLink.setAttribute('aria-label','Open NetSuite Sync dashboard');document.querySelector('.grid').append(nsCard);
 }
 document.querySelectorAll('.card a').forEach(a=>a.onclick=e=>{e.preventDefault();location.hash=a.getAttribute('href').replace(/\/$/,'');});
 back.onclick=()=>{location.hash='';};disconnect.onclick=()=>{window.SomaiyaSession?.forget?.();window.SomaiyaSession?.clear('Disconnected across all dashboards.');};

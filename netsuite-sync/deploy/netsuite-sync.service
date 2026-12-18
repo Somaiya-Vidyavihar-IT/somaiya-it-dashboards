@@ -1,0 +1,22 @@
+[Unit]
+Description=NetSuite Sync: copy the sync status from Salesforce to the status Sheet (one run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=netsuitesync
+Group=netsuitesync
+WorkingDirectory=/srv/netsuite-sync/app
+ExecStart=/srv/netsuite-sync/venv/bin/python -m nssync --config /srv/netsuite-sync/instance/config.ini
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/srv/fee-migration

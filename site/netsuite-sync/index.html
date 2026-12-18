@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetSuite Sync · Somaiya IT</title><script src="../shared/embed.js?v=2026-12-12-2"></script><style>*{box-sizing:border-box}body{margin:0;background:#f7f7f7;color:#231f20;font:14px Arial,sans-serif;border-top:5px solid #b7202e}header{background:#fff;border-bottom:1px solid #ddd;padding:10px 3%;display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}header img{width:150px}main{max-width:1500px;margin:auto;padding:20px 3%}h1{font-size:24px;color:#b7202e;margin:4px 0}h2{font-size:20px;margin:0 0 16px}p{line-height:1.6}small,.muted{color:#656568}button,input,select{font:inherit}button,.btn{cursor:pointer;border:1px solid #d7d3d4;border-radius:6px;padding:10px 14px;background:#fff;color:#383436;text-decoration:none}button:disabled{opacity:.55;cursor:default}.primary{background:#b7202e;color:#fff;border-color:#b7202e}:focus-visible{outline:3px solid #ed1c24;outline-offset:3px}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.eyebrow{font-size:11px;letter-spacing:1.7px;font-weight:bold}.panel{padding:18px;background:#fff;border:1px solid #e3dfe0;border-radius:9px;margin:16px 0}.sync{border-left:4px solid #b7202e}.sync p{margin:8px 0 0}.notice{background:#fff6e7;padding:13px 16px;border-radius:6px;line-height:1.6}input,select{width:100%;padding:10px;border:1px solid #ccc;border-radius:5px;background:#fff}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}th{text-align:left;color:#686368;background:#faf8f9;font-size:12px}th,td{padding:12px;border-bottom:1px solid #eee;vertical-align:top}td{line-height:1.5;overflow-wrap:break-word}.trial{background:#fff3b0;border-left:4px solid #d4a300}.chip{display:inline-block;border-radius:5px;padding:4px 7px;background:#fff4dc;color:#7a4b00;white-space:nowrap}.chip.green{background:#e8f5ed;color:#21633b}.chip.red{background:#f7e9ec;color:#a11c2b}.chip.grey{background:#efeeee;color:#4d494b}.hidden,[hidden]{display:none!important}dialog{width:min(850px,95vw);max-height:90vh;border:1px solid #ddd;border-radius:10px;padding:25px}dialog::backdrop{background:#17101777}a{color:#b7202e}.connection-info{display:grid;grid-template-columns:170px 1fr;gap:14px;line-height:1.5;overflow-wrap:anywhere}#toast{position:fixed;bottom:20px;right:20px;background:#231f20;color:#fff;padding:14px;z-index:20}.empty{padding:30px;text-align:center;color:#777}@media(max-width:480px){main{padding:16px 12px}.panel{padding:14px}.connection-info{grid-template-columns:1fr}header{padding:12px}}html.embedded body{border-top:0}html.embedded header img,html.embedded #account-email,html.embedded #disconnect,html.embedded header a.btn{display:none}html.embedded header{background:transparent;border:0;padding:12px 3% 0;justify-content:flex-end}html.embedded header:has(#google-connect[hidden]){display:none}.sort-button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;font:inherit;color:inherit}.sort-button::after{content:"↕";opacity:.45}th[aria-sort=ascending] .sort-button::after{content:"▲";opacity:1}th[aria-sort=descending] .sort-button::after{content:"▼";opacity:1}.sort-button:focus-visible{outline:2px solid #ed1c24;outline-offset:3px;border-radius:2px}
+table{font-variant-numeric:tabular-nums}.sync-table{min-width:760px;table-layout:fixed}.sync-table th:first-child{width:33%}.sync-table th:nth-child(3){width:20%}.sync-table td{vertical-align:middle}
+.section-head{display:flex;justify-content:space-between;align-items:end;gap:12px 24px;flex-wrap:wrap;margin-bottom:14px}.section-head h2{margin:0 0 6px}.section-head p{margin:0}.section-head label{display:grid;gap:6px;min-width:210px}
+button.chip{border:1px solid #d9a3ab;padding:6px 9px;text-align:left;text-decoration:underline;text-underline-offset:2px}button.chip:hover{background:#f1d9de}
+.warn{background:#f7e9ec;color:#7d1522;border:1px solid #d9a3ab}#detail-body table{min-width:0}
+@media(max-width:700px){
+.sync-table{min-width:0;display:block}.sync-table tbody{display:block}.sync-table thead{display:block}
+.sync-table thead tr{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin-bottom:6px}.sync-table thead tr::before{content:"Sort by";font-size:12px;color:#686368}
+.sync-table th{border:1px solid #e3dfe0;border-radius:6px;padding:0}.sync-table th:first-child,.sync-table th:nth-child(3){width:auto}.sync-table th .sort-button{padding:12px 10px}
+.sync-table tbody tr{display:block;border-top:1px solid #e3dfe0;padding:12px 0}.sync-table td{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;align-items:center;border:0;padding:4px 0}
+.sync-table td::before{content:attr(data-label);color:#656568;font-size:12px}.sync-table td:first-child{display:block;font-weight:bold;font-size:15px;padding-bottom:6px}.sync-table td:first-child::before,.sync-table td.empty::before{content:none}
+.sync-table td.empty{display:block;padding:24px 0}.sync-table td .chip{justify-self:start;white-space:normal}button.chip{min-height:44px}
+.section-head label{width:100%}dialog{padding:16px}}
+</style>
+<script>
+// NetSuite Sync mapper: pure functions over the status Sheet written by netsuite-sync/ (no DOM, no network).
+// The status rules are Anand sir's (email of 2026-12-16). Change them only on his decision.
+const NsSheet=(()=>{
+const SHEET_ID='',STALE_MIN=90;
+const RANGES=Object.freeze(['Info!A:E','Daily!A:I','Demand!A:I','Failures!A:F']);
+const COUNTS={records:'Records',successful:'Successful',ok:'Sent ok',failed:'Sent failed',pending:'Pending'};
+const HEADS={
+ Info:{asOf:'Data as of',attempt:'Last attempt',result:'Last result',institutes:'Institutes',outside:'Records outside SVU'},
+ Daily:{institute:'Institute',records:'Records',successful:'Successful',syncedUpTo:'Synced up to',lastSent:'Last sent',countsDate:'Counts date',ok:'Sent ok',failed:'Sent failed',pending:'Pending'},
+ Demand:{institute:'Institute',records:'Records',successful:'Successful',categories:'Categories',lastSent:'Last sent',countsDate:'Counts date',ok:'Sent ok',failed:'Sent failed',pending:'Pending'},
+ Failures:{sync:'Sync',institute:'Institute',date:'Date',category:'Category',lastFailed:'Last failed',attempts:'Failed attempts'}};
+const NUMBERS=new Set([...Object.keys(COUNTS),'institutes','outside','attempts']);
+const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const text=v=>String(v??'').trim(),normalize=v=>text(v).toLowerCase().replace(/\s+/g,' ');
+const problem=message=>Object.assign(new Error(message),{format:true});
+// A missing column or an unreadable count is an error: partial figures would look like real ones.
+function rows(values,tab){
+ const [header,...body]=values||[],names=(header||[]).map(normalize),spec=HEADS[tab];
+ const missing=Object.values(spec).filter(n=>!names.includes(normalize(n)));
+ if(missing.length)throw problem(`${tab} tab is missing: ${missing.join(', ')}`);
+ return body.filter(r=>r&&r.some(v=>text(v))).map(r=>{const o={};
+  for(const [k,n] of Object.entries(spec)){const v=text(r[names.indexOf(normalize(n))]);
+   if(NUMBERS.has(k)&&!/^\d+$/.test(v))throw problem(`${tab} tab: ${n} is not a number`);
+   o[k]=NUMBERS.has(k)?Number(v):v;}
+  return o;});
+}
+function map(tabs){
+ const info=rows(tabs.info,'Info')[0];if(!info)throw problem('Info tab is empty');
+ return {info,daily:rows(tabs.daily,'Daily'),demand:rows(tabs.demand,'Demand'),failures:rows(tabs.failures,'Failures')};
+}
+const status=(kind,tone,rank,label=kind)=>({kind,tone,rank,label});
+function common(r){
+ if(!r.records)return status('Not started','grey',5);
+ if(r.pending)return status('Failure pending','red',0,`Failure pending (${r.pending})`);
+ if(!r.successful)return status('No successful sync','red',1);
+ return null;
+}
+const daysBefore=(date,today)=>(Date.parse(today)-Date.parse(date))/86400000;
+function dailyStatus(r,today){
+ const first=common(r);if(first)return first;
+ const days=daysBefore(r.syncedUpTo,today);
+ if(days<=3)return status('Up to date','green',4);
+ if(days<=30)return status('Lagging','amber',3);
+ return status('Behind','red',2);
+}
+const demandStatus=r=>common(r)||status('Synced','green',4);
+const DAILY_KINDS=Object.freeze(['Not started','Failure pending','No successful sync','Up to date','Lagging','Behind']);
+const DEMAND_KINDS=Object.freeze(['Not started','Failure pending','No successful sync','Synced']);
+function sentToday(r,today){
+ if(r.countsDate!==today)return 'Not read yet today';
+ return r.ok||r.failed?`${r.ok} ok${r.failed?` / ${r.failed} failed`:''}`:'-';
+}
+function summary(list,today){
+ const sum=k=>list.reduce((n,r)=>n+r[k],0),read=list.every(r=>r.countsDate===today);
+ return `Started: ${list.filter(r=>r.records).length} / ${list.length} | Pending failures: ${sum('pending')} | Sent today: ${read?`${sum('ok')} ok, ${sum('failed')} failed`:'not read yet today'}`;
+}
+function fmtDate(v){const p=/^(\d{4})-(\d\d)-(\d\d)$/.exec(v||'');return p?`${p[3]}-${MONTHS[p[2]-1]}-${p[1].slice(2)}`:text(v)||'-';}
+function fmtTime(v){const [d,t]=text(v).split(' ');return t?fmtDate(d)+' '+t:fmtDate(d);}
+const istMs=v=>Date.parse(text(v).replace(' ','T')+':00+05:30');
+function freshness(info,now){
+ if(info.result!=='ok')return `The last ${info.result.startsWith('sheet-')?'update of the status Sheet':'read of Salesforce'} failed (${fmtTime(info.attempt)} IST, ${info.result||'no reason given'}). These figures are from ${fmtTime(info.asOf)} IST.`;
+ const min=Math.floor((now-istMs(info.asOf))/60000);
+ if(!Number.isFinite(min))return 'It is not known when Salesforce was last read, so these figures may be old.';
+ return min>STALE_MIN?`Salesforce was last read ${Math.floor(min/60)} h ${min%60} min ago. These figures may be out of date.`:'';
+}
+return Object.freeze({SHEET_ID,STALE_MIN,RANGES,DAILY_KINDS,DEMAND_KINDS,map,dailyStatus,demandStatus,sentToday,summary,freshness,fmtDate,fmtTime});
+})();
+</script>
+</head><body>
+<header><img src="../assets/somaiya-university.svg" alt="Somaiya Vidyavihar University"><div class="actions"><span id="account-email">Not signed in</span><button id="google-connect" class="primary">Connect with Google</button><button id="disconnect" hidden>Disconnect all</button><a class="btn" href="../">Dashboard hub</a></div></header>
+<main><div class="eyebrow">SALESFORCE → ORACLE NETSUITE · FEE DATA</div><h1>SVU → NetSuite Sync Status</h1><p class="muted">Whether each Somaiya Vidyavihar University institute's fee data is reaching Oracle NetSuite from Salesforce. Read-only.</p>
+<p class="notice trial" id="sample-note" role="note" hidden>Sample data: every institute and figure on this page is made up. Real figures appear once the page is connected to Salesforce production.</p>
+<div class="panel sync"><div class="actions"><b id="data-label" aria-live="polite">Not connected</b><button id="refresh">↻ Refresh</button></div><p id="data-note" aria-live="polite">Connect with Google to see the sync status.</p></div>
+<p class="notice warn" id="stale-note" role="status" hidden></p>
+<section class="panel" aria-labelledby="daily-title"><div class="section-head"><div><h2 id="daily-title">Daily Transactions</h2><p id="daily-summary"></p></div><label>Status<select id="daily-filter" aria-label="Show Daily Transactions with status"></select></label></div>
+<div class="table-wrap"><table class="sync-table" id="daily-table" role="table" aria-labelledby="daily-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Institute</th><th role="columnheader">Status</th><th role="columnheader">Synced up to</th><th role="columnheader">Last sent</th><th role="columnheader">Sent today</th></tr></thead><tbody id="daily-rows" role="rowgroup"></tbody></table></div></section>
+<section class="panel" aria-labelledby="demand-title"><div class="section-head"><div><h2 id="demand-title">Demand Sync</h2><p id="demand-summary"></p></div><label>Status<select id="demand-filter" aria-label="Show Demand Sync with status"></select></label></div>
+<div class="table-wrap"><table class="sync-table" id="demand-table" role="table" aria-labelledby="demand-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Institute</th><th role="columnheader">Status</th><th role="columnheader">Categories</th><th role="columnheader">Last sent</th><th role="columnheader">Sent today</th></tr></thead><tbody id="demand-rows" role="rowgroup"></tbody></table></div></section>
+<p class="muted" id="outside-note" hidden></p>
+<section class="panel" aria-labelledby="conn-title"><h2 id="conn-title">Sheet connection</h2><div class="connection-info"><b>Source</b><span>Salesforce production, copied every 30 minutes to a private Google Sheet. Times are IST.</span><b>Last page refresh</b><span id="last-sync"></span><b>Account</b><span id="settings-email"></span></div><p id="connection-error"></p><button id="settings-connect" class="primary">Connect with Google</button></section>
+</main><dialog id="details" aria-labelledby="detail-title"><div class="actions" style="justify-content:space-between"><h2 id="detail-title"></h2><button id="close-details" aria-label="Close failed dates">Close</button></div><div id="detail-body"></div></dialog><div id="toast" class="hidden" role="status"></div>
+<script src="sample.js"></script><script src="../config.js"></script><script src="../shared/session.js?v=2026-12-12-2"></script><script src="../shared/table-sort.js?v=2026-12-12-2"></script>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const SAMPLE=!NsSheet.SHEET_ID;
+let data=null,syncTime='',syncError='',refreshing=false,opened=null,authGeneration=0,accessToken='',tokenExpiresAt=0,tokenClient=null,loginPending=false,loginGeneration=0,authState={configured:false,authenticated:false,email:''};
+function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),4000)}
+const SYNCS={
+ daily:{name:'Daily',title:'Daily Transactions',kinds:NsSheet.DAILY_KINDS,status:r=>NsSheet.dailyStatus(r,today()),middle:'Synced up to',value:r=>r.syncedUpTo,show:r=>NsSheet.fmtDate(r.syncedUpTo)},
+ demand:{name:'Demand',title:'Demand Sync',kinds:NsSheet.DEMAND_KINDS,status:NsSheet.demandStatus,middle:'Categories',value:r=>r.categories,show:r=>r.categories||'-'}};
+const sorters={},shown={};
+function sorted(key,list){const s=SYNCS[key];
+ if(!(key in sorters))sorters[key]=window.SomaiyaTableSort?window.SomaiyaTableSort.init($(key+'-table'),{columns:[r=>r.institute,r=>s.status(r).rank,s.value,r=>r.lastSent,r=>r.countsDate===today()&&(r.ok||r.failed)?r.ok+r.failed:''],onChange:()=>renderTable(key)}):null;
+ return sorters[key]?sorters[key].apply(list):list;}
+const filtered=key=>{const want=$(key+'-filter').value;return (data?.[key]||[]).filter(r=>!want||SYNCS[key].status(r).kind===want);};
+function chip(key,r){const s=SYNCS[key].status(r);
+ return s.kind==='Failure pending'?`<button type="button" class="chip red" data-sync="${key}" data-institute="${esc(r.institute)}" aria-haspopup="dialog" aria-label="${esc(s.label)}: show failed dates of ${esc(r.institute)}">${esc(s.label)}</button>`:`<span class="chip ${s.tone}">${esc(s.label)}</span>`;}
+function renderTable(key){const s=SYNCS[key],cell=(label,html)=>`<td role="cell" data-label="${label}">${html}</td>`;
+ const list=sorted(key,filtered(key));
+ $(key+'-summary').textContent=data?NsSheet.summary(data[key],today()):'';
+ const html=list.map(r=>`<tr role="row">${cell('Institute',esc(r.institute))}${cell('Status',chip(key,r))}${cell(s.middle,esc(s.show(r)))}${cell('Last sent',esc(NsSheet.fmtTime(r.lastSent)))}${cell('Sent today',esc(NsSheet.sentToday(r,today())))}</tr>`).join('')
+  ||`<tr role="row"><td role="cell" colspan="5" class="empty">${data?(data[key].length?'No institute has this status.':'The Sheet lists no institutes.'):refreshing?'Loading…':syncError?esc(syncError):'Connect with Google to see the sync status.'}</td></tr>`;
+ if(shown[key]===html)return;shown[key]=html;$(key+'-rows').innerHTML=html; // unchanged rows keep the keyboard focus
+ document.querySelectorAll(`#${key}-rows [data-sync]`).forEach(b=>b.onclick=()=>showFailures(key,b.dataset.institute));}
+function showFailures(key,institute){const s=SYNCS[key],list=(data?.failures||[]).filter(f=>f.sync===s.name&&f.institute===institute);
+ if(!list.length&&opened){closeDetails();return;}
+ opened={key,institute};$('detail-title').textContent=institute;
+ const demand=key==='demand';
+ $('detail-body').innerHTML=`<p>${s.title}: failed dates with no later success.</p><div class="table-wrap"><table><thead><tr><th>${demand?'Voucher date':'Transaction date'}</th>${demand?'<th>Category</th>':''}<th>Last failed</th><th>Failed attempts</th></tr></thead><tbody>${list.map(f=>`<tr><td>${esc(NsSheet.fmtDate(f.date))}</td>${demand?`<td>${esc(f.category||'-')}</td>`:''}<td>${esc(NsSheet.fmtTime(f.lastFailed))}</td><td>${f.attempts}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">The failed dates are not in the Sheet.</td></tr>'}</tbody></table></div><p class="muted">${demand?'':'The reason for each failure is on its sync record in Salesforce. '}Times are IST.</p>`;
+ if(!$('details').open)$('details').showModal();}
+function closeDetails(){opened=null;$('details').close();}
+function render(){const stale=data?NsSheet.freshness(data.info,Date.now()):'';
+ $('sample-note').hidden=!SAMPLE;$('stale-note').hidden=!stale;$('stale-note').textContent=stale;
+ const outside=data?data.info.outside:0;$('outside-note').hidden=!outside;$('outside-note').textContent=outside?`${outside} sync record${outside===1?' is':'s are'} not counted above, including any failures: no institute, or one outside SVU.`:'';
+ renderTable('daily');renderTable('demand');renderSync();if(opened&&$('details').open)showFailures(opened.key,opened.institute);}
+function renderSync(){const time=syncTime?new Date(syncTime).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour12:false})+' IST':'Not yet';
+ $('data-label').textContent=data?'Data as of '+NsSheet.fmtTime(data.info.asOf)+' IST':refreshing?'Loading…':'Not connected';
+ $('data-note').textContent=data?(syncError?'The page could not be refreshed, so this may be out of date. '+syncError:'Refresh reloads the latest copy. Salesforce is read every 30 minutes.'):syncError||(refreshing?'Reading the status Sheet.':'Connect with Google to see the sync status.');
+ $('last-sync').textContent=SAMPLE?'Sample data':time;$('connection-error').textContent=syncError;
+ $('account-email').textContent=authState.email||'Not signed in';$('settings-email').textContent=authState.email||'Not signed in';$('disconnect').hidden=!authState.authenticated;$('google-connect').hidden=SAMPLE||authState.authenticated;$('settings-connect').hidden=SAMPLE||authState.authenticated;
+ const last=window.SomaiyaSession?.lastAccount?.()||'';$('google-connect').textContent=last?'Reconnect':'Connect with Google';$('google-connect').title=last?'Reconnect as '+last:'';
+ $('google-connect').disabled=loginPending;$('settings-connect').disabled=loginPending;$('refresh').disabled=SAMPLE||refreshing||!authState.authenticated;$('refresh').textContent=refreshing?'Refreshing…':'↻ Refresh';}
+function clearSheet(){authGeneration++;closeDetails();$('detail-body').innerHTML='';data=SAMPLE?NsSheet.map(window.NS_SAMPLE):null;syncTime='';render();}
+const SHEET_SCOPE='https://www.googleapis.com/auth/spreadsheets.readonly',EMAIL_SCOPE='https://www.googleapis.com/auth/userinfo.email';
+function initializeGoogle(){const clientId=window.SOMAIYA_CONFIG?.googleClientId||'';authState.configured=/^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(clientId);if(!authState.configured){syncError='Google connection needs the public OAuth Client ID. It is set in config.js.';renderSync();return}if(!window.google?.accounts?.oauth2){syncError='Google authorization could not load. Check your network and reload.';renderSync();return}tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:SHEET_SCOPE+' '+EMAIL_SCOPE,include_granted_scopes:false,callback:receiveToken,error_callback:()=>{loginPending=false;syncError='Google connection was cancelled or the popup was blocked. Try connecting again.';renderSync()}});renderSync()}
+function connectGoogle(chooseAccount){if(loginPending)return;if(!authState.configured){toast('Add the OAuth Client ID in config.js to enable Google connection.');return}if(!tokenClient){toast('Google authorization is still loading. Check your network and reload.');return}loginPending=true;loginGeneration=authGeneration;renderSync();const hint=chooseAccount?'':window.SomaiyaSession?.lastAccount?.()||'';tokenClient.requestAccessToken(hint?{prompt:'',login_hint:hint}:{prompt:'select_account'})}
+async function receiveToken(response){const generation=loginGeneration;loginPending=false;if(generation!==authGeneration)return;if(response.error||!response.access_token){syncError='Google permission was not granted. Try connecting again.';renderSync();return}if(!google.accounts.oauth2.hasGrantedAllScopes(response,SHEET_SCOPE,EMAIL_SCOPE)){syncError='Please grant the requested read-only sheet and email permissions.';renderSync();return}accessToken=response.access_token;tokenExpiresAt=Date.now()+Number(response.expires_in||0)*1000;try{const identity=await googleRead('https://www.googleapis.com/oauth2/v2/userinfo');if(generation!==authGeneration)return;if(!identity.email)throw Error('Google did not provide the connected account email.');authState.authenticated=true;authState.email=identity.email;syncError='';window.SomaiyaSession?.set({accessToken,expiresAt:tokenExpiresAt,email:identity.email});renderSync();await refreshSheet()}catch(e){if(generation!==authGeneration)return;accessToken='';tokenExpiresAt=0;authState.authenticated=false;syncError=e.message;renderSync()}}
+function disconnectGoogle(){window.SomaiyaSession?.forget?.();window.SomaiyaSession?.clear('Disconnected across all dashboards.');accessToken='';tokenExpiresAt=0;loginPending=false;authState={...authState,authenticated:false,email:''};syncError=SAMPLE?'':'Disconnected. Connect with Google to see the sync status again.';clearSheet();toast('Disconnected from all dashboards. Sheet data and the shared session were cleared.')}
+async function googleRead(url){const response=await fetch(url,{headers:{Authorization:'Bearer '+accessToken},cache:'no-store',signal:AbortSignal.timeout(20000)});if(!response.ok){const messages={400:'The status Sheet is not ready: one of its tabs is missing.',401:'Google authorization expired. Click Connect with Google to continue.',403:'NetSuite Sync is not available to this account: the status Sheet is not shared with it.',404:'NetSuite Sync is not available to this account, or the status Sheet does not exist.',429:'Google rate limit reached. Retrying on the next refresh.'};const error=Error(messages[response.status]||'Google Sheets could not be reached. Retrying automatically.');error.status=response.status;throw error}return response.json()}
+async function readSheet(){const query=NsSheet.RANGES.map(r=>'ranges='+encodeURIComponent(r)).join('&');
+ const answer=await googleRead('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(NsSheet.SHEET_ID)+'/values:batchGet?'+query);
+ const [info,daily,demand,failures]=(answer.valueRanges||[]).map(r=>r.values);return NsSheet.map({info,daily,demand,failures});}
+async function refreshSheet(){if(SAMPLE){render();return}if(refreshing)return;if(!authState.authenticated){renderSync();return}
+ if(Date.now()>=tokenExpiresAt){expire();return}
+ refreshing=true;if(data)renderSync();else render();let replaced=false;const generation=authGeneration;
+ try{const next=await readSheet();if(generation!==authGeneration){replaced=true;return}data=next;syncTime=new Date().toISOString();syncError='';}
+ catch(e){if(generation!==authGeneration){replaced=true;return}
+  if(e.status===401){expire();return}
+  if([400,403,404].includes(e.status)||e.format)clearSheet();
+  syncError=e.name==='TimeoutError'?'Google did not answer in time. Retrying automatically.':e.name==='TypeError'?'Google Sheets could not be reached. Check your network. Retrying automatically.':e.message;}
+ finally{refreshing=false;render();if(replaced&&authState.authenticated)refreshSheet()}} // the account changed meanwhile: read with the new one
+function expire(){window.SomaiyaSession?.clear('Google authorization expired. Connect with Google again.');accessToken='';authState={...authState,authenticated:false,email:''};syncError='Google authorization expired. Click Connect with Google to continue.';clearSheet();}
+for(const key of ['daily','demand']){$(key+'-filter').innerHTML='<option value="">All statuses</option>'+SYNCS[key].kinds.map(k=>`<option>${k}</option>`).join('');$(key+'-filter').addEventListener('input',()=>renderTable(key));}
+$('refresh').onclick=refreshSheet;$('google-connect').onclick=()=>connectGoogle(false);$('settings-connect').onclick=()=>connectGoogle(true);$('disconnect').onclick=disconnectGoogle;
+$('close-details').onclick=closeDetails;$('details').addEventListener('close',()=>{opened=null;});
+window.addEventListener('focus',refreshSheet);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSheet();});setInterval(()=>{if(!document.hidden)refreshSheet();},30000);
+clearSheet();
+window.SomaiyaSession?.subscribe(session=>{
+ const connected=!!session.accessToken&&session.expiresAt>Date.now();
+ if(connected&&accessToken===session.accessToken&&authState.authenticated){renderSync();return;}
+ if(!connected&&!authState.authenticated&&!accessToken){if(session.reason&&!SAMPLE){syncError=session.reason;render();}return;}
+ loginPending=false;accessToken=connected?session.accessToken:'';tokenExpiresAt=connected?session.expiresAt:0;
+ authState={...authState,authenticated:connected,email:connected?session.email:''};
+ syncError=connected||SAMPLE?'':session.reason||'Connect with Google to see the sync status.';clearSheet();
+ if(connected)refreshSheet();
+});
+</script><script src="https://accounts.google.com/gsi/client" async defer onload="initializeGoogle()" onerror="if(!SAMPLE){syncError='Google authorization could not load. Check your network and reload.';render()}"></script></body></html>
