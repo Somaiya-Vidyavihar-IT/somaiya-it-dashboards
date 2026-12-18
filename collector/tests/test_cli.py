@@ -284,6 +284,9 @@ class Cli(unittest.TestCase):
         raw = {**self._raw(), "ntp": {"servers": ["10.9.0.25", "10.9.0.26"], "wait_institutes": ["WAIT"]}}
         with mock.patch.object(self, "_raw", return_value=raw):
             self.assertIn("  NTP tool: 2 servers, 1 institute waiting (read-only check)", self._check_config_out())
+        raw = {**raw, "ntp": {**raw["ntp"], "enabled": True}}
+        with mock.patch.object(self, "_raw", return_value=raw):
+            self.assertIn("  NTP tool: 2 servers, 1 institute waiting, changes ON", self._check_config_out())
 
 
 if __name__ == "__main__":

@@ -100,11 +100,11 @@ class Config(unittest.TestCase):
     BASE = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "10.0.0.0/24"}]}
 
     def test_defaults_to_not_set_up(self):
-        self.assertEqual(config.validate(self.BASE)["ntp"], {"servers": [], "wait_institutes": []})
+        self.assertEqual(config.validate(self.BASE)["ntp"], {"servers": [], "wait_institutes": [], "enabled": False})
 
     def test_values(self):
         got = config.validate({**self.BASE, "ntp": {"servers": ["10.9.0.25"], "wait_institutes": [" WAIT "]}})["ntp"]
-        self.assertEqual(got, {"servers": ["10.9.0.25"], "wait_institutes": ["WAIT"]})
+        self.assertEqual(got, {"servers": ["10.9.0.25"], "wait_institutes": ["WAIT"], "enabled": False})
 
     def test_mistakes_are_explained(self):
         for ntp, text in [({"servers": ["time.example"]}, "ntp.servers"), ({"servers": "10.9.0.25"}, "ntp.servers"),

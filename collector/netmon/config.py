@@ -206,7 +206,8 @@ def validate_ap_saver(raw):
 
 
 def validate_ntp(raw):
-    """[ntp]: the campus NTP servers (main first) and the institutes `netmon ntp-set` leaves alone for now."""
+    """[ntp]: the campus NTP servers (main first), the institutes `netmon ntp-set` leaves alone for now, and `enabled`:
+    whether `ntp-set --apply` may change switches at all (off unless set to true)."""
     ntp = {"servers": raw.get("servers", []), "wait_institutes": raw.get("wait_institutes", [])}
     for key, value in ntp.items():
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -217,6 +218,11 @@ def validate_ntp(raw):
             raise ValueError("the same server is listed twice")
     except ValueError as exc:
         raise ConfigError(f"ntp.servers must list IPv4 addresses, the main server first: {exc}")
+    ntp["enabled"] = raw.get("enabled", False)
+    if not isinstance(ntp["enabled"], bool):
+        raise ConfigError("ntp.enabled must be true or false")
+    if ntp["enabled"] and not ntp["servers"]:
+        raise ConfigError("ntp.enabled = true needs ntp.servers")
     return ntp
 
 

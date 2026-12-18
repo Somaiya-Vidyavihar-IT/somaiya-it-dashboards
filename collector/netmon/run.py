@@ -7,15 +7,29 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from . import build, config as config_mod, creds, devices, identify, identity as identity_mod, known as known_mod, parse, \
     reports, scan, wlc
-from .store import Store, stamp
+from .store import NTP_BUSY, Store, stamp
 
 log = logging.getLogger("netmon.run")
 KEY_RE = identity_mod.KEY_RE  # alias: the key syntax lives in identity.py
+NTP_WAIT_CHECKS, NTP_CHECK_SECONDS = 30, 60  # a scheduled run waits up to 30 minutes for `ntp-set --apply`
 
 
-def full_run(cfg, trigger="scheduled", by=""):
+def full_run(cfg, trigger="scheduled", by="", sleep=time.sleep):
     col = cfg["collector"]
     store = Store(col["data_dir"])
+    if store.running("ntp.lock"):  # `ntp-set` is logged in to switches (with --apply: changing them)
+        if trigger != "scheduled":
+            log.warning(NTP_BUSY)
+            store.audit(f"run-refused trigger={trigger} by={by or '-'} reason=ntp-set")
+            return 2
+        for _ in range(NTP_WAIT_CHECKS):
+            if not store.running("ntp.lock"):
+                break
+            log.info("ntp-set is running; checking again in a minute")
+            sleep(NTP_CHECK_SECONDS)
+        if store.running("ntp.lock"):
+            log.warning("ntp-set is still running after 30 minutes; the scheduled run starts anyway")
+            store.audit(f"run-ntp-wait-over trigger={trigger}")
     started = build.iso_now()
     if not store.acquire({"trigger": trigger, "by": by, "startedAt": started}):
         log.warning("Another run is in progress; exiting")

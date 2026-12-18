@@ -11,7 +11,8 @@ REFRESH_STALE_SECONDS = 15 * 60  # one switch: login + about a dozen show comman
 UPLINKS_STALE_SECONDS = 570
 # The hourly WLC task is stopped by Task Scheduler after 20 minutes; a lock older than 25 was left by a stopped read.
 WLC_STALE_SECONDS = 25 * 60
-NTP_STALE_SECONDS = 2 * 3600  # netmon ntp-set, run by hand
+NTP_STALE_SECONDS = 2 * 3600  # netmon ntp-set, run by hand; a change run keeps its lock fresh every minute
+NTP_BUSY = "NTP changes are in progress. Try again later."
 WRITE_TRIES, WRITE_RETRY_SECONDS = 5, 0.2
 
 
@@ -76,6 +77,13 @@ class Store:
     def release(self, name="run.lock"):
         try:
             os.remove(self.path("state", name))
+        except FileNotFoundError:
+            pass
+
+    def touch(self, name):
+        """Mark a held lock as still in use (its age is how other processes tell a stale lock)."""
+        try:
+            os.utime(self.path("state", name))
         except FileNotFoundError:
             pass
 

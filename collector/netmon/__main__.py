@@ -10,6 +10,9 @@
   python -m netmon [--config PATH] cctv
   python -m netmon [--config PATH] apsaver [--report [--nights N]]
   python -m netmon [--config PATH] ntp-set --all | --pilot | --institute NAME ... | --ip 10.0.0.1 ... [--samples]
+  python -m netmon [--config PATH] ntp-set --all | --pilot | --institute NAME ... | --ip 10.0.0.1 ... --apply --by NAME
+  python -m netmon [--config PATH] ntp-set --check-pilot
+  python -m netmon [--config PATH] ntp-set --mark-tested "CBS350 3.5" --by NAME
   python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr | hikvision
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] cctv-recording
@@ -42,13 +45,19 @@ def main(argv=None):
     sv.add_argument("--report", action="store_true", help="print the summary of the last nights instead of checking")
     sv.add_argument("--nights", type=int, default=14)
     nt = sub.add_parser("ntp-set", help="check which access switches need NTP and whether the saved login can configure "
-                                        "them (read-only: show commands and ping)")
+                                        "them (read-only: show commands and ping); with --apply, set NTP on them "
+                                        "(needs [ntp] enabled = true)")
     which = nt.add_mutually_exclusive_group(required=True)
     which.add_argument("--all", action="store_true", help="every access switch that needs NTP")
     which.add_argument("--pilot", action="store_true", help="one switch per model and firmware")
     which.add_argument("--institute", action="append", default=[], help="an institute as named on the dashboard (repeatable)")
     which.add_argument("--ip", action="append", default=[], help="one switch (repeatable)")
+    which.add_argument("--check-pilot", action="store_true", help="15 minutes after a pilot: check the pilot switches again "
+                                                                  "(read-only) and record the types that passed")
+    which.add_argument("--mark-tested", metavar="TYPE", default=None, help='record a type piloted by hand, e.g. "CBS350 3.5"')
     nt.add_argument("--samples", action="store_true", help="also save the output of the fixed show commands, without secrets")
+    nt.add_argument("--apply", action="store_true", help="CHANGE the switches: password aging off, NTP set (asks first)")
+    nt.add_argument("--by", default="", help="who runs --apply or --mark-tested (for the records)")
     f = sub.add_parser("refresh", help="re-read one switch from the last full run and rebuild the snapshot")
     f.add_argument("--ip", required=True)
     f.add_argument("--by", default="")
@@ -84,6 +93,8 @@ def main(argv=None):
     m.add_argument("--host", required=True, help="DNS name users open, e.g. netmon.somaiya.edu")
     m.add_argument("--ip", action="append", default=[], help="also valid for this IP address (repeatable)")
     args = ap.parse_args(argv)
+    if args.cmd == "ntp-set":
+        _ntp_set_options(nt, args)
 
     try:
         cfg = config_mod.load(args.config)
@@ -127,7 +138,13 @@ def main(argv=None):
         return apsaver.run(cfg)
     if args.cmd == "ntp-set":
         from . import ntpset
-        return ntpset.run(cfg, every=args.all, institutes=args.institute, ips=args.ip, pilot=args.pilot, samples=args.samples)
+        if args.mark_tested is not None:
+            return ntpset.mark_tested(cfg, args.mark_tested, args.by)
+        if args.check_pilot:
+            return ntpset.check_pilot(cfg)
+        change = {"apply": True, "by": args.by} if args.apply else {}
+        return ntpset.run(cfg, every=args.all, institutes=args.institute, ips=args.ip, pilot=args.pilot, samples=args.samples,
+                          **change)
     if args.cmd == "cctv-recording":
         return _cctv_recording(cfg)
     if args.cmd == "cctv-mail-test":
@@ -238,11 +255,22 @@ def main(argv=None):
         if ntp["servers"]:
             waiting = len(ntp["wait_institutes"])
             print(f"  NTP tool: {len(ntp['servers'])} server{'s' * (len(ntp['servers']) != 1)}, "
-                  f"{waiting} institute{'s' * (waiting != 1)} waiting (read-only check)")
+                  f"{waiting} institute{'s' * (waiting != 1)} waiting" + (", changes ON" if ntp["enabled"] else " (read-only check)"))
         else:
             print("  NTP tool: not set up")
         return 1 if missing else 0
 
+
+
+def _ntp_set_options(parser, args):
+    """The combinations argparse cannot express. parser.error() exits with code 2."""
+    other = args.check_pilot or args.mark_tested is not None
+    if args.apply and other:
+        parser.error("--apply goes with --ip, --institute, --all or --pilot")
+    if args.samples and (args.apply or other):
+        parser.error("--samples belongs to the read-only check")
+    if (args.apply or args.mark_tested is not None) and not args.by.strip():
+        parser.error("--apply and --mark-tested need --by NAME: who runs it")
 
 def _cctv_mail_test(cfg, to):
     from datetime import datetime, timezone

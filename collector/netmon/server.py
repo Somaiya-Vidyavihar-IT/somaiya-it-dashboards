@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config as config_mod, creds, known
 from .identity import KEY_RE
-from .store import Store
+from .store import NTP_BUSY, Store
 from .terminal import Manager, Refused
 
 log = logging.getLogger("netmon.server")
@@ -365,6 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.server.store.running():
             return self._error(409, "A collector run is already in progress.")
+        if self.server.store.running("ntp.lock"):
+            return self._error(409, NTP_BUSY)
         self.server.start_run(email)
         self.server.store.audit(f"run-request by={email} from={self.client_address[0]}")
         self._send(202, {"started": True})
@@ -381,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
         store = self.server.store
         if store.running():
             return self._error(409, "A full discovery run is in progress; it reads every switch, including this one.")
+        if store.running("ntp.lock"):
+            return self._error(409, NTP_BUSY)
         if not os.path.exists(store.path("state", "last-run.json")):
             return self._error(409, "Switch refresh needs one full discovery run with the updated collector first. "
                                     "Use Run discovery now.")
