@@ -111,12 +111,25 @@ def _result(ntp, servers=(), detail=""):
     return {"ntp": ntp, "servers": [{"host": h[:80], "status": s[:40]} for h, s in servers], "detail": detail}
 
 
+# Older layout (SG300 1.2): "  10.9.0.25      up     18:30:41.0 IST Jan  ...", only inside the "Unicast servers" part.
+SX_TABLE_ROW_RE = re.compile(r"^\s{1,6}([0-9A-Za-z][\w.:\-]*[\w.\-])\s+(up|down|unknown)\b", re.I)
+SX_TABLE_START_RE = re.compile(r"^\s*Unicast servers\s*:", re.I)
+SX_TABLE_END_RE = re.compile(r"^\s*(?:Anycast|Broadcast)\b", re.I)
+
+
 def _sx_servers(text):
-    servers = []
+    servers, in_table = [], False
     for line in (text or "").splitlines():
+        if SX_TABLE_START_RE.match(line):
+            in_table = True
+        elif SX_TABLE_END_RE.match(line):
+            in_table = False
         m = SX_SERVER_RE.match(line)
+        table_row = SX_TABLE_ROW_RE.match(line) if in_table and not m else None
         if m:
             servers.append([m.group(1), ""])
+        elif table_row:
+            servers.append([table_row.group(1), table_row.group(2)])
         elif servers and not servers[-1][1]:
             st = re.match(r"\s*Status\s*:\s*(\S.*)", line, re.I)
             if st:

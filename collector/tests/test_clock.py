@@ -91,6 +91,20 @@ class Ntp(unittest.TestCase):
         self.check(clock.sntp_sx(SX_STATUS_NONE, SX_CONFIG % ""), "not-configured", [])
         self.check(clock.sntp_sx(SX_STATUS_NONE, SX_CONFIG % "Server: 10.0.0.9\n   Polling: disabled\n"), "not-synced", ["10.0.0.9"])
 
+    def test_sx_table_layout_lists_both_servers(self):
+        status = ("\nClock is synchronized, stratum 2, reference is 10.9.0.26, unicast\nReference time is ed785f9.988e258e 18:30:41.0 IST Jan 6 2026\n"
+                  "\nUnicast servers:\n\n    Server       Status      Last Response     Offset   Delay   \n"
+                  "                                               [mSec]   [mSec]  \n--------------- --------- ------------------- --------- ------- \n"
+                  "  10.9.0.25      up     18:30:41.0 IST Jan  418735441    0    \n                          6 2026              553               \n"
+                  "  10.9.0.26      down   18:30:41.0 IST Jan  418735441    0    \n                          6 2026              548               \n"
+                  "\n\nAnycast server:\n\n    Server       Status        Last Response       Offset   Delay   \n"
+                  "--------------- --------- ----------------------- --------- ------- \n  10.9.0.77      up     18:30:41.0 IST Jan  1 2026\n"
+                  "\n\nBroadcast:\n\n  IP address         Last Response      \n--------------- ----------------------- \n")
+        got = clock.sntp_sx(status, None)
+        self.check(got, "synced", ["10.9.0.25", "10.9.0.26"])
+        self.assertEqual([s["status"] for s in got["servers"]], ["up", "down"])
+        self.assertEqual(clock.wants_config(status), False)
+
     def test_sx_refused_or_unclear_is_never_not_configured(self):
         for status, conf in ((None, None), (SX_STATUS_NONE, None), (None, SX_CONFIG % ""), ("something new", "something new"),
                              ("", ""), (SX_STATUS_NONE, "something new")):
