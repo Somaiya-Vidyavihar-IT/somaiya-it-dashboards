@@ -437,7 +437,10 @@ class TerminalSession(TerminalApi):
                 session = self.manager.get(sid, "net@somaiya.edu")
                 output.close()  # the connection closes with it ("Connection: close")
                 if busy:
-                    shell.switch.sendall(b"x" * 300_000)
+                    try:
+                        shell.switch.sendall(b"x" * 300_000)
+                    except OSError:  # the session may already have ended and closed the switch side (seen on Linux)
+                        pass
                 self.assertTrue(session.freed.wait(5))
                 self.assertIn("reason=browser-gone", self.audit("terminal-close")[-1])
         self.assertTrue(fake.eventually(lambda: not fake.session_threads()))
