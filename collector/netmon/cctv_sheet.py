@@ -11,7 +11,8 @@
   an "IP" cell; the columns used are Location, "Device Type" or "Particulars", IP, and when present Model,
   Serial No., Warranty, Date of Expiry and Status. Rows typed NVR are NVRs; camera/CCTV rows are cameras;
   HDD rows are skipped; anything else, bad IPs and duplicates are reported as sheet problems.
-- Up/down: ICMP echo (or a TCP connect to cctv.tcp_ports) from the collector, cctv.check_tries attempts.
+- Up/down: ICMP echo (or a TCP connect to cctv.tcp_ports) from the collector. Every device gets cctv.check_tries
+  attempts (default 5, all sent) and is up when at least cctv.check_up_percent of them answer (default 80: 4 of 5).
   "Down since" is the collector's own history in state/cctv-reach.json: "observed" when a device that answered
   in an earlier round stops answering, "first-seen" when it was already down the first time it was checked.
 """
@@ -320,18 +321,26 @@ def tcp(ip, ports, timeout_ms):
     return None
 
 
+def replies_needed(cc):
+    """Replies out of cc.check_tries that make a device up: at least cc.check_up_percent of them (80 % of 5 = 4)."""
+    tries, pct = cc["check_tries"], cc.get("check_up_percent", 80)
+    return max(1, -(-tries * pct // 100))
+
+
 def check_all(ips, cc, probe=None, progress=None):
-    """{ip: rtt ms or None}; each device gets cc.check_tries attempts. progress(done, total) runs in this thread."""
+    """{ip: {"up", "rttMs", "replies", "tries"}}. Every device gets all cc.check_tries attempts, one after another;
+    it is up when at least cc.check_up_percent of them answer. rttMs = average of the replies, None when down.
+    progress(done, total) runs in this thread."""
     if probe is None:
         probe = (lambda ip: ping(ip, cc["check_timeout_ms"])) if cc["check"] == "ping" \
             else (lambda ip: tcp(ip, cc["tcp_ports"], cc["check_timeout_ms"]))
+    tries, need = cc["check_tries"], replies_needed(cc)
 
     def one(ip):
-        for _ in range(cc["check_tries"]):
-            rtt = probe(ip)
-            if rtt is not None:
-                return ip, rtt
-        return ip, None
+        rtts = [r for r in (probe(ip) for _ in range(tries)) if r is not None]
+        up = len(rtts) >= need
+        return ip, {"up": up, "rttMs": round(sum(rtts) / len(rtts)) if up else None, "replies": len(rtts),
+                    "tries": tries}
     progress = progress or (lambda done, total: None)
     out = {}
     with ThreadPoolExecutor(max_workers=cc["check_workers"]) as pool:
@@ -453,10 +462,12 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
     seen, down = set(reach.get("seen", [])), dict(reach.get("down", {}))
     limit = cc["escalate_hours"]
     for d in devices:
-        rtt = results.get(d["ip"])
-        d["rttMs"] = rtt
-        d["status"] = "up" if rtt is not None else "down"
-        d["statusText"] = f"{cc['check']} reply in {rtt} ms" if rtt is not None else f"no {cc['check']} reply"
+        res = results.get(d["ip"]) or {"up": False, "rttMs": None, "replies": 0, "tries": cc["check_tries"]}
+        rtt = res["rttMs"] if res["up"] else None
+        d.update(rttMs=rtt, pingReplies=res["replies"], pingTries=res["tries"], status="up" if res["up"] else "down")
+        got = f"{res['replies']}/{res['tries']} {cc['check']} replies"
+        d["statusText"] = f"{got}, average {rtt} ms" if res["up"] else \
+            f"{got} (needs {replies_needed(cc)})" if res["replies"] else f"no {cc['check']} reply ({got})"
         if rtt is not None:
             down.pop(d["ip"], None)
         elif d["ip"] not in down:
@@ -481,5 +492,6 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             "devices": devices, "sheetProblems": problems, "sheetRowsSkipped": skipped, "sheetReadAt": read_at,
             "sheetError": read_error, "emailConfig": email_cfg, "notInSolarWinds": [], "notInSolarWindsAt": None, "notInSolarWindsError": None,
             "rules": {"source": "sheet", "sheetTabs": tabs, "tabsFrom": sheet["tabsFrom"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],
-                      "checkTries": cc["check_tries"], "escalateHours": limit, "pollMinutes": cc["poll_minutes"],
+                      "checkTries": cc["check_tries"], "checkUpPercent": cc.get("check_up_percent", 80),
+                      "checkRepliesNeeded": replies_needed(cc), "escalateHours": limit, "pollMinutes": cc["poll_minutes"],
                       "sheetMinutes": cc["sheet_minutes"], "ipamRanges": []}}

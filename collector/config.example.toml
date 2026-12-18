@@ -83,7 +83,8 @@ sheet_minutes = 15                        # re-read the sheet at most this often
 check = "ping"                            # "ping" (ICMP echo) or "tcp" (connect to tcp_ports)
 tcp_ports = [80, 554]                     # used when check = "tcp"
 check_timeout_ms = 1000
-check_tries = 2                           # down only after this many failed attempts in one round
+check_tries = 5                           # pings (or TCP tries) sent to every device in each round, all of them
+check_up_percent = 80                     # up when at least this % of them answer (4 of 5), else down
 check_workers = 64
 # Emails (sheet mode). One switch per entity (its Emails column: Off / Test / On; blank = Test) and the
 # recipients (Institute Name | Emails | IT SPOC | CC | Escalation, one address per cell) are in this tab of the same sheet.

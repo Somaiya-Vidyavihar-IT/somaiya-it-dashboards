@@ -239,7 +239,8 @@ def validate_cctv(raw):
     cc.setdefault("check", "ping")            # sheet mode: "ping" (ICMP echo) or "tcp" (connect to tcp_ports)
     cc.setdefault("tcp_ports", [80, 554])     # web UI and RTSP on Dahua/Hikvision cameras and NVRs
     cc.setdefault("check_timeout_ms", 1000)
-    cc.setdefault("check_tries", 2)           # down only after this many failed attempts in one round
+    cc.setdefault("check_tries", 5)           # pings (or TCP tries) sent to every device in each round, all of them
+    cc.setdefault("check_up_percent", 80)     # up when at least this % of them answer, else down (Amey, 2026-12-18)
     cc.setdefault("check_workers", 64)
     # Emails (sheet mode). Each entity's Off / Test / On switch (its Emails column) and the recipients are in the
     # sheet's email_config_tab.
@@ -314,7 +315,8 @@ def validate_cctv(raw):
         ports = cc["tcp_ports"]
         if not isinstance(ports, list) or not ports or not all(isinstance(p, int) and 0 < p < 65536 for p in ports):
             raise ConfigError("cctv.tcp_ports must be a list of port numbers, e.g. [80, 554]")
-        for key, low, high in (("sheet_minutes", 1, 1440), ("check_timeout_ms", 100, 10000), ("check_tries", 1, 5),
+        for key, low, high in (("sheet_minutes", 1, 1440), ("check_timeout_ms", 100, 10000), ("check_tries", 1, 10),
+                               ("check_up_percent", 1, 100),
                                ("check_workers", 1, 256), ("smtp_port", 1, 65535), ("nvr_down_checks", 1, 50),
                                ("mass_down_min", 2, 10000), ("escalate_again_days", 1, 365),
                                ("urgent_per_site_hour", 1, 100)):
