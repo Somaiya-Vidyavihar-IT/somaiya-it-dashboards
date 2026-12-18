@@ -25,7 +25,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import config as config_mod
+from . import config as config_mod, creds
 
 log = logging.getLogger("netmon.cctv")
 SWIS_PATH = "/SolarWinds/InformationService/v3/Json/Query"
@@ -342,7 +342,6 @@ def institutes(devices):
 # ---------------------------------------------------------------- runner
 
 def make_query(cfg, store):
-    from . import creds
     cc = cfg["cctv"]
     user, password = creds.get(cfg, "solarwinds")
     client = Swis(cc["solarwinds_host"], cc["solarwinds_port"], user, password, store=store,
@@ -415,7 +414,8 @@ def poll_once(cfg, store, by="", query=None, clock=None, mailer=None):
         status.update(state="ok", ok=True, lastSuccessAt=snap["generatedAt"],
                       cameras=snap["summary"]["cameras"]["total"], nvrs=snap["summary"]["nvrs"]["total"])
     except Exception as exc:  # report every failure on the page; never crash the API thread
-        msg = str(exc) if isinstance(exc, SwisError) or exc.__class__.__name__ in ("CredentialError", "SheetError") \
+        # plain text for our own errors; CredentialError also covers CredentialReadError
+        msg = str(exc) if isinstance(exc, (SwisError, creds.CredentialError)) or exc.__class__.__name__ == "SheetError" \
             else f"{exc.__class__.__name__}: {exc}"
         log.warning("CCTV poll failed: %s", msg)
         status.update(state="failed", ok=False, error=msg[:500])
