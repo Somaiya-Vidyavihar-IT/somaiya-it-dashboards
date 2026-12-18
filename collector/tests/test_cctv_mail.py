@@ -63,10 +63,10 @@ class World:
 
     def snap(self, now, rows=EMAIL_ROWS):
         out = []
-        for ip, d in self.devs.items():
+        for d in self.devs.values():
             x = dict(d)
-            if ip in self.down:
-                since, fails = self.down[ip]
+            if d["ip"] in self.down:
+                since, fails = self.down[d["ip"]]
                 x.update(status="down", downSince=since.isoformat().replace("+00:00", "Z"), downSinceExact=True,
                          downHours=round((now - since).total_seconds() / 3600, 1), failedChecks=fails)
             else:
@@ -864,3 +864,37 @@ class RecordingMail(Base):
         self.rec = None   # snapshot without the key at all
         self.round(T0 + timedelta(days=3))
         self.assertEqual(self.kinds(), [])
+
+
+class SharedCameras(Base):
+    """A camera listed in its own tab and in a shared (security) tab: both entities get its mails (Amey, 2026-12-18)."""
+
+    def test_both_entities_get_the_escalation_once(self):
+        self.world.devs["198.51.100.2@Lab"] = dict(dev("198.51.100.2", tab="Lab"), key="198.51.100.2@Lab")
+        self.round(T0)
+        t = T0 + timedelta(minutes=5)
+        self.world.set_down("198.51.100.2", t)
+        self.round(t)
+        self.round(t + timedelta(hours=49))
+        esc = sorted(m["Subject"] for m in self.sent if m["X-Netmon-Kind"] == "escalation-48h")
+        self.assertEqual(len(esc), 2)
+        self.assertTrue(esc[0].startswith("[CCTV] Hall escalation") and esc[1].startswith("[CCTV] Lab escalation"), esc)
+        st = self.store.read(*cctv_mail.STATE_FILE)
+        self.assertTrue(st["devices"]["198.51.100.2"]["down"] and st["devices"]["198.51.100.2@Lab"]["down"])
+        self.round(t + timedelta(hours=50))
+        self.assertEqual(sum(m["X-Netmon-Kind"] == "escalation-48h" for m in self.sent), 2, "once per entity")
+
+    def test_old_state_keyed_by_ip_carries_over(self):
+        self.round(T0)
+        t = T0 + timedelta(minutes=5)
+        self.world.set_down("198.51.100.2", t)
+        self.round(t)
+        # Next release: the same camera is now also listed in Lab. Hall's copy keeps its state (no repeat mails);
+        # Lab's copy starts its own state at first sight (no "down" news for it) and still gets the escalation.
+        self.world.devs["198.51.100.2@Lab"] = dict(dev("198.51.100.2", tab="Lab"), key="198.51.100.2@Lab")
+        self.round(t + timedelta(minutes=5))
+        st = self.store.read(*cctv_mail.STATE_FILE)
+        self.assertEqual(st["devices"]["198.51.100.2"]["since"], st["devices"]["198.51.100.2@Lab"]["since"])
+        self.round(t + timedelta(hours=49))
+        esc = [m["Subject"] for m in self.sent if m["X-Netmon-Kind"] == "escalation-48h"]
+        self.assertEqual(len(esc), 2, esc)

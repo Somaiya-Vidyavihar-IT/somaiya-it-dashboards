@@ -350,11 +350,57 @@ class Collect(unittest.TestCase):
         self.assertEqual(titles, ["VTI", "Email Config"])
         self.assertIn("fields=sheets.properties.title", seen[0].full_url)
 
+    def test_five_pings_up_at_80_percent(self):
+        """Amey, 2026-12-18: 5 pings in a row, all sent; at least 80 % answered (4 of 5) = up, fewer = down."""
+        self.assertEqual((self.cfg["cctv"]["check_tries"], self.cfg["cctv"]["check_up_percent"]), (5, 80))
+        self.assertEqual(cctv_sheet.replies_needed(self.cfg["cctv"]), 4)
+        answers = {"192.0.2.1": [2, 4, 3, 5, 6], "192.0.2.2": [2, None, 4, 3, 3], "192.0.2.3": [None, 2, None, 4, 6],
+                   "192.0.2.4": [None] * 5}
+        calls = []
+
+        def probe(ip):
+            calls.append(ip)
+            return answers[ip][calls.count(ip) - 1]
+        res = cctv_sheet.check_all(sorted(answers), self.cfg["cctv"], probe=probe)
+        self.assertEqual(res, {"192.0.2.1": {"up": True, "rttMs": 4, "replies": 5, "tries": 5},
+                               "192.0.2.2": {"up": True, "rttMs": 3, "replies": 4, "tries": 5},
+                               "192.0.2.3": {"up": False, "rttMs": None, "replies": 3, "tries": 5},
+                               "192.0.2.4": {"up": False, "rttMs": None, "replies": 0, "tries": 5}})
+        self.assertEqual(len(calls), 20, "all 5 pings go to every device, also after the first reply")
+
+    def test_replies_needed_rounds_up(self):
+        need = lambda tries, pct: cctv_sheet.replies_needed({"check_tries": tries, "check_up_percent": pct})
+        self.assertEqual((need(5, 80), need(5, 81), need(2, 50), need(3, 80), need(5, 1), need(5, 100)),
+                         (4, 5, 1, 3, 1, 5))
+
+    def test_partial_replies_in_the_snapshot(self):
+        """3 of 5 replies is down; the device carries the replies for the page."""
+        def probe(ip):
+            self.n = getattr(self, "n", {})
+            self.n[ip] = self.n.get(ip, 0) + 1
+            return None if ip == "192.0.2.12" and self.n[ip] in (2, 4) else 3
+        snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW, reader=self.reader, probe=probe,
+                                        email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
+        d = {x["ip"]: x for x in snap["devices"]}
+        self.assertEqual({k: d["192.0.2.12"][k] for k in ("status", "rttMs", "pingReplies", "pingTries", "statusText")},
+                         {"status": "down", "rttMs": None, "pingReplies": 3, "pingTries": 5,
+                          "statusText": "3/5 ping replies (needs 4)"})
+        self.assertEqual((d["192.0.2.11"]["status"], d["192.0.2.11"]["statusText"]), ("up", "5/5 ping replies, average 3 ms"))
+        self.assertEqual((snap["rules"]["checkTries"], snap["rules"]["checkUpPercent"], snap["rules"]["checkRepliesNeeded"]),
+                         (5, 80, 4))
+
+    def test_config_checks_the_percent(self):
+        self.assertEqual(make_cfg(self.tmp.name, check_up_percent=60, check_tries=10)["cctv"]["check_up_percent"], 60)
+        for bad in ({"check_up_percent": 0}, {"check_up_percent": 101}, {"check_up_percent": "80"},
+                    {"check_tries": 0}, {"check_tries": 11}):
+            with self.assertRaises(config.ConfigError, msg=bad):
+                make_cfg(self.tmp.name, **bad)
+
     def test_tries_and_poll_dispatch(self):
         calls = []
         cc = dict(self.cfg["cctv"], check_tries=3)
         res = cctv_sheet.check_all(["192.0.2.1"], cc, probe=lambda ip: calls.append(ip))
-        self.assertEqual((res, len(calls)), ({"192.0.2.1": None}, 3))
+        self.assertEqual((res, len(calls)), ({"192.0.2.1": {"up": False, "rttMs": None, "replies": 0, "tries": 3}}, 3))
         orig = cctv_sheet.collect_sheet
         cctv_sheet.collect_sheet = lambda cfg, store, now=None, **kw: orig(cfg, store, now=now, reader=self.reader, probe=self.probe,
                                                            email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
@@ -545,3 +591,83 @@ class PollMergesRecording(unittest.TestCase):
         rec = self.store.read("cctv.json")["recording"]
         self.assertEqual((rec["enabled"], rec["stale"]), (True, True))
         self.assertIn("KeyError", rec["problems"][0]["issue"])
+
+
+SECURITY = [["Location", "Device Type", "IP"],
+            ["Security - Lab gate", "CCTV Camera", "192.0.2.11"],
+            ["Security - Hall gate", "CCTV Camera", "198.51.100.2"],
+            ["Security - Hall gate again", "CCTV Camera", "198.51.100.2"]]
+
+
+class SharedTabs(unittest.TestCase):
+    """A camera listed in its own tab and in a shared (security) tab is kept under both (Amey, 2026-12-18)."""
+
+    def test_both_listings_are_kept_and_other_repeats_stay_problems(self):
+        devices, problems, _ = cctv_sheet.parse({"Lab": SIMPLE, "Hall": WIDE, "Security": SECURITY}, ["Security"])
+        both = [(d["tab"], d["key"], d["sharedWith"]) for d in devices if d["ip"] == "192.0.2.11"]
+        self.assertEqual(both, [("Lab", "192.0.2.11", ["Security"]), ("Security", "192.0.2.11@Security", ["Lab"])])
+        gate = [(d["tab"], d["key"]) for d in devices if d["ip"] == "198.51.100.2"]
+        self.assertEqual(gate, [("Hall", "198.51.100.2"), ("Security", "198.51.100.2@Security")])
+        self.assertEqual([d["sharedWith"] for d in devices if d["ip"] == "192.0.2.12"], [[]])
+        issues = {(p["tab"], p["row"]): p["issue"] for p in problems if "duplicate" in p["issue"]}
+        self.assertEqual(issues, {("Hall", 7): "duplicate IP (also Lab row 3)",
+                                  ("Security", 4): "duplicate IP (also Hall row 4)"},
+                         "two entity tabs, or twice in the shared tab, are still sheet problems")
+
+    def test_without_shared_tabs_every_repeat_is_a_problem(self):
+        devices, problems, _ = cctv_sheet.parse({"Lab": SIMPLE, "Security": SECURITY})
+        self.assertEqual([d["tab"] for d in devices if d["ip"] == "192.0.2.11"], ["Lab"])
+        self.assertEqual(sorted((p["tab"], p["row"]) for p in problems if "duplicate" in p["issue"]),
+                         [("Security", 2), ("Security", 4)])
+
+    def test_shared_tab_first_in_order(self):
+        devices, _, _ = cctv_sheet.parse({"Security": SECURITY[:2], "Lab": SIMPLE}, ["Security"])
+        self.assertEqual([(d["tab"], d["key"]) for d in devices if d["ip"] == "192.0.2.11"],
+                         [("Security", "192.0.2.11"), ("Lab", "192.0.2.11@Lab")])
+
+    def test_config_checks_the_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(make_cfg(tmp, shared_tabs=[" Security "])["cctv"]["shared_tabs"], ["Security"])
+            self.assertEqual(make_cfg(tmp)["cctv"]["shared_tabs"], [])
+            with self.assertRaisesRegex(config.ConfigError, "shared_tabs"):
+                make_cfg(tmp, shared_tabs="Security")
+
+
+class SharedCollect(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = make_cfg(self.tmp.name, sheet_tabs=["Lab", "Hall", "Security"], shared_tabs=["Security"])
+        self.store = Store(self.tmp.name)
+        self.reads = 0
+        self.down = {"192.0.2.12", "198.51.100.2"}
+        self.pinged = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def reader(self, tabs):
+        self.reads += 1
+        return {t: {"Lab": SIMPLE, "Hall": WIDE, "Security": SECURITY}[t] for t in tabs}
+
+    def probe(self, ip):
+        self.pinged.append(ip)
+        return None if ip in self.down else 3
+
+    def collect(self, now):
+        return cctv_sheet.collect_sheet(self.cfg, self.store, now=now, reader=self.reader, probe=self.probe,
+                                        email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS + ["Security"])
+
+    def test_pinged_once_counted_once_shown_twice(self):
+        snap = self.collect(NOW)
+        self.assertEqual(self.pinged.count("198.51.100.2"), self.cfg["cctv"]["check_tries"], "one device, one set of pings")
+        gate = [d for d in snap["devices"] if d["ip"] == "198.51.100.2"]
+        self.assertEqual(sorted(d["tab"] for d in gate), ["Hall", "Security"])
+        self.assertEqual({d["status"] for d in gate}, {"down"})
+        self.assertEqual((snap["summary"]["cameras"]["total"], snap["summary"]["cameras"]["down"]), (4, 2),
+                         "campus totals count the shared camera once")
+        self.assertEqual(snap["summary"]["sharedCameras"], 2)
+        self.assertEqual({i["name"]: i["cameras"] for i in snap["institutes"]}, {"Lab": 3, "Hall": 1, "Security": 2})
+        self.assertEqual(snap["rules"]["sharedTabs"], ["Security"])
+        self.collect(NOW + timedelta(minutes=5))
+        self.assertEqual(self.store.read(*cctv_sheet.REACH_FILE)["down"]["198.51.100.2"]["fails"], 2,
+                         "the down history counts each round once, not once per listing")

@@ -428,6 +428,11 @@ class Mailer:
 
 # ---------------------------------------------------------------- the rules
 
+def _key(d):
+    """Mail state key: the IP, or IP@tab for a camera's second listing in a shared tab (both tabs get its mails)."""
+    return d.get("key") or d["ip"]
+
+
 def process(cfg, store, snap, now=None, send=None):
     """Run the email rules for this round, queue and send messages. Returns the status for the page."""
     cc = cfg["cctv"]
@@ -454,7 +459,7 @@ def process(cfg, store, snap, now=None, send=None):
     again_hours = cc["escalate_again_days"] * 24
     for d in devs:
         down = d["status"] == "down"
-        prev = st["devices"].get(d["ip"])
+        prev = st["devices"].get(_key(d))
         if prev is None:
             # First sight (first run, or a newly added tab): an existing outage is not news.
             hours = d.get("downHours") or 0
@@ -484,8 +489,8 @@ def process(cfg, store, snap, now=None, send=None):
             if hours >= again_hours and "7d" not in prev["esc"]:
                 esc["escalation-7d"][d["tab"]].append(d)
                 prev["esc"].append("7d")
-        st["devices"][d["ip"]] = prev
-    current = {d["ip"] for d in devs}
+        st["devices"][_key(d)] = prev
+    current = {_key(d) for d in devs}
     st["devices"] = {k: v for k, v in st["devices"].items() if k in current}
 
     for d in nvr_down:
@@ -495,7 +500,7 @@ def process(cfg, store, snap, now=None, send=None):
                       f"Cameras recording to it are probably not being recorded ({len(cams)} listed under it in the sheet). "
                       "Please check its power, network cable and switch port."),
                 ("table", None, [(d, "DOWN", _since(d, ""))], "Down Since")]):
-            st["devices"][d["ip"]]["alerted"] = True  # the team (Test) or the entity (On) was told: "back up" follows
+            st["devices"][_key(d)]["alerted"] = True  # the team (Test) or the entity (On) was told: "back up" follows
     for d, hours in nvr_up:
         m.add(d["tab"], "nvr-up", f"[CCTV] {d['tab']}: NVR back up after {duration(hours)} - {d['name']}", [
             ("p", f"The following NVR at {d['tab']} answers again, after {duration(hours)} down. No action is needed."),
@@ -584,7 +589,7 @@ def _recording_escalation(cc, st, m, devs, snap):
     if not _recording_active(snap):
         return
     state = st.setdefault("recording", {})
-    current = {d["ip"] for d in devs}
+    current = {_key(d) for d in devs}
     for ip in [k for k in state if k not in current]:
         del state[ip]
     limit = cc["recording_escalate_days"]
@@ -595,10 +600,10 @@ def _recording_escalation(cc, st, m, devs, snap):
             continue
         verdict = r.get("verdict")
         if verdict in ("ok", "gaps", "motion"):
-            state.pop(d["ip"], None)
-        elif verdict == "not-recording" and (r.get("faultDays") or 0) >= limit and not state.get(d["ip"], {}).get("esc"):
+            state.pop(_key(d), None)
+        elif verdict == "not-recording" and (r.get("faultDays") or 0) >= limit and not state.get(_key(d), {}).get("esc"):
             new[d["tab"]].append(d)
-            state[d["ip"]] = {"esc": True}
+            state[_key(d)] = {"esc": True}
     for site, ds in sorted(new.items()):
         ds.sort(key=lambda d: -(d["recording"].get("faultDays") or 0))
         m.add(site, "escalation-recording", f"[CCTV] {site} escalation: {len(ds)} camera(s) not recording for {limit}+ days", [
