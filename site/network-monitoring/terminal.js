@@ -9,6 +9,7 @@
 const PATH='/api/v1/terminal/';
 const PIECE=150;               // most characters of typing in one request (a body stays under 1,024 bytes)
 const RETRIES=3;               // a failed typing request is sent again up to 3 times, with the same seq
+const BUSY_MS=60000;           // "not taking input right now" (retry) is sent again for up to 60 seconds
 const ALIVE_MS=20000;          // sign of life; the server closes after 150 s without one (hidden tabs slow timers)
 const CHECK_MS=5000;           // how often the sign-in warning is worked out
 const SIGN_IN_WARN_MS=5*60000; // the sign-in warning comes 5 minutes before the Google sign-in ends
@@ -17,7 +18,11 @@ const CLOSE_WAIT_MS=10000;     // after close(), how long the output may run on 
 const UNREACHABLE='The campus network API is unreachable. It is available only on the campus network or VPN.';
 const LOST='The connection to the campus server was lost.';
 const NOT_SENT='What you typed could not be sent to the switch. Reconnect to carry on.';
-const screens=new WeakMap();   // screen element -> how to remove the terminal last drawn in it
+const WAIT='Wait until connected.';
+const NO_COPY='The browser did not allow copying. The text is still selected.';
+const NO_READ='The browser did not allow reading the clipboard. Paste with Ctrl+V; right-click now opens the browser menu.';
+const ID_FORM=/^[0-9a-f]{32}$/;   // the only session ids that go into a URL
+const screens=new WeakMap();   // screen element -> how to end and remove the session last drawn in it
 
 // How much of `text` goes in the next request: at most PIECE UTF-16 units, without cutting a character in two.
 function pieceLength(text){
@@ -32,7 +37,7 @@ function open(options){
  const base=String(options.base||'').replace(/\/+$/,'')+PATH;
  const screen=options.screen,libs=options.libs||{};
  const Fit=libs.FitAddon&&libs.FitAddon.FitAddon||libs.FitAddon;
- const previous=screens.get(screen);if(previous)previous();
+ const previous=screens.get(screen);if(previous)previous();  // its session is closed first: one session per screen
 
  const term=new libs.Terminal({
   scrollback:5000,
@@ -44,16 +49,19 @@ function open(options){
  term.parser.registerOscHandler(52,()=>true);      // the switch may not read or set the clipboard (OSC 52)
  term.open(screen);fit.fit();
 
- let state={phase:'',user:'',ip:String(options.ip||''),message:'',warning:''};
- let id='',lastToken='',ended=false,serverEnded=false,closeSent=false,idleWarned=false;
+ let state={phase:'',user:'',ip:String(options.ip||''),message:'',warning:'',notice:''};
+ let id='',lastToken='',ended=false,serverEnded=false,closeSent=false,idleWarned=false,waitNoted=false,menuOff=false;
  let waiting='',seq=0,sending=null;                // typing not sent yet; the typing request on its way
  let sentSize={cols:term.cols,rows:term.rows},size=sentSize,sizing=false;
  const output=new AbortController(),timers=[];
 
- function signInSoon(){return (Number(options.expiresAt&&options.expiresAt())||0)-Date.now()<=SIGN_IN_WARN_MS}
+ // An expiry that is not known (missing, 0) gives no warning.
+ function signInSoon(){const at=Number(options.expiresAt&&options.expiresAt());return !!at&&at-Date.now()<=SIGN_IN_WARN_MS}
  // The idle warning comes first: it closes the session sooner than the sign-in does.
  function update(change){
   const next=Object.assign({},state,change);
+  if(next.phase!==state.phase&&!('notice' in change))next.notice='';  // a note belongs to one phase
+  if(next.phase==='ended')next.notice='';
   next.warning=next.phase==='ended'?'':idleWarned&&next.phase==='open'?'idle':signInSoon()?'sign-in':'';
   if(Object.keys(next).every(k=>next[k]===state[k]))return;
   state=next;if(options.onState)options.onState(Object.assign({},state));
@@ -90,13 +98,25 @@ function open(options){
   const job=sending;let r=null;
   try{r=await post('input',{seq:job.seq,data:job.data})}catch(e){}
   if(ended)return;
-  if(r&&r.ok){sending=null;if(idleWarned){idleWarned=false;update({})}pump();return}
+  if(r&&r.ok){sending=null;idleWarned=false;update({notice:''});pump();return}
   // Only a network error, a server error or "not taking input right now" (retry) may be sent again.
-  if(r&&r.status<500&&!(r.status===409&&r.data.retry===true)){finish(errorText(r));return}
+  if(r&&r.status===409&&r.data.retry===true){
+   job.busySince=job.busySince||Date.now();
+   if(Date.now()-job.busySince>=BUSY_MS){finish(NOT_SENT);return}
+   setTimeout(sendTyping,1000);return;
+  }
+  if(r&&r.status<500){finish(errorText(r));return}
   if(++job.fails>RETRIES){finish(NOT_SENT);return}
   setTimeout(sendTyping,1000*job.fails);
  }
- term.onData(data=>{if(ended)return;waiting+=data;pump()});
+ // Before the switch is open, keys and pastes are dropped: nothing is typed blind into a login.
+ function notOpen(){
+  if(ended)return true;
+  if(state.phase==='open')return false;
+  if(!waitNoted){waitNoted=true;update({notice:WAIT})}
+  return true;
+ }
+ term.onData(data=>{if(notOpen())return;waiting+=data;pump()});
 
  // ---- copy and paste ----
  term.attachCustomKeyEventHandler(ev=>{
@@ -105,28 +125,34 @@ function open(options){
   if(key==='v')return false;                       // the browser pastes; the paste listener below takes it
   if(key==='c'&&term.hasSelection()){              // Ctrl+C copies a selection, and otherwise goes to the switch
    const clip=clipboard();
-   if(ev.type==='keydown'&&clip&&clip.writeText){ev.preventDefault();clip.writeText(term.getSelection()).catch(()=>{});term.clearSelection()}
+   if(ev.type==='keydown'&&clip&&clip.writeText){ev.preventDefault();clip.writeText(term.getSelection()).then(()=>term.clearSelection(),()=>{if(!ended)update({notice:NO_COPY})})}
    return false;                                   // without the clipboard API the browser copies the selection
   }
   return true;
  });
  function paste(text){
-  text=String(text||'');if(ended||!text)return;
+  text=String(text||'');if(!text||notOpen())return;
   const lines=text.replace(/(\r\n|\r|\n)$/,'').split(/\r\n|\r|\n/);
   if(lines.length<2){term.paste(text);return}
-  Promise.resolve(options.confirmPaste?options.confirmPaste(lines):false).then(yes=>{if(yes&&!ended)term.paste(text)},()=>{});
+  Promise.resolve(options.confirmPaste?options.confirmPaste(lines):false).then(yes=>{if(yes&&!notOpen())term.paste(text)},()=>{});
  }
  const onPaste=ev=>{ev.preventDefault();ev.stopPropagation();paste(ev.clipboardData?ev.clipboardData.getData('text/plain'):'')};
- const onMenu=ev=>{const clip=clipboard();if(!clip||!clip.readText)return;ev.preventDefault();clip.readText().then(paste,()=>{})};
+ // Right-click pastes; after the first refused read the browser's own menu comes back.
+ const onMenu=ev=>{
+  const clip=clipboard();if(menuOff||!clip||!clip.readText)return;
+  ev.preventDefault();
+  clip.readText().then(paste,()=>{if(menuOff)return;menuOff=true;if(!ended)update({notice:NO_READ})});
+ };
  screen.addEventListener('paste',onPaste,true);screen.addEventListener('contextmenu',onMenu,true);
- screens.set(screen,()=>{screen.removeEventListener('paste',onPaste,true);screen.removeEventListener('contextmenu',onMenu,true);term.dispose()});
+ screens.set(screen,()=>{finish('Disconnected.');screen.removeEventListener('paste',onPaste,true);screen.removeEventListener('contextmenu',onMenu,true);term.dispose()});
 
  // ---- window size ----
  async function sendSize(){
   if(ended||!id||sizing||(size.cols===sentSize.cols&&size.rows===sentSize.rows))return;
-  sizing=true;sentSize=size;
-  try{await post('resize',size)}catch(e){}
-  sizing=false;sendSize();
+  sizing=true;const sent=size;let ok=false;
+  try{ok=(await post('resize',sent)).ok}catch(e){}
+  sizing=false;
+  if(ok){sentSize=sent;sendSize()}                 // a failed size goes again with the next sign of life
  }
  term.onResize(s=>{size={cols:s.cols,rows:s.rows};sendSize()});
 
@@ -164,13 +190,14 @@ function open(options){
  timers.push(setInterval(()=>update({}),CHECK_MS));
  async function alive(){
   if(ended||!id)return;let r;
+  sendSize();
   try{r=await post('alive')}catch(e){return}       // the server allows 150 seconds: a network error can pass
   if(!ended&&r.status>=400&&r.status<500)finish(errorText(r));
  }
  (async()=>{
   let r;
   try{r=await post('open',{ip:state.ip,cols:sentSize.cols,rows:sentSize.rows})}catch(e){finish(UNREACHABLE);return}
-  if(r.ok&&typeof r.data.id==='string'&&r.data.id)id=r.data.id;
+  if(r.ok&&typeof r.data.id==='string'&&ID_FORM.test(r.data.id))id=r.data.id;
   if(ended){sendClose();return}                    // close() came while opening
   if(!id){finish(r.ok?'The campus server did not start the terminal.':errorText(r));return}
   readOutput();

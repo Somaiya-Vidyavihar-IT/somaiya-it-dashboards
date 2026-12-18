@@ -64,7 +64,7 @@ function makeEnv(){
   return new Promise((resolve,reject)=>{call.resolve=resolve;call.reject=reject;call.answer=r=>respond(call,r);const r=env.route(call);if(r==='pending')return;if(r instanceof Error)return reject(r);call.answer(r)});
  };
  const respond=(call,r)=>{call.stream=r.stream;call.resolve({ok:r.status>=200&&r.status<300,status:r.status,json:async()=>{if(r.body===undefined)throw SyntaxError('no body');return r.body},body:r.stream?{getReader:()=>r.stream.reader}:null})};
- const ctx={window:{open(){env.opened.push([...arguments])}},navigator:{clipboard:{writeText(t){env.copied.push(t);return Promise.resolve()},readText(){return Promise.resolve(env.clip)}}},
+ const ctx={window:{open(){env.opened.push([...arguments])}},navigator:{clipboard:{writeText(t){if(env.copyFail)return Promise.reject(Error('denied'));env.copied.push(t);return Promise.resolve()},readText(){return env.readFail?Promise.reject(Error('denied')):Promise.resolve(env.clip)}}},
   Date:{now:()=>env.now},setTimeout:(fn,ms)=>add(fn,ms),clearTimeout:clear,setInterval:(fn,ms)=>add(fn,ms,Math.max(1,ms)),clearInterval:clear,
   AbortController,AbortSignal:{timeout(ms){const s=new AbortController().signal;env.timeouts.push(s);s.timeoutMs=ms;return s}},TextDecoder,Uint8Array,fetch(){throw Error('the global fetch must not be used')}};
  vm.createContext(ctx);vm.runInContext(source,ctx);
@@ -94,7 +94,7 @@ test('opens, reports each state and writes switch text only to xterm.js',async()
  const [output]=of(env,'output');assert.equal(output.url,API+'/api/v1/terminal/'+ID+'/output');assert.equal(output.auth,'Bearer token-one');
  assert.ok(!env.timeouts.includes(output.init.signal),'the output request has no 20-second limit');assert.ok(!output.init.keepalive);
  env.out.send({t:'state',state:'open',user:'user-two',ip:'10.0.0.6',note:'The password for this account has expired on this switch.'});await settle();
- assert.deepEqual({...env.state()},{phase:'open',user:'user-two',ip:'10.0.0.6',message:'The password for this account has expired on this switch.',warning:''});
+ assert.deepEqual({...env.state()},{phase:'open',user:'user-two',ip:'10.0.0.6',message:'The password for this account has expired on this switch.',warning:'',notice:''});
  assert.equal(env.session.active,true);
  env.out.send({t:'out',d:'<img src=x onerror=alert(1)>\r\nasw-test-01#'});env.out.send({t:'beat'});await settle();
  assert.deepEqual(env.term.written,['<img src=x onerror=alert(1)>\r\nasw-test-01#']);
@@ -164,12 +164,18 @@ test('a failed request is sent again with the same seq and the same text',async(
  assert.equal(of(env,'close').length,1,'the switch is freed');
 });
 
-test('typing waits until the switch is open',async()=>{
+test('typing and pasting before the switch is open are dropped, with one note',async()=>{
  const env=await start({open:false});
- env.term.type('x');await settle();assert.equal(of(env,'input').length,0);
- env.out.send({t:'state',state:'connecting',user:'user-two',ip:'10.0.0.5',note:''});await settle();assert.equal(of(env,'input').length,0);
+ assert.equal(env.states[0].notice,'');
+ env.term.type('x');await settle();assert.equal(env.state().notice,'Wait until connected.');assert.equal(env.state().phase,'connecting');
+ const count=env.states.length;
+ env.term.type('y');env.screen.dispatch('paste',{clipboardData:{getData:()=>'show ver'}});env.screen.dispatch('paste',{clipboardData:{getData:()=>'a\nb'}});
+ env.clip='show clock';env.screen.dispatch('contextmenu',{});await settle();
+ assert.equal(env.states.length,count,'the note is given once');assert.deepEqual(env.asked,[],'a paste before open does not even ask');
+ env.out.send({t:'state',state:'connecting',user:'user-two',ip:'10.0.0.5',note:''});await settle();
  env.out.send({t:'state',state:'open',user:'user-two',ip:'10.0.0.5',note:''});await settle();
- assert.deepEqual(typed(env),[{seq:1,data:'x'}]);
+ assert.equal(of(env,'input').length,0,'nothing typed blind reaches the switch');assert.equal(env.state().notice,'');
+ env.term.type('z');await settle();assert.deepEqual(typed(env),[{seq:1,data:'z'}]);
 });
 
 test('pasting two lines asks first; "no" sends nothing; one line does not ask',async()=>{
@@ -256,19 +262,84 @@ test('a refused or unreachable open shows the reason',async()=>{
  assert.equal(env.state().message,'This terminal is already shown in another window.');
 });
 
+test('a copy the browser refuses keeps the selection and says so',async()=>{
+ const env=await start();env.copyFail=true;env.term.selection='asw-test-01#show ver';
+ const r=env.term.key({key:'c',ctrlKey:true});await settle();
+ assert.equal(r.result,false);assert.equal(env.term.selection,'asw-test-01#show ver');assert.match(env.state().notice,/copy/);assert.equal(of(env,'input').length,0);
+});
+
+test('right-click opens the browser menu again after a refused clipboard read, said once',async()=>{
+ const env=await start();env.readFail=true;
+ const m1=env.screen.dispatch('contextmenu',{});await settle();assert.ok(m1.prevented);assert.match(env.state().notice,/clipboard/);
+ const count=env.states.length;
+ const m2=env.screen.dispatch('contextmenu',{});await settle();assert.equal(m2.prevented,false,'the browser menu is back');
+ env.readFail=false;env.screen.dispatch('contextmenu',{});await settle();
+ assert.equal(env.states.length,count,'said once');assert.equal(of(env,'input').length,0);
+ env.term.type('a');await settle();assert.equal(env.state().notice,'','typing that reached the switch clears the note');
+});
+
 test('Ctrl+C with a selection copies and sends nothing; without one it sends ^C',async()=>{
  const env=await start();
  env.term.selection='asw-test-01#show ver';const r=env.term.key({key:'c',ctrlKey:true});await settle();
- assert.equal(r.result,false);assert.deepEqual(env.copied,['asw-test-01#show ver']);assert.equal(of(env,'input').length,0);assert.equal(env.term.selection,'');
+ assert.equal(r.result,false);assert.deepEqual(env.copied,['asw-test-01#show ver']);assert.equal(of(env,'input').length,0);assert.equal(env.term.selection,'');assert.equal(env.state().notice,'');
  env.term.key({type:'keyup',key:'c',ctrlKey:true});await settle();assert.equal(of(env,'input').length,0);
  const r2=env.term.key({key:'c',ctrlKey:true});await settle();assert.notEqual(r2.result,false);
  assert.deepEqual(typed(env),[{seq:1,data:'\x03'}]);
+});
+
+test('"not taking input" is tried again for up to 60 seconds; other failures only 3 times',async()=>{
+ const env=await start({route:(call,base)=>call.action==='input'?{status:409,body:{error:'The switch is not taking input right now.',retry:true}}:base(call)});
+ env.term.type('a');await settle();env.term.type('b');await env.advance(55_000);
+ assert.equal(env.session.active,true);assert.ok(of(env,'input').length>4,'more than 3 tries');
+ assert.ok(typed(env).every(b=>b.seq===1&&b.data==='a'),'always the same seq and text');
+ await env.advance(10_000);assert.equal(env.session.active,false);assert.match(env.state().message,/could not be sent/);
+});
+
+test('no sign-in warning when the expiry is not known',async()=>{
+ const env=await start();
+ for(const value of [0,undefined,NaN]){env.expires=value;await env.advance(10_000);assert.equal(env.state().warning,'',String(value))}
+ env.expires=env.now+60_000;await env.advance(5_000);assert.equal(env.state().warning,'sign-in');
+});
+
+test('a size that could not be sent goes again with the next sign of life',async()=>{
+ for(const failure of [new TypeError('Failed to fetch'),{status:503,body:{error:'The campus server is restarting.'}}]){
+  let fail=true;
+  const env=await start({route:(call,base)=>call.action==='resize'&&fail?failure:base(call)});
+  FakeFit.next={cols:120,rows:40};env.session.fit();await settle();assert.equal(of(env,'resize').length,1);
+  await env.advance(10_000);assert.equal(of(env,'resize').length,1,'not sent again in a loop');
+  fail=false;await env.advance(10_000);assert.equal(of(env,'alive').length,1);
+  assert.deepEqual(of(env,'resize').map(c=>c.body),[{cols:120,rows:40},{cols:120,rows:40}]);
+  await env.advance(20_000);assert.equal(of(env,'resize').length,2,'sent once it got through');
+ }
+});
+
+test('a session id that is not 32 hex digits never goes into a URL',async()=>{
+ for(const id of ['../../me','0123456789ABCDEF0123456789ABCDEF',ID+'0',ID.slice(1),'',42,null]){
+  const env=await start({open:false,route:(call,base)=>call.action==='open'?{status:202,body:{id}}:base(call)});
+  assert.equal(env.state().phase,'ended',String(id));assert.equal(env.state().message,'The campus server did not start the terminal.');
+  assert.deepEqual(env.calls.map(c=>c.action),['open']);
+ }
 });
 
 test('fit() sends the new size to the switch',async()=>{
  const env=await start();FakeFit.next={cols:120,rows:40};env.session.fit();await settle();
  assert.deepEqual(of(env,'resize').map(c=>c.body),[{cols:120,rows:40}]);
  env.session.fit();await settle();assert.equal(of(env,'resize').length,1,'the same size is not sent again');
+});
+
+test('opening again in a screen with a live session closes that session first',async()=>{
+ const ID2='fedcba9876543210fedcba9876543210';let opens=0;
+ const env=await start({route:(call,base)=>call.action==='open'&&++opens>1?{status:202,body:{id:ID2}}:base(call)});
+ await env.advance(20_000);const first=env.session,old=env.term,oldOut=env.out,aliveBefore=of(env,'alive').length;
+ env.T.open({base:API,ip:'10.0.0.7',token:()=>env.token,expiresAt:()=>env.expires,screen:env.screen,onState(){},confirmPaste:()=>false,fetch:env.fetch,libs:{Terminal:FakeTerm,FitAddon:FakeFit}});
+ await settle();
+ assert.equal(first.active,false);assert.equal(env.state().phase,'ended');assert.equal(env.state().message,'Disconnected.');
+ const closes=of(env,'close');assert.equal(closes.length,1);assert.equal(closes[0].url,API+'/api/v1/terminal/'+ID+'/close');assert.equal(closes[0].init.keepalive,true);
+ assert.equal(old.disposed,true);
+ oldOut.send({t:'out',d:'late text'});await env.advance(60_000);
+ assert.deepEqual(old.written,[],'nothing is written to the disposed terminal');
+ assert.equal(of(env,'alive').filter(c=>c.url.includes(ID)).length,aliveBefore,'no more signs of life from the first session');
+ assert.ok(of(env,'alive').filter(c=>c.url.includes(ID2)).length>=3,'the new session lives on');
 });
 
 test('a new session in the same screen replaces the old terminal',async()=>{
@@ -298,6 +369,8 @@ test('the vendored xterm.js files are the ones recorded in their README',()=>{
 });
 
 (async()=>{
- for(const [name,fn] of tests){try{await fn()}catch(e){console.error('FAILED: '+name);throw e}}
+ const failed=[];
+ for(const [name,fn] of tests){try{await fn()}catch(e){failed.push(name);console.error('FAILED: '+name+'\n  '+String(e.message).split('\n')[0])}}
+ if(failed.length)throw Error(failed.length+' of '+tests.length+' switch terminal checks failed');
  console.log('Passed '+tests.length+' switch terminal checks: queue, retries, paste, output framing, sign of life, sign-in warning, close, copy, no token in URLs.');
 })().catch(e=>{console.error(e);process.exitCode=1});
