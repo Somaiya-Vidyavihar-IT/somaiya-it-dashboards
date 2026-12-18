@@ -87,6 +87,14 @@ class Store:
         except FileNotFoundError:
             pass
 
+    def ntp_changing(self):
+        """True while `ntp-set --apply` holds ntp.lock; a read-only check or --check-pilot does not count. A lock that
+        cannot be read counts as a change run."""
+        if not self.running("ntp.lock"):
+            return False
+        info = self.read("state", "ntp.lock", default=None)
+        return not isinstance(info, dict) or bool(info.get("apply"))
+
     def running(self, name="run.lock"):
         lock = self.path("state", name)
         try:

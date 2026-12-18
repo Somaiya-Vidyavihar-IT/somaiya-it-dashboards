@@ -337,11 +337,11 @@ class Sntp(unittest.TestCase):
     def ntp_time(t):
         return struct.pack("!II", int(t + 2208988800), int((t % 1) * 2 ** 32))
 
-    def server(self, ahead, mode=4, stratum=2, same_origin=True):
+    def server(self, ahead, mode=4, stratum=2, same_origin=True, leap=0):
         def reply(data):
             now = time.time() + ahead
             origin = data[40:48] if same_origin else b"\0" * 8
-            return bytes([0x20 | mode, stratum, 6, 0xEC]) + b"\0" * 20 + origin + self.ntp_time(now) + self.ntp_time(now)
+            return bytes([leap << 6 | 0x20 | mode, stratum, 6, 0xEC]) + b"\0" * 20 + origin + self.ntp_time(now) + self.ntp_time(now)
         return reply
 
     def test_offset(self):
@@ -351,7 +351,7 @@ class Sntp(unittest.TestCase):
         self.assertAlmostEqual(ntpset.sntp_offset("127.0.0.1", port=port), -7.5, delta=0.3)
 
     def test_a_wrong_answer_is_not_used(self):
-        for kw in ({"same_origin": False}, {"mode": 3}, {"stratum": 0}):
+        for kw in ({"same_origin": False}, {"mode": 3}, {"stratum": 0}, {"leap": 3}):
             with self.subTest(kw=kw), self.assertRaises(ValueError):
                 ntpset.sntp_offset("127.0.0.1", port=self.serve(self.server(0.0, **kw)))
 
@@ -545,6 +545,69 @@ class Limits(MockedApply):
         self.assertEqual(sorted(self.started), ["10.0.0.1", "10.0.0.2"])
         self.assertIn("No new switch starts: It is 07:15 IST", self.text())
         self.assertEqual([r[-2] for r in self.sheet()[1:]], ["Done", "Done"] + ["Not started"] * 4)
+        self.assertTrue(self.calls[0][2].is_set(), "a switch still before its first change stops there too")
+
+    def test_a_failure_stops_the_switches_that_have_not_changed_anything(self):
+        self.many(3)
+        self.after["10.0.0.1"], self.delay["10.0.0.1"] = 3, 0.01
+        self.results["10.0.0.1"] = Outcome("Undone", "Line refused: clock source sntp")
+        for ip in ("10.0.0.2", "10.0.0.3"):
+            self.delay[ip] = 0.4
+        self.results["10.0.0.2"] = lambda stop: Outcome("Skipped", ntpapply.STOPPED) if stop.is_set() else Outcome("Done")
+        self.assertEqual(self.run_it(["3"]), 1)
+        rows = {r[2]: r[-2:] for r in self.sheet()[1:]}
+        self.assertEqual(rows["10.0.0.2"], ("Skipped", "Stopped before any change: an earlier switch failed"))
+        self.assertEqual(rows["10.0.0.3"][0], "Done", "a switch already changed always finishes")
+        self.assertTrue(self.calls[0][2].is_set())
+
+    def test_no_switch_starts_after_a_failure_that_ends_between_two_looks(self):
+        """The failing switch ends right after the loop has looked at the results and before it counts the free
+        places: the next switch must still not start."""
+        self.many(6)
+        test, release, fired = self, threading.Event(), []
+        for n in range(2, 7):
+            self.delay[f"10.0.0.{n}"] = 1.0
+        self.delay["10.0.0.1"] = 0.0
+        self.results["10.0.0.1"] = lambda stop: (release.wait(5), Outcome("Undone", "x"))[1]
+
+        class Trap:
+            def __init__(self):
+                self.lock = threading.Lock()
+
+            def __enter__(self):
+                self.lock.acquire()
+
+            def __exit__(self, *exc):
+                self.lock.release()
+                if threading.current_thread() is threading.main_thread() and len(test.started) == 5 and not fired:
+                    fired.append(1)
+                    release.set()
+                    time.sleep(0.4)  # the failing switch ends; its future is done before the loop counts
+        real = ntpset._Run.__init__
+
+        def init(run, *a, **kw):
+            real(run, *a, **kw)
+            run._results_lock = Trap()
+        with mock.patch.object(ntpset._Run, "__init__", init):
+            self.assertEqual(self.run_it(["6"]), 1)
+        self.assertTrue(fired)
+        self.assertEqual(sorted(self.started), [f"10.0.0.{n}" for n in range(1, 6)])
+        self.assertEqual({r[2]: r[-2] for r in self.sheet()[1:]}["10.0.0.6"], "Not started")
+
+    def test_a_ctrl_c_while_a_result_is_printed_keeps_its_records(self):
+        self.many(2)
+        hit = []
+
+        def out(line):
+            self.lines.append(line)
+            if re.match(r"\d/2 asw-\d \(\S+\) SG350", line) and not hit:
+                hit.append(line)
+                raise KeyboardInterrupt
+        self.store.write({"devices": self.devices}, "latest.json")
+        self.inputs.append("2")
+        ntpset.run(self.cfg, apply=True, by="Tester", every=True, out=out, env=self.env())
+        self.assertEqual([r[-2] for r in self.sheet()[1:]], ["Done", "Done"])
+        self.assertEqual(len([l for l in self.audit() if " ntp-switch " in l]), 2)
 
     def test_apply_one_gets_the_run_settings(self):
         self.many(1)
@@ -804,6 +867,38 @@ class Hold(MockedApply):
         self.assertEqual(len(self.sheet()), 4)
         self.assertFalse(self.store.running("ntp.lock"))
 
+    def test_one_ctrl_c_anywhere_keeps_the_held_sessions(self):
+        for trigger in ("Needs a person: asw-2", "  t            type one line", "done", "Choice for", "No new switch starts"):
+            with self.subTest(trigger=trigger):
+                self.lines, self.inputs, self.started = [], deque(), []
+                self.many(2)
+                held = FakeHeld()
+                self.person(held)
+                hit = []
+
+                def out(line):
+                    self.lines.append(line)
+                    if line.startswith(trigger) and not hit:
+                        hit.append(line)
+                        raise KeyboardInterrupt
+                self.store.write({"devices": self.devices}, "latest.json")
+                self.inputs.extend(["2", "t", "show clock", "close asw-2"])
+                real_ask = self.ask
+
+                def ask(prompt, trigger=trigger, hit=hit):
+                    if prompt.startswith(trigger) and not hit:
+                        hit.append(prompt)
+                        raise KeyboardInterrupt
+                    return real_ask(prompt)
+                self.ask = ask
+                code = ntpset.run(self.cfg, apply=True, by="Tester", every=True, out=out, env=self.env())
+                self.ask = real_ask
+                self.assertEqual(code, 1)
+                self.assertTrue(hit)
+                self.assertEqual(held.closed, 1)
+                self.assertIn("Closed. asw-2 stays in the journal as Needs a person", self.text())
+                self.assertFalse(self.store.running("ntp.lock"))
+
     def test_every_held_session_is_closed_after_an_error(self):
         self.many(2)
         held = FakeHeld()
@@ -900,6 +995,21 @@ class DiscoveryWaits(unittest.TestCase):
         self.assertEqual(self.full_run("scheduled"), (1, 1))
         self.assertEqual(self.slept, [])
 
+    def test_a_read_only_ntp_set_does_not_hold_discovery_up(self):
+        for info in ({"action": "ntp-set"}, {"action": "ntp-set", "check": "pilot"}):
+            with self.subTest(info=info):
+                self.store.release("ntp.lock")
+                self.store.acquire(info, "ntp.lock")
+                self.assertEqual(self.full_run("scheduled"), (1, 1))
+                self.assertEqual(self.full_run("manual"), (1, 1))
+                self.assertEqual(self.slept, [])
+                self.store.release()
+
+    def test_an_unreadable_lock_counts_as_a_change_run(self):
+        with open(self.store.path("state", "ntp.lock"), "w") as fh:
+            fh.write("{")
+        self.assertEqual(self.full_run("manual"), (2, 0))
+
 
 class ApiRefuses(unittest.TestCase):
     def test_run_now_and_refresh_answer_409_while_ntp_changes_run(self):
@@ -936,6 +1046,7 @@ class ApiRefuses(unittest.TestCase):
         self.assertEqual((runs, refreshes), ([], []))
         self.assertFalse(store.running("refresh.lock"))
         store.release("ntp.lock")
+        store.acquire({"action": "ntp-set"}, "ntp.lock")  # a read-only check does not block them
         self.assertEqual(post("/api/v1/refresh", {"ip": "10.0.0.1"})[0], 202)
         self.assertEqual(post("/api/v1/run", {})[0], 202)
 
@@ -950,7 +1061,7 @@ class Records(Base):
         skip = self.add(3, "CBS350 3.5", time_ranges=True)
         self.assertEqual(self.run_it(["3"]), 0)
         sheet = self.sheet()
-        self.assertEqual(sheet[0], tuple(ntpset.HEADS + ["Servers before", "Aging before", "Aging now", "Result", "Remark"]))
+        self.assertEqual(sheet[0], tuple(ntpset.HEADS + ["Servers before", "Aging before", "Aging now", "Change result", "Remark"]))
         rows = {r[2]: r for r in sheet[1:]}
         self.assertEqual(rows["10.0.0.1"][:6], ("INST-A", "asw-1", "10.0.0.1", "SG350 2.5", "set2", "OK so far"))
         self.assertEqual(rows["10.0.0.1"][10:], ("pool.ntp.org, time-pnp.cisco.com, time-a.timefreq.bldrdoc.gov, "
@@ -990,6 +1101,71 @@ class Records(Base):
         self.assertNotIn("N3w-secret", text + self.text())
         self.assertFalse(fake.sessions[1].alive, "closed by close NAME")
         self.assertEqual(self.journal()["10.0.0.1"]["step"], "new login")
+
+
+class Fix1(Base):
+    def test_lines_typed_in_hold_are_cleaned_as_a_configuration(self):
+        import tempfile as tf
+        answer = ("hostname asw-1\ninterface GigabitEthernet1/0/1\n description Link to dean office\n"
+                  " ip address 10.1.1.1 255.255.255.0\nsnmp-server user mon grp v3 auth sha Abc12345 priv aes 128 Xyz98765\n"
+                  "ip access-list extended MGMT\n permit tcp 10.9.0.0 0.0.0.255 any eq 22")
+        for typed in ("show run", "sh run", "show running-config | i ip", "more flash:config.text", "(hidden)", "terminal length 0"):
+            with self.subTest(typed=typed), tf.TemporaryDirectory() as folder:
+                logs = ntpset._SwitchLogs(folder, SERVERS)
+                logs("10.0.0.1", "sent", typed)
+                logs("10.0.0.1", "answer", answer)
+                with open(os.path.join(folder, "10.0.0.1.txt"), encoding="utf-8") as fh:
+                    text = fh.read()
+                for secret in ("Abc12345", "Xyz98765", "dean office", "10.1.1.1 255", "MGMT", "permit tcp"):
+                    self.assertNotIn(secret, text)
+                self.assertIn("hostname [hidden]", text)
+        with tf.TemporaryDirectory() as folder:  # the module's own reads keep their answers
+            logs = ntpset._SwitchLogs(folder, SERVERS)
+            for sent, answer in (("show clock", "*11:30:00 IST  Dec 17 2026"), (f"ping {SERVERS[0]}", "4 packets transmitted, 4 packets received"),
+                                 ("sntp server 10.9.0.25 poll", ""), ("write memory", "Overwrite file [startup-config].... (Y/N)[N] ?"),
+                                 ("Y", "Copy succeeded"), ("show passwords configuration", "Passwords aging is enabled with aging time 180 days.")):
+                logs("10.0.0.1", "sent", sent)
+                logs("10.0.0.1", "answer", answer)
+            with open(os.path.join(folder, "10.0.0.1.txt"), encoding="utf-8") as fh:
+                text = fh.read()
+            for kept in ("*11:30:00 IST  Dec 17 2026", "4 packets received", "(Y/N)[N] ?", "Copy succeeded", "180 days"):
+                self.assertIn(kept, text)
+
+    def test_ctrl_c_right_after_the_lock_is_taken_leaves_no_lock(self):
+        self.add(1)
+        with mock.patch.object(ntpset, "_LockKeeper", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.run_it(["1"]), 1)
+        self.assertFalse(os.path.exists(self.store.path("state", "ntp.lock")))
+        self.assertIn("Stopped with Ctrl+C. Nothing was changed.", self.text())
+
+    def test_unfinished_switches_are_listed_before_a_wrong_institute(self):
+        self.add(1)
+        self.store.write({"10.0.0.3": {"step": "save", "since": "x", "by": "Amey"}}, "state", "ntp-journal.json")
+        self.assertEqual(self.run_it(["1"], institutes=["NOPE"]), 1)
+        self.assertIn("10.0.0.3: unfinished at the step 'save'", self.text())
+        self.assertIn("No institute called NOPE", self.text())
+        self.lines.clear()
+        self.assertEqual(ntpset.run(self.cfg, institutes=["NOPE"], out=self.lines.append), 1)
+        self.assertIn("10.0.0.3: unfinished at the step 'save'", self.text())
+
+    def test_any_ip_of_a_switch_in_the_journal_keeps_it_out(self):
+        fake = self.add(1)
+        self.devices[0]["ips"] = ["10.0.0.50"]
+        self.store.write({"10.0.0.50": {"step": "wait", "since": "x", "by": "Amey"}}, "state", "ntp-journal.json")
+        self.assertEqual(self.run_it(["1"]), 1)
+        self.assertEqual(fake.connects, 0)
+        self.assertEqual(ntpset.run(self.cfg, every=True, out=self.lines.append), 1)
+        self.assertEqual(fake.connects, 0)
+
+    def test_mark_tested_waits_for_no_other_ntp_set(self):
+        self.store.acquire({"action": "ntp-set", "check": "pilot"}, "ntp.lock")
+        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "Amey", out=self.lines.append, env=self.env()), 2)
+        self.assertIn("Another ntp-set is running", self.text())
+        self.assertNotIn("SG300 1.3", self.store.read("state", "ntp-tested.json"))
+        self.assertTrue(self.store.running("ntp.lock"), "the other one keeps its lock")
+        self.store.release("ntp.lock")
+        self.assertEqual(ntpset.mark_tested(self.cfg, "SG300 1.3", "Amey", out=self.lines.append, env=self.env()), 0)
+        self.assertFalse(self.store.running("ntp.lock"))
 
 
 class EndToEnd(Base):
