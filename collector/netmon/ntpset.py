@@ -616,6 +616,7 @@ class _Run:
         self.stop, self.stop_why = threading.Event(), None  # shared with apply_one; why: one of STOP_*
         self.answers = {}  # index -> the last answer typed in hold
         self.logs, self.selected, self.end, self.ended_all = None, 0, "refused", False
+        self.report = None
 
     # ----- the whole run -----
     def go(self, every, institutes, ips):
@@ -676,11 +677,15 @@ class _Run:
             self.write_report()
             return 1
         self.end = "changing"
-        self.change()
-        self.calm(self.hold)
-        started_all = len(self.results) == len(self.ready)
-        self.end = "finished" if started_all else "stopped"
-        self.write_report()
+        try:
+            self.change()
+            self.calm(self.hold)
+            started_all = len(self.results) == len(self.ready)
+            self.end = "finished" if started_all else "stopped"
+        finally:  # the change has started: the report is written whatever ends the run (a Ctrl+C included)
+            if self.end == "changing":
+                self.end = "stopped"
+            self.write_report_always()
         return 0 if started_all and all(o.result in OK_RESULTS for o in self.results.values()) else 1
 
     def select(self, journal, tested, every, institutes, ips):
@@ -998,9 +1003,21 @@ class _Run:
             self.close(held)
 
     # ----- records -----
+    def write_report_always(self):
+        """The report, once, even if Ctrl+C comes while it is being written."""
+        for _ in range(3):
+            try:
+                return self.write_report()
+            except KeyboardInterrupt:
+                pass
+        return self.write_report()
+
     def write_report(self):
-        report = _new_report(self.store, "apply")
-        _write_apply_report(self.rows, report)
+        if self.report is None:  # a repeat after a Ctrl+C keeps the file it has
+            report = _new_report(self.store, "apply")
+            _write_apply_report(self.rows, report)
+            self.report = report
+        report = self.report
         counts = Counter(r.get("status") or r["result"] for r in self.rows)
         self.out("")
         for result, count in counts.most_common():

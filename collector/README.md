@@ -101,10 +101,16 @@ C:\netmon\netmon uplinks                      # one uplink load round (the netmo
 C:\netmon\netmon wlc                          # read the WLCs again now (the netmon-wlc task runs this every hour)
 C:\netmon\netmon ntp-set --pilot --samples    # read-only: does the saved login work on one switch per model and firmware; saves cleaned output
 C:\netmon\netmon ntp-set --all                # read-only: the same check on every access switch that needs NTP -> data\ntp\check-*.xlsx
+C:\netmon\netmon ntp-set --institute NAME --apply --by NAME  # CHANGES switches: aging off, NTP, wait for sync, new login, save (also --ip IP ... or --all); needs [ntp] enabled = true
+C:\netmon\netmon ntp-set --pilot --apply --by NAME      # the same on one switch per untested model and firmware (3 at a time)
+C:\netmon\netmon ntp-set --check-pilot                  # 15 minutes after a pilot save: read the pilot switches again; a type that passes is then taken by normal runs
+C:\netmon\netmon ntp-set --mark-tested "CBS350 3.5" --by NAME  # record a type that passed a pilot made by hand
 C:\netmon\netmon forget --ip 10.0.0.5         # remove a Down or SSH-failed switch (example address); the page's Remove button does the same
 ```
 
 `ntp-set` needs an `[ntp]` section with the NTP `servers` in `config.toml`. It sends show commands and pings, changes nothing, and lists the result per switch (OK so far, No admin rights, Password expired, Login failed, No saved login, Could not read). Ctrl+C stops it and keeps what was read.
+
+The `--apply` options change production switches and are off until `[ntp] enabled = true` (default `false`). They need `--by NAME`, show the list and the exact lines first, and start only when the person types the number of switches. At most 30 switches per run, 5 at a time; no new switch after the first failure, after Ctrl+C or in the 45 minutes before a discovery run. Results: `data\ntp\apply-*.xlsx`, `data\ntp\<date>\<ip>.txt` and `data\audit.log`. A switch that needs a person stays open in a hold prompt (`r`, `t`, `close NAME`) and in `data\state\ntp-journal.json`.
 
 Run `fingerprint` once after updating and before trusting the scan. If Nexus, SG, CBS or C1300 switches do not match the default Cisco patterns, add patterns to `cisco_ssh_banners` / `cisco_web_patterns` in `C:\netmon\config.toml`.
 

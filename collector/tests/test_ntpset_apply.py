@@ -899,6 +899,32 @@ class Hold(MockedApply):
                 self.assertIn("Closed. asw-2 stays in the journal as Needs a person", self.text())
                 self.assertFalse(self.store.running("ntp.lock"))
 
+    def test_a_ctrl_c_after_the_last_hold_still_writes_the_report(self):
+        for trigger in ("Closed. asw-2", "Report:"):
+            with self.subTest(trigger=trigger):
+                self.lines, self.inputs, self.started = [], deque(), []
+                for name in os.listdir(self.store.path("ntp")) if os.path.isdir(self.store.path("ntp")) else []:
+                    if name.endswith(".xlsx"):
+                        os.remove(self.store.path("ntp", name))
+                self.many(2)
+                held = FakeHeld()
+                self.person(held)
+                hit = []
+
+                def out(line):
+                    self.lines.append(line)
+                    if line.startswith(trigger) and not hit:
+                        hit.append(line)
+                        raise KeyboardInterrupt
+                self.store.write({"devices": self.devices}, "latest.json")
+                self.inputs.extend(["2", "close asw-2"])
+                code = ntpset.run(self.cfg, apply=True, by="Tester", every=True, out=out, env=self.env())
+                self.assertEqual(code, 1)
+                self.assertTrue(hit)
+                self.assertEqual(held.closed, 1)
+                self.assertEqual({r[2]: r[-2] for r in self.sheet()[1:]}["10.0.0.2"], "Needs a person")
+                self.assertFalse(self.store.running("ntp.lock"))
+
     def test_every_held_session_is_closed_after_an_error(self):
         self.many(2)
         held = FakeHeld()
