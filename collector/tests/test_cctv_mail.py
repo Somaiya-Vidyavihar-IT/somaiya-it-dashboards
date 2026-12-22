@@ -2,12 +2,14 @@
 
 All names and addresses are invented; no mail server is contacted (a fake sender records the messages).
 """
+import os
 import re
+import shutil
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from netmon import cctv, cctv_mail, config
+from netmon import campus, cctv, cctv_mail, config
 from netmon.store import Store
 
 T0 = datetime(2026, 11, 14, 4, 0, tzinfo=timezone.utc)  # 09:30 IST
@@ -32,7 +34,7 @@ def make_cfg(data_dir, **extra):
     cc = {"source": "sheet", "sheet_id": SHEET_ID, "sheet_tabs": ["Lab", "Hall"], "email_team": ["net@somaiya.edu"]}
     cc.update(extra)
     return config.validate({"collector": {"switch_username": "u", "data_dir": data_dir},
-                            "subnets": [{"cidr": "192.0.2.0/24"}], "cctv": cc})
+                            "subnets": [{"cidr": "192.0.2.0/24"}], "campus": {"serves": ["AAA"]}, "cctv": cc})
 
 
 def text(msg):
@@ -408,7 +410,7 @@ class SwitchAndDelivery(Base):
             cctv_mail.on_failure(self.cfg, self.store, "SheetError: Cannot reach Google", now=T0 + timedelta(minutes=minutes),
                                  send=self.send)
         self.assertEqual(self.kinds(), ["system"])
-        self.assertEqual(self.sent[0]["Subject"], "[CCTV] Monitoring has stopped checking", "system mail: no [TEST]")
+        self.assertEqual(self.sent[0]["Subject"], "[CCTV AAA] Monitoring has stopped checking", "system mail: no [TEST]")
         self.assertEqual(self.sent[0]["To"], "net@somaiya.edu")
         self.assertNotIn("TEST MODE", text(self.sent[0]))
 
@@ -484,7 +486,7 @@ class PerEntity(Base):
         sysm = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
         self.assertEqual(len(sysm), 1)
         self.assertEqual((sysm[0]["Subject"], sysm[0]["To"], sysm[0]["Cc"]),
-                         ("[CCTV] Monitoring problems to fix", "net@somaiya.edu", None))
+                         ("[CCTV AAA] Monitoring problems to fix", "net@somaiya.edu", None))
         self.assertNotIn("TEST MODE", text(sysm[0]))
         self.assertIn(OLD_SWITCH, text(sysm[0]))
 
@@ -668,6 +670,88 @@ class Layout(Base):
 
 
 
+class SeveralServers(Base):
+    """Lab is on campus AAA, Hall on BBB."""
+    ROWS = [email_rows()[0] + ["Campus"], email_rows()[1] + ["AAA"], email_rows()[2] + ["BBB"]]
+
+    def server(self, serves):
+        """A server with its own copy of this one's state, as after the handover."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        shutil.copytree(os.path.join(self.tmp.name, "state"), os.path.join(tmp.name, "state"))
+        cfg = make_cfg(tmp.name)
+        cfg["campus"]["serves"] = serves
+        return cfg, Store(tmp.name)
+
+    def round_of(self, server, now):
+        """One round on a server that sees only its own entities. Returns (kind, entity) of the entity mails sent."""
+        cfg, store = server
+        snap = self.world.snap(now, self.ROWS)
+        assigned, _ = campus.assign(snap["emailConfig"], {"AAA": "North", "BBB": "South"})
+        snap["emailConfig"] = campus.limit(snap["emailConfig"], assigned, cfg["campus"]["serves"])
+        snap["devices"] = [d for d in snap["devices"] if assigned[d["tab"]] in cfg["campus"]["serves"]]
+        self.sent = []
+        cctv_mail.process(cfg, store, snap, now=now, send=self.send)
+        return [(m["X-Netmon-Kind"], "Lab" if "Lab" in m["Subject"] else "Hall") for m in self.sent]
+
+    def test_system_mail_names_the_server(self):
+        self.cfg["campus"]["serves"] = ["AAA", "BBB"]
+        rows = [["Emails", "Test"]] + email_rows()   # the old A1 row: a sheet problem
+        self.round(T0, rows)
+        self.round(T0 + timedelta(hours=23, minutes=35), rows)
+        for minutes in (0, 70):
+            cctv_mail.on_failure(self.cfg, self.store, "Cannot reach Google", now=T0 + timedelta(days=2, minutes=minutes),
+                                 send=self.send)
+        problems_mail, stopped_mail = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
+        self.assertEqual(problems_mail["Subject"], "[CCTV AAA/BBB] Monitoring problems to fix")
+        self.assertEqual(stopped_mail["Subject"], "[CCTV AAA/BBB] Monitoring has stopped checking")
+        self.assertIn(os.path.join(self.cfg["collector"]["data_dir"], "logs"), text(stopped_mail))
+        self.assertNotIn("C:\\netmon", text(stopped_mail))
+
+    def handover(self):
+        """One server covers both. A Lab and a Hall camera are escalated after 60 h; then sending fails, so an NVR mail
+        of each waits. Returns the time and servers A (Lab) and B (Hall), each with a copy of that state."""
+        self.cfg["campus"]["serves"] = ["AAA", "BBB"]
+        old = (self.cfg, self.store)
+        self.round_of(old, T0)
+        for ip in ("192.0.2.10", "198.51.100.2"):
+            self.world.set_down(ip, T0 + timedelta(minutes=5))
+        self.round_of(old, T0 + timedelta(minutes=5))
+        now = T0 + timedelta(minutes=5, hours=60)
+        self.assertEqual([x for x in self.round_of(old, now) if x[0] == "escalation-48h"],
+                         [("escalation-48h", "Lab"), ("escalation-48h", "Hall")])
+        now += timedelta(minutes=5)
+        for ip in ("192.0.2.1", "198.51.100.1"):
+            self.world.set_down(ip, now)
+            self.world.set_down(ip, now)
+        self.fail = True
+        self.round_of(old, now)
+        self.fail = False
+        self.assertEqual(len(self.store.read(*cctv_mail.STATE_FILE)["outbox"]), 2)
+        return now + timedelta(minutes=5), self.server(["AAA"]), self.server(["BBB"])
+
+    def test_handover_copied_state_sends_nothing_twice(self):
+        now, a, b = self.handover()
+        self.assertEqual(self.round_of(a, now), [("nvr-down", "Lab")])
+        self.assertEqual(self.round_of(b, now), [("nvr-down", "Hall")])
+        for (_, store), prefix in ((a, "192.0.2."), (b, "198.51.100.")):
+            keys = store.read(*cctv_mail.STATE_FILE)["devices"]
+            self.assertTrue(keys and all(k.startswith(prefix) for k in keys), keys)
+        for ip in ("192.0.2.1", "198.51.100.1", "192.0.2.10"):
+            self.world.set_up(ip)
+        later = T0 + timedelta(days=7, minutes=10)
+        self.assertEqual([x for x in self.round_of(a, later) if x[0].startswith("escalation")], [])
+        self.assertEqual([x for x in self.round_of(b, later) if x[0].startswith("escalation")], [("escalation-7d", "Hall")])
+
+    def test_handover_when_the_first_round_fails(self):
+        """The new server cannot read the sheet yet, so it does not know which waiting mails are its own."""
+        now, _, b = self.handover()
+        self.sent = []
+        cctv_mail.on_failure(*b, "Cannot reach Google", now=now, send=self.send)
+        self.assertEqual(self.sent, [], "Lab's mail is the other server's to send")
+        self.assertEqual(self.round_of(b, now + timedelta(minutes=5)), [("nvr-down", "Hall")], "Hall's waited, not lost")
+
+
 class PollIntegration(Base):
     def test_poll_once_runs_the_rules_and_reports_status(self):
         world = self.world
@@ -848,7 +932,7 @@ class RecordingMail(Base):
         self.daily()
         sysm = [m for m in self.sent if m["X-Netmon-Kind"] == "system"]
         self.assertEqual(len(sysm), 1)
-        self.assertEqual(sysm[0]["Subject"], "[CCTV] Monitoring problems to fix")
+        self.assertEqual(sysm[0]["Subject"], "[CCTV AAA] Monitoring problems to fix")
         body = text(sysm[0])
         self.assertIn("Recording check:", body)
         self.assertIn("Lab NVR (192.0.2.1) (Lab): NVR refused the login", body)

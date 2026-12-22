@@ -14,7 +14,8 @@ An unreadable tab means Off. The old A1 "Emails | On" switch row is ignored and 
 IT SPOC and Vendor/Partner cells are To, CC and SVV IT SPOC cells are Cc (a "To " or "CC " header prefix decides),
 Escalation cells are added only to the 48 h / 7 day escalations. The team is copied on urgent emails and escalations.
 System emails go to cctv.system_to (blank = the team) with cctv.system_cc, without [TEST], unless every entity is Off.
-A Monitor column (Yes/No) decides which tabs are monitored (see cctv_sheet.resolve_tabs).
+A Monitor column (Yes/No) decides which tabs are monitored (see cctv_sheet.resolve_tabs), a Campus column (a code from
+the Campuses tab) which server checks and emails about the entity (see campus.py).
 An optional "Recording hours" column says when an entity's NVR records, in IST: "24x7" or empty = all day, else
 "Mon-Sat 10:30-17:10" (days optional = every day; "22:00-06:00" may cross midnight); see parse_hours.
 
@@ -28,13 +29,15 @@ Emails (each at most once per outage, remembered in state/cctv-mail.json, so res
                  mismatches; a camera that is still not recording after recording_escalate_days gets one
                  "escalation-recording" email (again only after it recorded properly in between). A camera that is
                  down is only listed as down; old or disabled recording results add nothing.
-  System         once a day to system_to / system_cc: sheet unreadable, sheet/email-config problems, checks failing
+  System         once a day to system_to / system_cc, subject [CCTV <this server's campus codes>]: sheet
+                 unreadable, sheet/email-config problems, checks failing
 Devices already down when a site is first seen (or when emails are first evaluated) never trigger urgent mails;
 they appear in the next daily report. Messages that cannot be sent wait in an outbox and are retried for 24 h.
 """
 import html
 import logging
 import math
+import os
 import re
 import smtplib
 import ssl
@@ -126,6 +129,8 @@ def _role(header):
     h = " ".join(header.split()).lower()
     if h in MODE_HEADERS:  # the entity's Off / Test / On switch; "Email", "To", "IT SPOC" stay address columns
         return "mode"
+    if h == "campus":  # the exact header only: "Campus SPOC" stays an address column
+        return "campus"
     if "recording hours" in h:
         return "hours"
     # "Monitor", "Monitor?", "Monitoring": the Yes/No column; "Monitoring SPOC", "Monitor team email" stay address columns.
@@ -147,11 +152,17 @@ def _role(header):
 
 def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
     """{"modes": {site: "off"|"test"|"on"}, "defaultMode", "sites": {site: {"to", "cc", "escalation"}}, "monitorColumn",
-    "monitor", "recordingHours": {site: parse_hours result}, "problems": [...]} from the tab's rows.
+    "monitor", "recordingHours": {site: parse_hours result}, "campusColumn", "campus": {site: code or ""}, "tab",
+    "entityRows": {site: sheet row}, "problems": [...]} from the tab's rows. A problem about one entity has "entity".
     defaultMode is the mode of an entity with no row: Test, or Off when the tab could not be read."""
     out = {"modes": {}, "defaultMode": "test", "sites": {}, "problems": [], "readError": read_error,
-           "monitorColumn": False, "monitor": [], "recordingHours": {}}
-    prob = lambda row, issue, text="": out["problems"].append({"tab": tab, "row": row, "issue": issue, "text": str(text)[:120]})
+           "monitorColumn": False, "monitor": [], "recordingHours": {}, "campusColumn": False, "campus": {}, "tab": tab,
+           "entityRows": {}}
+
+    def prob(row, issue, text="", entity=None):
+        out["problems"].append({"tab": tab, "row": row, "issue": issue, "text": str(text)[:120],
+                                **({"entity": entity} if entity else {})})
+
     if rows is None:
         out["defaultMode"] = "off"
         prob(None, "Email Config tab could not be read, so emails are Off" + (f": {read_error}" if read_error else ""))
@@ -168,6 +179,7 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
         if heads is None and first in ("institute name", "institute", "site", "tab"):
             heads = [c.lower() for c in cells]
             out["monitorColumn"] = any(_role(h) == "monitor" for h in heads)
+            out["campusColumn"] = any(_role(h) == "campus" for h in heads)
             continue
         if heads is None:
             continue
@@ -175,9 +187,10 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
         if not site:
             continue
         if site in out["sites"]:
-            prob(i, f"{site} is listed twice; only the first row is used", site)
+            prob(i, f"{site} is listed twice; only the first row is used", site, site)
             continue
         rec = {"to": [], "cc": [], "escalation": []}
+        out["campus"][site], out["entityRows"][site] = "", i
         mode = "test"  # blank cell or no Emails column
         switches = []  # every non-blank Emails cell of the row (there may be more than one switch column)
         for j, cell in enumerate(cells[1:], start=1):
@@ -189,33 +202,36 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
                 if cell.lower() in MODES:
                     mode = cell.lower()
                 else:
-                    prob(i, BAD_MODE, cell)
+                    prob(i, BAD_MODE, cell, site)
+                continue
+            if role == "campus":
+                out["campus"][site] = out["campus"][site] or cell.upper()
                 continue
             if role == "monitor":
                 if cell.lower() == "yes":
                     out["monitor"].append(site)
                 elif cell.lower() != "no":
-                    prob(i, "Monitor must be Yes or No (treated as No)", cell)
+                    prob(i, "Monitor must be Yes or No (treated as No)", cell, site)
                 continue
             if role == "hours":
                 try:
                     hours = parse_hours(cell)
                 except ValueError:
-                    prob(i, "Recording hours not understood (treated as all day)", cell)
+                    prob(i, "Recording hours not understood (treated as all day)", cell, site)
                     continue
                 if hours:
                     out["recordingHours"][site] = hours
                 continue
             if role is None:
-                prob(i, "this column has no IT SPOC, CC or Escalation header", cell)
+                prob(i, "this column has no IT SPOC, CC or Escalation header", cell, site)
                 continue
             if not EMAIL_RE.fullmatch(cell):
-                prob(i, "not one valid email address (one address per cell)", cell)
+                prob(i, "not one valid email address (one address per cell)", cell, site)
                 continue
             if cell.lower() not in rec[role]:
                 rec[role].append(cell.lower())
         if len(set(switches)) > 1:
-            prob(i, DISAGREE, " / ".join(switches))
+            prob(i, DISAGREE, " / ".join(switches), site)
             mode = "test"
         out["sites"][site] = rec
         out["modes"][site] = mode
@@ -224,7 +240,7 @@ def parse_email_config(rows, tab="Email Config", read_error=None, monitored=()):
     for site in monitored:
         rec = out["sites"].get(site)
         if not rec or not rec["to"]:
-            prob(None, f"{site} is monitored but has no IT SPOC address, so it gets no entity emails", site)
+            prob(None, f"{site} is monitored but has no IT SPOC address, so it gets no entity emails", site, site)
     return out
 
 
@@ -546,7 +562,7 @@ def process(cfg, store, snap, now=None, send=None):
                 ("table", None, [(d, "DOWN", _since(d, "")) for d in ds], "Down Since")])
 
     _recording_escalation(cc, st, m, devs, snap)
-    _daily(cc, st, m, by_site, now, email_cfg, snap)
+    _daily(cfg, st, m, by_site, now, email_cfg, snap)
     st["messagesQueued"] = len(m.messages)
     st["outbox"] = [x for x in st["outbox"] if _utc(x["created"]) > now - timedelta(hours=OUTBOX_HOURS)] + m.messages
     # What is still waiting goes out only if the entity's switch still allows it (see _keep_waiting): Off drops
@@ -682,7 +698,13 @@ def _change(st, site, event):
     st["changes"][site] = st["changes"][site][-300:]
 
 
-def _daily(cc, st, m, by_site, now, email_cfg, snap):
+def _system_subject(cfg, text):
+    """System emails name the server by its campuses; every server has the same team and sender."""
+    return f"[CCTV {'/'.join(cfg['campus']['serves'])}] {text}"
+
+
+def _daily(cfg, st, m, by_site, now, email_cfg, snap):
+    cc = cfg["cctv"]
     local = now.astimezone(IST)
     hh, mm = (int(x) for x in cc["digest_time"].split(":"))
     today = local.strftime("%Y-%m-%d")
@@ -732,7 +754,7 @@ def _daily(cc, st, m, by_site, now, email_cfg, snap):
         issues.append("Recording check:\n" + "\n".join(
             f"- {p.get('nvr') or '-'} ({p.get('tab') or '-'}): {p.get('issue')}" for p in rprobs[:50]))
     if issues:
-        m.add("", "system", "[CCTV] Monitoring problems to fix", [("p", x) for x in issues])
+        m.add("", "system", _system_subject(cfg, "Monitoring problems to fix"), [("p", x) for x in issues])
 
 
 def on_failure(cfg, store, error, now=None, send=None):
@@ -749,13 +771,18 @@ def on_failure(cfg, store, error, now=None, send=None):
     elif now - first >= timedelta(hours=1) and st.get("failureMailDay") != now.astimezone(IST).strftime("%Y-%m-%d") \
             and active:
         m = Mailer(cfg, {"modes": {}, "sites": {}}, now, st, system_on=True)
-        m.add("", "system", "[CCTV] Monitoring has stopped checking", [
+        m.add("", "system", _system_subject(cfg, "Monitoring has stopped checking"), [
             ("p", f"The CCTV collector has failed every round since {ist(_iso(first))}:"), ("p", str(error)),
-            ("p", "The dashboard shows old data until this is fixed. See C:\\netmon\\data\\logs\\netmon-serve.log on the "
-                  "collector host.")])
+            ("p", "The dashboard shows old data until this is fixed. See "
+                  + os.path.join(cfg["collector"]["data_dir"], "logs", "netmon-serve.log") + " on the collector host.")])
         st["outbox"] += m.messages
         st["failureMailDay"] = now.astimezone(IST).strftime("%Y-%m-%d")
+    # Without a sheet copy it is not known whether an entity is still this server's (another one may be sending its
+    # mail), nor what its Emails switch says: entity mail waits for the next good round, which sends or drops it.
+    waiting = [x for x in st["outbox"] if x.get("site")]
+    st["outbox"] = [x for x in st["outbox"] if not x.get("site")]
     _flush(cfg, st, now, send)
+    st["outbox"] = waiting + st["outbox"]
     store.write(st, *STATE_FILE)
 
 

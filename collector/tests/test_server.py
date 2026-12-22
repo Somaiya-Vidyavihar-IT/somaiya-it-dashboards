@@ -65,7 +65,8 @@ class ApiEndToEnd(unittest.TestCase):
         cfg = config.validate({"collector": {"switch_username": "u", "data_dir": self.tmp.name},
                                "subnets": [{"cidr": "10.0.0.0/24"}],
                                "server": {"host": "127.0.0.1", "port": 0, "google_client_id": CLIENT,
-                                          "network_team": ["net@somaiya.edu"]}})
+                                          "network_team": ["net@somaiya.edu"]},
+                               "cctv": {"viewers": ["net@somaiya.edu"]}, "campus": {"serves": ["AAA"]}})
         cfg["_path"] = "unused"
         self.runs = []
         verifier = Verifier(CLIENT, ["somaiya.edu"], ["net@somaiya.edu"],
@@ -98,15 +99,23 @@ class ApiEndToEnd(unittest.TestCase):
         return resp, body
 
     def test_health_is_open_everything_else_needs_team_member(self):
-        self.assertEqual(self.req("GET", "/api/v1/health")[0].status, 200)
+        resp, body = self.req("GET", "/api/v1/health")
+        self.assertEqual((resp.status, json.loads(body)), (200, {"ok": True}), "open to anyone: nothing about the server")
         self.assertEqual(self.req("GET", "/api/v1/me")[0].status, 401)
         self.assertEqual(self.req("GET", "/api/v1/me", "bad")[0].status, 401)
         self.assertEqual(self.req("GET", "/api/v1/snapshot", "outsider")[0].status, 403)
         resp, body = self.req("GET", "/api/v1/me", "good")
         self.assertEqual(resp.status, 200)
-        self.assertEqual(json.loads(body), {"email": "net@somaiya.edu", "canRun": True, "canTerminal": False, "apiVersion": 5})
+        self.assertEqual(json.loads(body), {"email": "net@somaiya.edu", "canRun": True, "canTerminal": False, "apiVersion": 6,
+                                            "campuses": ["AAA"], "release": "unknown"})
         self.assertEqual(resp.getheader("Access-Control-Allow-Origin"), ORIGIN)
         self.assertEqual(resp.getheader("Cache-Control"), "no-store")
+
+    def test_cctv_me_names_campuses_and_release(self):
+        self.httpd.cctv = mock.MagicMock()
+        resp, body = self.req("GET", "/api/v1/cctv/me", "good")
+        me = json.loads(body)
+        self.assertEqual((resp.status, me["campuses"], me["release"], me["apiVersion"]), (200, ["AAA"], "unknown", 6))
 
     def test_cors_only_for_the_hub_origin(self):
         resp, _ = self.req("OPTIONS", "/api/v1/me", extra={"Access-Control-Request-Private-Network": "true",
@@ -378,6 +387,7 @@ class ServeStartsRecording(unittest.TestCase):
                                "subnets": [{"cidr": "10.0.0.0/24"}],
                                "server": {"host": "127.0.0.1", "port": 0, "google_client_id": CLIENT,
                                           "network_team": ["net@somaiya.edu"]},
+                               "campus": {"serves": ["AAA"]},
                                "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"],
                                         "viewers": ["guard@somaiya.edu"], **cctv}})
         fake = mock.MagicMock()

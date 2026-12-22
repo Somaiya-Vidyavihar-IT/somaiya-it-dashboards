@@ -208,6 +208,7 @@ class RoundBase(unittest.TestCase):
         self.store = Store(self.tmp.name)
         self.cfg = config.validate({"collector": {"switch_username": "u", "data_dir": self.tmp.name},
                                     "subnets": [{"cidr": "192.0.2.0/24", "institute": "Engineering"}],
+                                    "campus": {"serves": ["AAA"]},
                                     "cctv": {"source": "sheet", "sheet_id": "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789", "sheet_tabs": ["Hall", "Lab"],
                                              "recording_workers": 1}})
         self.password = PW

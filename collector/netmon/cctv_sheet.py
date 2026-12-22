@@ -2,7 +2,10 @@
 
 - The sheet is read with a Google service account (read-only Sheets scope). Its JSON key lives only on the
   collector host (cctv.service_account_file); the sheet is shared with the account's email as Viewer.
-- Which tabs are read: the Email Config tab's Monitor column decides (rows with Monitor = Yes, one tab per site name).
+- Which entities are this server's: the Campus column of the Email Config tab holds a code from the Campuses tab, and
+  config.toml's [campus] serves lists the codes this server checks. Every other entity is left to another server:
+  its tab is not read, pinged or emailed about (see campus.py and load_sheet).
+- Which of those tabs are read: the Email Config tab's Monitor column decides (rows with Monitor = Yes, one tab per site name).
   1) Monitor column with Yes rows: those tabs. 2) Column but no Yes row: keep the previous list, else cctv.sheet_tabs.
   3) No Monitor column: cctv.sheet_tabs; if the column was in use before (renamed or deleted), a Sheet problem says so
   and, while cctv.sheet_tabs is empty, the previous list is kept. 4) Email Config unreadable: keep the previous list,
@@ -33,6 +36,8 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+
+from .campus import CAMPUSES_TAB, assign, limit, parse_campuses
 
 log = logging.getLogger("netmon.cctv.sheet")
 SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
@@ -407,27 +412,62 @@ def default_email_reader(cfg):
     return read
 
 
-def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, force=False):
-    """Sheet rows from cache, re-read every cctv.sheet_minutes, or at once with force (Check now).
-    A failed read keeps the last good copy.
-
-    Returns {rows, readAt, error, emailRows, emailError, tabs, tabsFrom, tabProblems}."""
-    from .cctv_mail import parse_email_config
+def default_campus_reader(cfg):
+    """Rows of the Campuses tab (Code | Name)."""
     cc = cfg["cctv"]
+
+    def read():
+        key = load_key(cc["service_account_file"])
+        return read_tabs(cc["sheet_id"], [CAMPUSES_TAB], access_token(key)).get(CAMPUSES_TAB, [])
+    return read
+
+
+def _read_assignment(email_cfg, email_error, email_tab, campus_reader):
+    """(names, assigned, problems) as the sheet says now. Raises SheetError with the reason when it cannot be known.
+    problems: what the one server with report_unassigned lists, which is every mistake no other server would show."""
+    if not email_tab:
+        raise SheetError("cctv.email_config_tab is blank")
+    if email_cfg is None:
+        raise SheetError(f"the {email_tab} tab could not be read: {email_error}")
+    if not email_cfg["campusColumn"]:
+        raise SheetError(f"the {email_tab} tab has no Campus column")
+    names, problems = parse_campuses(campus_reader())
+    if not names:
+        raise SheetError(f"the {CAMPUSES_TAB} tab has no codes")
+    assigned, unassigned = assign(email_cfg, names)
+    nobodys = [p for p in email_cfg["problems"] if p.get("entity") and p["entity"] not in assigned]
+    return names, assigned, problems + unassigned + nobodys
+
+
+def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, force=False, campus_reader=None):
+    """Sheet rows from cache, re-read every cctv.sheet_minutes, or at once with force (Check now) or when campus.serves
+    changed. A failed read keeps the last good copy.
+
+    Only entities on this server's campuses are read and returned, whatever the read did: another server checks and
+    emails about the rest. While the campuses cannot be read, the last good assignment is used.
+
+    Returns {rows, readAt, error, emailRows, emailError, tabs, tabsFrom, tabProblems, assigned (this server's entities:
+    code), campusNames, campusProblems}. emailRows is the whole tab: use campus.limit on what is parsed from it."""
+    from .cctv_mail import parse_email_config
+    cc, serves = cfg["cctv"], cfg["campus"]["serves"]
     cache = store.read(*CACHE_FILE, default={}) or {}
-    same = cache.get("sheetId") == cc["sheet_id"]
-    # A list from the Monitor column does not depend on cctv.sheet_tabs; a cache from before the column (no
-    # configTabs) is compared by its tabs, so the first round after the upgrade needs no extra read.
-    fresh = same and (cache.get("tabsFrom") == "email-config"
-                      or cache.get("configTabs", cache.get("tabs")) == cc["sheet_tabs"])
+    # Another sheet's copy, or one that does not say who checks what, is not an earlier copy.
+    if cache.get("sheetId") != cc["sheet_id"] or "assigned" not in cache:
+        cache = {}
+
+    def mine(names):
+        return [t for t in names if cache.get("assigned", {}).get(t) in serves]
+
+    # A list from the Monitor column does not depend on cctv.sheet_tabs.
+    fresh = cache.get("serves") == serves and (cache.get("tabsFrom") == "email-config"
+                                               or cache.get("configTabs") == cc["sheet_tabs"])
     last = _utc(cache.get("readAt"))
     error = None
     if force or not fresh or last is None or (now - last).total_seconds() >= cc["sheet_minutes"] * 60:
         try:
             email_tab = cc.get("email_config_tab") or ""
-            # The last good Email Config rows, only of this sheet: another sheet's switches are never used.
-            email_rows = cache.get("emailRows") if same else None
-            email_error, email_cfg = None, {"monitorColumn": False, "monitor": []}
+            email_rows = cache.get("emailRows")  # the last good Email Config rows
+            email_error, email_cfg = None, parse_email_config([])
             if email_tab:
                 try:
                     email_rows = (email_reader or default_email_reader(cfg))()
@@ -436,36 +476,59 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, for
                     email_error = str(exc)[:400]
                     email_cfg = None
                     log.warning("CCTV Email Config tab read failed: %s", email_error)
+            campus_problem = []
+            try:
+                names, assigned, problems = _read_assignment(email_cfg, email_error, email_tab,
+                                                             campus_reader or default_campus_reader(cfg))
+                # Into the copy at once: it counts from now on, also when the device tabs cannot be read below.
+                cache = {**cache, "campusNames": names, "assigned": assigned, "campusProblems": problems}
+            except Exception as exc:
+                log.warning("CCTV campuses could not be read: %s", str(exc)[:400])
+                then = ("still using the last good campus list" if "assigned" in cache
+                        else "nothing is checked until it can be read")
+                campus_problem = [{"tab": email_tab or "Email Config", "row": None, "text": "",
+                                   "issue": f"Campus could not be read ({str(exc)[:300]}); {then}"}]
             try:
                 existing = (lister or default_lister(cfg))()
             except Exception as exc:  # tab names unknown: nothing is filtered, the read itself reports a bad name
                 existing = None
                 log.warning("CCTV sheet tab list failed: %s", str(exc)[:400])
-            previous = cache.get("tabs") if same and cache.get("tabsFrom") in ("email-config", "previous") else None
+            previous = mine(cache.get("tabs", [])) if cache.get("tabsFrom") in ("email-config", "previous") else None
             # Remember that the Monitor column existed, so a renamed or deleted column stays reported on every read
             # (an unreadable Email Config tab keeps what was known).
-            seen = bool(email_tab) and (bool(same and cache.get("monitorColumnSeen"))
+            seen = bool(email_tab) and (bool(cache.get("monitorColumnSeen"))
                                         or bool(email_cfg and email_cfg["monitorColumn"]))
-            tabs, tabs_from, tab_problems = resolve_tabs(email_cfg, previous, cc["sheet_tabs"], existing, email_tab,
-                                                         column_seen=seen)
+            tabs, tabs_from, tab_problems = resolve_tabs(
+                email_cfg and limit(email_cfg, cache.get("assigned", {}), serves), previous, mine(cc["sheet_tabs"]),
+                existing, email_tab, column_seen=seen)
+            if not tabs and email_error and existing is None:  # nothing at all was read: a failed read, not an empty list
+                raise SheetError(email_error)
             rows = (reader or default_reader(cfg))(tabs) if tabs else {}
-            cache = {"sheetId": cc["sheet_id"], "configTabs": cc["sheet_tabs"], "tabs": tabs, "tabsFrom": tabs_from,
-                     "tabProblems": tab_problems, "monitorColumnSeen": seen, "readAt": _iso(now), "rows": rows,
-                     "emailRows": email_rows, "emailError": email_error}
+            cache = {**{k: cache[k] for k in ("campusNames", "assigned", "campusProblems") if k in cache},
+                     "sheetId": cc["sheet_id"], "serves": serves, "configTabs": cc["sheet_tabs"], "tabs": tabs,
+                     "tabsFrom": tabs_from, "tabProblems": campus_problem + tab_problems, "monitorColumnSeen": seen,
+                     "readAt": _iso(now), "rows": rows, "emailRows": email_rows, "emailError": email_error}
             store.write(cache, *CACHE_FILE)
         except Exception as exc:  # keep monitoring with the last good copy
             error = str(exc)[:400]
             log.warning("CCTV sheet read failed: %s", error)
-            if not same or "rows" not in cache:  # any earlier copy of this sheet beats no monitoring at all
+            if "rows" not in cache:  # any earlier copy of this sheet beats no monitoring at all
                 raise SheetError(f"The CCTV sheet could not be read and there is no earlier copy: {error}")
-    # A cache written before the Monitor column has no tabsFrom: its tabs came from cctv.sheet_tabs.
-    return {"rows": cache["rows"], "readAt": cache["readAt"], "error": error, "emailRows": cache.get("emailRows"),
-            "emailError": cache.get("emailError"), "tabs": cache.get("tabs", []), "tabsFrom": cache.get("tabsFrom", "config"),
-            "tabProblems": cache.get("tabProblems", [])}
+            store.write(cache, *CACHE_FILE)  # an assignment read just now also counts in the next rounds
+    names = cache.get("campusNames", {})
+    campus_problems = [{"tab": CAMPUSES_TAB, "row": None, "text": code, "issue": f"this server is set to check {code}, "
+                        "which is not in the Campuses tab, so nothing is checked for it"}
+                       for code in serves if names and code not in names]
+    if cfg["campus"]["report_unassigned"]:
+        campus_problems += cache.get("campusProblems", [])
+    return {"rows": {t: cache["rows"][t] for t in mine(cache["rows"])}, "readAt": cache["readAt"], "error": error,
+            "emailRows": cache["emailRows"], "emailError": cache["emailError"], "tabs": mine(cache["tabs"]),
+            "tabsFrom": cache["tabsFrom"], "tabProblems": cache["tabProblems"], "campusProblems": campus_problems,
+            "assigned": {e: cache["assigned"][e] for e in mine(cache.get("assigned", {}))}, "campusNames": names}
 
 
 def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None, force=False,
-                  progress=None):
+                  progress=None, campus_reader=None):
     """Snapshot for cctv.json in sheet mode (same shape as SolarWinds mode, plus sheet fields).
     force: read the sheet now, not the copy of up to cctv.sheet_minutes ago. progress(step, done, total)."""
     from .cctv import institutes, summarize
@@ -474,18 +537,21 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
     now = now or datetime.now(timezone.utc)
     progress = progress or (lambda step, done, total: None)
     progress("sheet", 0, 0)
-    sheet = load_sheet(cfg, store, now, reader, email_reader, lister, force)
+    sheet = load_sheet(cfg, store, now, reader, email_reader, lister, force, campus_reader)
     read_at, read_error, tabs = sheet["readAt"], sheet["error"], sheet["tabs"]
+    serves, entity_campus = cfg["campus"]["serves"], sheet["assigned"]
     devices, problems, skipped = parse(sheet["rows"], cc.get("shared_tabs") or ())
-    email_cfg = parse_email_config(sheet["emailRows"], cc.get("email_config_tab") or "Email Config", sheet["emailError"],
-                                   [t for t in tabs if any(d["tab"] == t for d in devices)])
-    problems = sheet["tabProblems"] + problems + email_cfg["problems"]
+    email_cfg = limit(parse_email_config(sheet["emailRows"], cc.get("email_config_tab") or "Email Config",
+                                         sheet["emailError"], [t for t in tabs if any(d["tab"] == t for d in devices)]),
+                      entity_campus, serves)
+    problems = [{**p, "campus": entity_campus.get(p.get("entity") or p["tab"])}   # None: about no entity checked here
+                for p in sheet["campusProblems"] + sheet["tabProblems"] + problems + email_cfg["problems"]]
     ips = list(dict.fromkeys(d["ip"] for d in devices))   # a shared camera is pinged once
     results = check_all(ips, cc, probe, lambda done, total: progress("ping", done, total))
     progress("finishing", 0, 0)
     reach = store.read(*REACH_FILE, default={}) or {}
     seen, down = set(reach.get("seen", [])), dict(reach.get("down", {}))
-    limit = cc["escalate_hours"]
+    escalate_hours = cc["escalate_hours"]
     missing = {"up": False, "rttMs": None, "replies": 0, "tries": cc["check_tries"]}
     for ip in ips:                      # the down history is per IP, once per round
         if (results.get(ip) or missing)["up"]:
@@ -496,6 +562,7 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             down[ip]["fails"] = down[ip].get("fails", 1) + 1
         seen.add(ip)
     for d in devices:
+        d["campus"] = entity_campus[d["tab"]]
         res = results.get(d["ip"]) or missing
         rtt = res["rttMs"] if res["up"] else None
         d.update(rttMs=rtt, pingReplies=res["replies"], pingTries=res["tries"], status="up" if res["up"] else "down")
@@ -506,7 +573,7 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
         if info:
             hours = max(0.0, (now - _utc(info["since"])).total_seconds() / 3600)
             d.update(downSince=info["since"], downSinceExact=info["source"] == "observed",
-                     downSinceSource=info["source"], downHours=round(hours, 1), escalated=hours >= limit,
+                     downSinceSource=info["source"], downHours=round(hours, 1), escalated=hours >= escalate_hours,
                      failedChecks=info.get("fails", 1))
         else:
             d.update(downSince=None, downSinceExact=None, downSinceSource=None, downHours=None, escalated=False,
@@ -518,9 +585,10 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             "summary": dict(summarize(unique(devices), []), sheetProblems=len(problems),
                             sharedCameras=sum(1 for d in unique(devices) if d["sharedWith"])),
             "institutes": institutes(devices),
+            "campuses": [{"code": c, "name": sheet["campusNames"].get(c, c)} for c in serves], "entityCampus": entity_campus,
             "devices": devices, "sheetProblems": problems, "sheetRowsSkipped": skipped, "sheetReadAt": read_at,
             "sheetError": read_error, "emailConfig": email_cfg, "notInSolarWinds": [], "notInSolarWindsAt": None, "notInSolarWindsError": None,
             "rules": {"source": "sheet", "sheetTabs": tabs, "tabsFrom": sheet["tabsFrom"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],
                       "checkTries": cc["check_tries"], "checkUpPercent": cc.get("check_up_percent", 80),
-                      "checkRepliesNeeded": replies_needed(cc), "escalateHours": limit, "pollMinutes": cc["poll_minutes"],
+                      "checkRepliesNeeded": replies_needed(cc), "escalateHours": escalate_hours, "pollMinutes": cc["poll_minutes"],
                       "sheetMinutes": cc["sheet_minutes"], "sharedTabs": cc.get("shared_tabs") or [], "ipamRanges": []}}

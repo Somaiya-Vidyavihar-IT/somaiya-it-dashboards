@@ -2,6 +2,7 @@
 # public repository. Only code, config.example.toml and synthetic test fixtures are committed.
 collector/config.toml
 collector/data/
+collector/RELEASE
 *.pem
 *.pfx
 *.key

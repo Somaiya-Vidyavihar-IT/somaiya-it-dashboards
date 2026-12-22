@@ -65,6 +65,13 @@ allowed_domains = ["somaiya.edu"]
 network_team = ["<NETWORK_TEAM_EMAIL>@somaiya.edu"]
 python = ""                               # interpreter for Run now; blank = the one running the API
 
+# Which campuses this server checks. The CCTV sheet says which campus each entity is on (Campus column of the Email
+# Config tab, codes from its Campuses tab); a server checks and emails about only the entities of the codes listed here.
+# List each code on one server only, or two servers email about the same entity.
+[campus]
+serves = []                               # required when CCTV reads the sheet, e.g. ["<CODE>"]; may be several codes
+report_unassigned = false                 # true on exactly one server: it reports entities with a blank or unknown code
+
 # CCTV dashboard (site/cctv-monitoring). Two sources:
 #  - source = "sheet": the CCTV Google Sheet is the master list; the collector pings (or TCP-checks) every
 #    NVR and camera in the listed tabs itself. Read with a Google service account (read-only); its JSON key
