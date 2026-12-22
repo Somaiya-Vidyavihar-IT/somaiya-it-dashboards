@@ -15,8 +15,9 @@ TIMERS = {
     "uplinks": ["*:00/10"],
     "wlc": ["*:20"],
     "apsaver": ["*:00/10"],
+    "publish": ["*:03/5"],
 }
-TIME_LIMITS = {"run": "2h", "reach": "10min", "uplinks": "9min", "wlc": "20min", "apsaver": "5min"}
+TIME_LIMITS = {"run": "2h", "reach": "10min", "uplinks": "9min", "wlc": "20min", "apsaver": "5min", "publish": "3min"}
 PYTHON = "/opt/netmon/venv/bin/python -m netmon --config /opt/netmon/config.toml"
 
 
@@ -44,7 +45,7 @@ class Render(unittest.TestCase):
     def values(self, name, key):
         return re.findall(rf"^{key}=(.*)$", self.files[name], re.M)
 
-    def test_writes_exactly_the_wrapper_six_services_and_five_timers(self):
+    def test_writes_exactly_the_wrapper_seven_services_and_six_timers(self):
         want = {"netmon", "netmon-api.service"}
         for verb in TIMERS:
             want |= {f"netmon-{verb}.service", f"netmon-{verb}.timer"}

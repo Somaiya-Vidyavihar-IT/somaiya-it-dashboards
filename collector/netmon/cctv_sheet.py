@@ -71,15 +71,16 @@ def _b64(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def make_assertion(key, now=None):
-    """Signed JWT asking Google for a read-only Sheets token for the service account in `key` (parsed JSON)."""
+def make_assertion(key, now=None, scope=SCOPE):
+    """Signed JWT asking Google for a Sheets token (read-only unless `scope` says otherwise: only publish.py does) for
+    the service account in `key` (parsed JSON)."""
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding
     now = int(now if now is not None else time.time())
     header = {"alg": "RS256", "typ": "JWT"}
     if key.get("private_key_id"):
         header["kid"] = key["private_key_id"]
-    claims = {"iss": key["client_email"], "scope": SCOPE, "aud": key.get("token_uri") or "https://oauth2.googleapis.com/token",
+    claims = {"iss": key["client_email"], "scope": scope, "aud": key.get("token_uri") or "https://oauth2.googleapis.com/token",
               "iat": now, "exp": now + 3600}
     signing = _b64(json.dumps(header, separators=(",", ":")).encode()) + "." + \
         _b64(json.dumps(claims, separators=(",", ":")).encode())
@@ -117,9 +118,9 @@ def load_key(path):
     return key
 
 
-def access_token(key, http=_http):
+def access_token(key, http=_http, scope=SCOPE):
     body = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-                                   "assertion": make_assertion(key)}).encode()
+                                   "assertion": make_assertion(key, scope=scope)}).encode()
     req = urllib.request.Request(key.get("token_uri") or "https://oauth2.googleapis.com/token", data=body,
                                  headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
     token = http(req).get("access_token")
