@@ -246,7 +246,9 @@ def validate_cctv(raw):
     # Recording check (sheet mode): log in to each NVR read-only and judge whether cameras recorded.
     cc.setdefault("recording_check", False)       # off until the NVR password is stored (netmon set-password nvr)
     cc.setdefault("nvr_username", "svvmonitor")   # read-only NVR account; its password is in Credential Manager
+    cc.setdefault("nvr_users", {})                # NVR IP -> its user name, where it is not nvr_username (same password)
     cc.setdefault("nvr_port", 80)
+    cc.setdefault("nvr_old_login", [])            # NVR IPs that may use Dahua's older, weaker OldDigest login
     cc.setdefault("hikvision_username", "")       # read-only account on the Hikvision NVRs (netmon set-password hikvision)
     cc.setdefault("hikvision_times", "local")     # Hikvision search times: "local" (IST written with Z) or "utc"
     cc.setdefault("recording_minutes", 60)        # run the recording check at most this often
@@ -315,6 +317,22 @@ def validate_cctv(raw):
         if not isinstance(cc["recording_check"], bool):
             raise ConfigError("cctv.recording_check must be a bool: true or false")
         cc["nvr_username"] = str(cc["nvr_username"]).strip()
+        users = cc["nvr_users"]
+        try:
+            cc["nvr_users"] = {str(ipaddress.IPv4Address(ip.strip())): name.strip() for ip, name in users.items()} \
+                if isinstance(users, dict) and all(isinstance(n, str) and n.strip() for n in users.values()) else None
+        except ValueError:
+            cc["nvr_users"] = None
+        if cc["nvr_users"] is None:
+            raise ConfigError('cctv.nvr_users must give a user name per NVR IP address, e.g. { "192.0.2.10" = "svvmon" }')
+        old = cc["nvr_old_login"]
+        try:
+            cc["nvr_old_login"] = [str(ipaddress.IPv4Address(str(ip).strip())) for ip in old] \
+                if isinstance(old, list) and all(isinstance(ip, str) for ip in old) else None
+        except ValueError:
+            cc["nvr_old_login"] = None
+        if cc["nvr_old_login"] is None:
+            raise ConfigError('cctv.nvr_old_login must be a list of NVR IP addresses, e.g. ["192.0.2.10"]')
         cc["hikvision_username"] = str(cc["hikvision_username"]).strip()
         if cc["hikvision_times"] not in ("local", "utc"):
             raise ConfigError('cctv.hikvision_times must be "local" or "utc"')

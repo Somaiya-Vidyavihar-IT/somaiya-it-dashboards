@@ -8,6 +8,8 @@ fallback for storage, mediaFileFind create -> findFile -> findNextFile ... -> cl
 Safety rules:
 - Only the methods in ALLOWED_METHODS are ever sent (all reads); anything else raises before sending.
 - One password attempt per client: a refused login raises NvrLoginRefused and the client never retries.
+- OldDigest (NVRs from about 2016) sends a code that depends only on the password, so whoever sees it can reuse it.
+  It is sent only to the NVRs listed in cctv.nvr_old_login; any other NVR asking for it gets no password.
 - Never HTTP Basic, never CGI: a challenge that offers only Basic is refused before any password is sent.
 - Camera passwords in RemoteDevice / getCameraAll answers are dropped at once: only channel/ip/name/enabled
   are kept or returned.
@@ -17,6 +19,7 @@ import hashlib
 import http.client
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.request
@@ -37,7 +40,7 @@ ALLOWED_METHODS = frozenset({
 })
 # cleanup calls go out without a keepAlive first: a failing keepAlive must never keep logout / close / destroy back
 NO_KEEPALIVE_BEFORE = frozenset({"global.keepAlive", "global.logout", "mediaFileFind.close", "mediaFileFind.destroy"})
-LOGIN_SCHEMES = ("Default",)             # the hash scheme the probe used; "Basic" is never used
+LOGIN_SCHEMES = ("Default", "OldDigest")  # "Basic" is never used; OldDigest only for NVRs listed in cctv.nvr_old_login
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 PAGE = 100                                # findNextFile count
 UA = "svv-netmon-cctv/1"
@@ -71,13 +74,22 @@ def md5u(text):
     return hashlib.md5(text.encode("utf-8")).hexdigest().upper()
 
 
+def old_digest(password):
+    """The 8-character code of Dahua's OldDigest login: pairs of MD5 bytes, mod 62, as 0-9 A-Z a-z (taken from the
+    NVR web page, rpcLogin.js DH_Superencipherment)."""
+    d = hashlib.md5(password.encode("utf-8")).digest()
+    return "".join("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[(d[i] + d[i + 1]) % 62]
+                   for i in range(0, 16, 2))
+
+
 def _is_timeout(exc):
     return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
 
 
 def _parse_ist(text):
+    text = re.sub(r"(?<=[-:]) (?=\d)", "0", str(text or "").strip())   # older NVRs: "2026-12- 9 17: 0: 1"
     try:
-        return datetime.strptime(str(text or "").strip(), TIME_FMT).replace(tzinfo=IST).astimezone(timezone.utc)
+        return datetime.strptime(text, TIME_FMT).replace(tzinfo=IST).astimezone(timezone.utc)
     except ValueError:
         return None
 
@@ -117,7 +129,7 @@ def _file(item):
 class NvrClient:
     KEEPALIVE_S = 30
 
-    def __init__(self, host, port, username, password, timeout, search_timeout, delay=0.2):
+    def __init__(self, host, port, username, password, timeout, search_timeout, delay=0.2, old_login=False):
         self.base = "http://%s:%d" % (host, int(port))
         self.username = username
         self._password = password
@@ -128,6 +140,7 @@ class NvrClient:
         self._session = None
         self._seq = 0
         self._attempted = False
+        self.old_login = bool(old_login)   # this NVR may be sent the OldDigest code
         self._proven = False
         self._last_alive = 0.0
         self._in_search = False
@@ -246,8 +259,12 @@ class NvrClient:
             raise NvrLoginRefused("NVR offers only Basic login", password_sent=False)
         if enc not in LOGIN_SCHEMES:
             raise NvrLoginRefused("NVR login uses encryption %r, which is not supported" % enc, password_sent=False)
+        if enc == "OldDigest" and not self.old_login:
+            raise NvrLoginRefused("NVR uses the older login (OldDigest); no password sent. To allow it, add this NVR's "
+                                  "IP to nvr_old_login under [cctv] in config.toml", password_sent=False)
         realm, rnd = p.get("realm", ""), p.get("random", "")
-        hashed = md5u("%s:%s:%s" % (self.username, rnd, md5u("%s:%s:%s" % (self.username, realm, password))))
+        hashed = old_digest(password) if enc == "OldDigest" else \
+            md5u("%s:%s:%s" % (self.username, rnd, md5u("%s:%s:%s" % (self.username, realm, password))))
         try:
             status, data = self._post("/RPC2_Login", {"method": "global.login",
                                                       "params": dict(base, password=hashed, authorityType=enc)},
@@ -394,7 +411,10 @@ class NvrClient:
                 raise NvrError("mediaFileFind.findNextFile: %s" % (r.get("error") or {}).get("message"))
             p = r.get("params") or {}
             batch = [i for i in (p.get("infos") or p.get("items") or []) if isinstance(i, dict)]
-            files.extend(f for f in map(_file, batch[:count]) if f)
+            readable = [f for f in map(_file, batch[:count]) if f]
+            if batch and not readable:        # an empty list would read as "not recording"
+                raise NvrError("mediaFileFind.findNextFile: no readable file times")
+            files.extend(readable)
             if len(batch) < count:
                 break
         return files

@@ -162,6 +162,8 @@ Config keys under `[cctv]` (all optional; defaults):
 |---|---|
 | `recording_check` | `false` |
 | `nvr_username` | `"svvmonitor"` (password: `C:\netmon\netmon set-password nvr`, stored in Credential Manager, never in the config) |
+| `nvr_users` | `{}`; NVRs whose user has another name, with the same password: `{ "192.0.2.10" = "svvmon" }` on one line (older NVRs take only 6 letters) |
+| `nvr_old_login` | `[]`; IPs of older Dahua NVRs that only offer the OldDigest login. Its code never changes, so list only NVRs that need it |
 | `nvr_port` | `80` |
 | `recording_minutes` | `60` |
 | `recording_window_hours` | `24` |

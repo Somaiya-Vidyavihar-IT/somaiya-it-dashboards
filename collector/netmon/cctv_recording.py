@@ -34,7 +34,7 @@ RANK = ("ok", "motion", "gaps", "not-recording", "no-hours", "not-checked")     
 JUDGED = ("ok", "motion", "gaps", "not-recording")
 PROBLEM_STATUSES = ("unreachable", "login-refused", "paused", "partial", "stopped", "no-password")
 STOP_TWO_REFUSALS = "two-login-refusals"
-NO_CHANNELS = "NVR returned no channels (check svvmonitor rights)"
+NO_CHANNELS = "NVR returned no channels (check %s rights)"
 BRANDS = ("dahua", "hikvision")
 NOT_THIS_BRAND = (NvrNotDahua, NvrNotHikvision)     # raised before any password is sent
 SET_PASSWORD = {"dahua": "netmon set-password nvr", "hikvision": "netmon set-password hikvision"}
@@ -201,8 +201,9 @@ class _Round:
             hik_user, hik_password = cc.get("hikvision_username") or "", None
         self.gates = {"dahua": _Gate(username, password), "hikvision": _Gate(hik_user, hik_password)}
         self.factories = {
-            "dahua": client_factory or (lambda host: NvrClient(host, cc["nvr_port"], username, password,
-                                                               cc["nvr_timeout_s"], cc["nvr_search_timeout_s"])),
+            "dahua": client_factory or (lambda host: NvrClient(host, cc["nvr_port"], self.user_of(host), password,
+                                                               cc["nvr_timeout_s"], cc["nvr_search_timeout_s"],
+                                                               old_login=host in cc["nvr_old_login"])),
             "hikvision": hik_factory or (
                 (lambda host: HikClient(host, cc["nvr_port"], hik_user, hik_password, cc["nvr_timeout_s"],
                                         cc["nvr_search_timeout_s"], times=cc["hikvision_times"]))
@@ -219,6 +220,12 @@ class _Round:
         self.lock = threading.Lock()
         self.retention_missing = set()      # NVRs whose retention was due but is not finished after this round
         self.listed = {}                    # NVR ip -> camera IPs of its usable channels, when listed this round
+
+    def user_of(self, ip, brand="dahua"):
+        """The account used on this NVR. The password is the same for every Dahua NVR, so they share one login gate."""
+        if brand == "hikvision":
+            return self.gates["hikvision"].username
+        return self.cc["nvr_users"].get(ip, self.gates["dahua"].username)
 
     def retention_due(self, ip):
         """Retention runs once per IST day per NVR, from the first round after retention_time until it is finished
@@ -348,8 +355,7 @@ class _Round:
             return
         listed = [c for c in listed if c.get("enabled") and c.get("ip")]
         if not listed:                      # never "ok" with zero usable channels
-            out.update(status="partial", error=NO_CHANNELS if out["brand"] != "hikvision" else
-                       "NVR returned no channels (check %s rights)" % self.gates["hikvision"].username)
+            out.update(status="partial", error=NO_CHANNELS % self.user_of(out["ip"], out["brand"]))
             with self.lock:                 # nothing to search there: it does not hold the retention day open
                 self.retention_missing.discard(out["ip"])
             return
@@ -521,11 +527,11 @@ def _fault_state(st, verdict, now_iso, today, counts=True):
     return st
 
 
-def _issue(n, usernames):
+def _issue(n, username):
     name = n["name"]
     brand = n.get("brand") if n.get("brand") in BRANDS else "dahua"
     todo = ("check %s on this NVR, then run %s (or restart netmon-api if the password did not change)"
-            % (usernames[brand], SET_PASSWORD[brand]))
+            % (username, SET_PASSWORD[brand]))
     return {"unreachable": "%s: could not be checked for recordings (%s)" % (name, n["error"]),
             "no-password": "%s: not checked - %s" % (name, n["error"]),
             "login-refused": "%s: login refused (%s) \u2014 %s" % (name, n["error"], todo),
@@ -579,8 +585,7 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
               "ip": ip, "name": (names[ip].get("name") if ip in names else here[0][1].get("name")),
               "places": [[n["ip"], ch["channel"]] for n, ch in here]}
              for ip, here in places.items() if len(here) > 1]
-    usernames = {b: g.username for b, g in r.gates.items()}
-    problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, usernames)}
+    problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, r.user_of(n["ip"], n.get("brand")))}
                 for n in nvrs if n["status"] in PROBLEM_STATUSES]
 
     seconds = round(r.mono() - r.t0, 1)

@@ -281,6 +281,72 @@ class EmptyErrorIsNoFiles(Base):
         self.assertNotIn("mediaFileFind.findNextFile", self.mock.calls)
 
 
+class SpacePaddedTimes(Base):
+    """Older NVRs pad the file times with spaces (seen live 2026-12-22): "2026-12-21 17: 0: 1", "2026-12- 9 18: 0: 0"."""
+    mock_kwargs = {"space_times": True}
+
+    def test_times_seen_on_real_nvrs(self):
+        for text, utc in (("2026-12-21 17: 0: 1", datetime(2026, 12, 21, 11, 30, 1, tzinfo=timezone.utc)),
+                          ("2026-12- 9 18: 0: 0", datetime(2026, 12, 9, 12, 30, tzinfo=timezone.utc)),
+                          ("2026- 1- 7  6: 5: 9", datetime(2026, 1, 7, 0, 35, 9, tzinfo=timezone.utc))):
+            self.assertEqual(cctv_nvr._parse_ist(text), utc)
+
+    def test_every_file_is_read(self):
+        with self.client() as c:
+            got = c.find_files(1, START, END, 500)
+            self.assertEqual(len(got), 3)
+            self.assertEqual(got[0]["start"], datetime(2026, 1, 7, 3, 30, tzinfo=timezone.utc))
+            self.assertEqual(len(c.find_files(5, START, END, 500)), 250)
+
+
+class UnreadableTimes(Base):
+    def test_a_page_with_no_readable_time_is_an_error_not_an_empty_list(self):
+        self.mock.channels[2]["files"] = [{"start": "2026-01-07 11h", "end": "2026-01-07 12h"}]
+        with self.client() as c, self.assertRaisesRegex(cctv_nvr.NvrError, "times"):
+            c.find_files(3, START, END, 500)
+
+
+class OldLogin(Base):
+    """NVRs from about 2016: login type OldDigest, used only for the NVRs listed in cctv.nvr_old_login."""
+    mock_kwargs = {"old_digest": "aUrINVwJ"}      # what the NVR's own web page computes for test-nvr-pw
+
+    def old(self, password="test-nvr-pw", allow=True):
+        return NvrClient("127.0.0.1", self.port, "svvmonitor", password, 2, 2, delay=0, old_login=allow)
+
+    def test_code_matches_the_nvr_web_page(self):
+        for password, code in (("admin", "6QNMIQGe"), ("test-nvr-pw", "aUrINVwJ"), ('Pass "q" \\ 1', "LF9Sriid"), ("x", "xFsuBepL")):
+            self.assertEqual(cctv_nvr.old_digest(password), code)
+
+    def test_listed_nvr_logs_in_and_lists_channels(self):
+        with self.old() as c:
+            got = c.channels()
+        self.assertEqual(got[0]["ip"], "192.0.2.21")
+        p = self.mock.login_params[0]
+        self.assertEqual((p["authorityType"], p["password"]), ("OldDigest", "aUrINVwJ"))
+        self.assertNotIn("test-nvr-pw", json.dumps(self.mock.login_params))
+        self.assertEqual(self.mock.logins, 1)
+
+    def test_unlisted_nvr_gets_no_password(self):
+        with self.assertRaises(cctv_nvr.NvrLoginRefused) as cm:
+            self.old(allow=False).login()
+        self.assertEqual(self.mock.logins, 0, "the fixed code is never sent to an NVR that was not listed")
+        self.assertFalse(cm.exception.password_sent)
+        self.assertIn("nvr_old_login", str(cm.exception), "says what to do")
+
+    def test_wrong_password_one_attempt(self):
+        with self.assertRaises(cctv_nvr.NvrLoginRefused) as cm:
+            self.old(password="wrong").login()
+        self.assertEqual(self.mock.logins, 1)
+        self.assertTrue(cm.exception.password_sent)
+
+
+class OldLoginListedModernNvr(Base):
+    def test_a_listed_nvr_with_the_normal_login_uses_the_normal_login(self):
+        with NvrClient("127.0.0.1", self.port, "svvmonitor", PASSWORD, 2, 2, delay=0, old_login=True) as c:
+            c.clock()
+        self.assertEqual(self.mock.login_params[0]["authorityType"], "Default")
+
+
 class BadHttpBeforeLogin(Base):
     mock_kwargs = {"garbage_methods": {"global.login": b"garbage\r\n\r\n"}}
 

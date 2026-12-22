@@ -205,6 +205,11 @@ class Cli(unittest.TestCase):
             out = self._check_config_out(recording_check=True, recording_minutes=30)
         self.assertIn("  CCTV recording check: on, user svvmonitor, password found, every 30 min", out)
 
+    def test_check_config_lists_nvrs_with_another_user_name(self):
+        self.assertNotIn("other user name", self._check_config_out(recording_check=True))
+        out = self._check_config_out(recording_check=True, nvr_users={"192.0.2.11": "svvmon", "192.0.2.12": "svvmon"})
+        self.assertIn("  CCTV NVRs with another user name: 192.0.2.11 svvmon, 192.0.2.12 svvmon", out)
+
     def test_set_password_accepts_nvr_and_stores_under_nvr_service(self):
         cfg = config.validate({**self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"]}})
         self.assertEqual(creds._service(cfg, "nvr"), f"{cfg['collector']['credential_service']}/nvr")

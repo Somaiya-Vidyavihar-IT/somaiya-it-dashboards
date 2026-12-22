@@ -407,6 +407,27 @@ class Collect(unittest.TestCase):
         self.assertNotIn("progress", self.store.read("cctv-status.json"), "gone when the round is over")
 
 
+class OldLoginConfig(unittest.TestCase):
+    def test_list_of_nvr_addresses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(make_cfg(tmp)["cctv"]["nvr_old_login"], [], "nobody by default")
+            self.assertEqual(make_cfg(tmp, nvr_old_login=[" 192.0.2.10 "])["cctv"]["nvr_old_login"], ["192.0.2.10"])
+            for bad in ("192.0.2.10", ["192.0.2.0/24"], ["nvr-1"], [7]):
+                with self.assertRaisesRegex(config.ConfigError, "nvr_old_login"):
+                    make_cfg(tmp, nvr_old_login=bad)
+
+
+class NvrUsersConfig(unittest.TestCase):
+    def test_other_user_name_per_nvr_address(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(make_cfg(tmp)["cctv"]["nvr_users"], {}, "every NVR uses nvr_username by default")
+            self.assertEqual(make_cfg(tmp, nvr_users={" 192.0.2.10 ": " svvmon "})["cctv"]["nvr_users"],
+                             {"192.0.2.10": "svvmon"})
+            for bad in ("svvmon", ["192.0.2.10"], {"nvr-1": "svvmon"}, {"192.0.2.10": ""}, {"192.0.2.10": 7}):
+                with self.assertRaisesRegex(config.ConfigError, "nvr_users"):
+                    make_cfg(tmp, nvr_users=bad)
+
+
 class ResolveTabs(unittest.TestCase):
     def ec(self, monitor, column=True):
         return {"monitorColumn": column, "monitor": monitor}

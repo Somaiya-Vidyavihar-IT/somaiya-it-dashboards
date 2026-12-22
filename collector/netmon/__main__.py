@@ -193,6 +193,11 @@ def main(argv=None):
                 print(f"  CCTV recording check: on, user {cc['nvr_username']}, password {'found' if found else 'MISSING'}, "
                       f"every {cc['recording_minutes']} min")
                 missing += not found
+                if cc["nvr_users"]:
+                    print("  CCTV NVRs with another user name: "
+                          + ", ".join(f"{ip} {name}" for ip, name in cc["nvr_users"].items()))
+                if cc["nvr_old_login"]:
+                    print(f"  CCTV older NVR login allowed for: {', '.join(cc['nvr_old_login'])}")
                 hik = False
                 if cc["hikvision_username"]:
                     try:

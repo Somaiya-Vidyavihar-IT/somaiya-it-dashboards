@@ -239,6 +239,42 @@ class RoundBase(unittest.TestCase):
         return [c for c in self.calls if c[0] == "login" and (host is None or c[1] == host)]
 
 
+class OldLoginList(RoundBase):
+    def test_only_listed_nvrs_may_use_the_old_login(self):
+        self.cfg["cctv"]["nvr_old_login"] = [NVR_A]
+        with mock.patch.object(cctv_recording, "NvrClient") as made:
+            r = cctv_recording._Round(self.cfg, self.store, NOW, None, {}, lambda: 0)
+            for host in (NVR_A, "192.0.2.99"):
+                r.factories["dahua"](host)
+        self.assertEqual([(c.args[0], c.kwargs["old_login"]) for c in made.call_args_list],
+                         [(NVR_A, True), ("192.0.2.99", False)])
+
+
+class OtherUserName(RoundBase):
+    """Older NVRs take only 6 letters in a user name: cctv.nvr_users names the account per NVR, same password."""
+
+    def test_listed_nvr_logs_in_with_its_own_user_name(self):
+        self.cfg["cctv"]["nvr_users"] = {NVR_A: "svvmon"}
+        with mock.patch.object(cctv_recording, "NvrClient") as made:
+            r = cctv_recording._Round(self.cfg, self.store, NOW, None, {}, lambda: 0)
+            for host in (NVR_A, "192.0.2.99"):
+                r.factories["dahua"](host)
+        self.assertEqual([(c.args[0], c.args[2], c.args[3]) for c in made.call_args_list],
+                         [(NVR_A, "svvmon", PW), ("192.0.2.99", "svvmonitor", PW)])
+
+    def test_messages_name_the_user_of_that_nvr(self):
+        self.cfg["cctv"]["nvr_users"] = {NVR_A: "svvmon"}
+        self.devices = [nvr(NVR_A, "Hall", 2), nvr(NVR_B, "Lab", 2)]
+        self.nvrs = {NVR_A: Nvr([]), NVR_B: Nvr([])}
+        r = self.run_round()
+        self.assertEqual([r["nvrs"][ip]["error"] for ip in (NVR_A, NVR_B)],
+                         ["NVR returned no channels (check svvmon rights)",
+                          "NVR returned no channels (check svvmonitor rights)"])
+        self.nvrs[NVR_A] = Nvr(login=refuse())
+        r = self.run_round()
+        self.assertIn("check svvmon on this NVR", r["problems"][0]["issue"])
+
+
 class Round(RoundBase):
     def test_round_reports_each_nvr(self):
         seen = []

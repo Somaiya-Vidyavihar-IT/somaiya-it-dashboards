@@ -10,6 +10,7 @@ file: {"start": "YYYY-MM-DD HH:MM:SS" (NVR local time), "end": ..., "stream": "M
 """
 import hashlib
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -27,12 +28,14 @@ def md5u(text):
 class DahuaMock:
     SLOW_S = 3.0
 
-    def __init__(self, channels, password, basic_only=False, slow_channels=(), refuse=("getCameraAll",),
+    def __init__(self, channels, password, basic_only=False, old_digest=None, slow_channels=(), refuse=("getCameraAll",),
                  storage_needs_instance=False, user=USER, error_channels=(), page_error_channels=(),
-                 slow_methods=(), garbage_methods=None, empty_error_channels=()):
+                 slow_methods=(), garbage_methods=None, empty_error_channels=(), space_times=False):
         self.channels = channels
         self.password = password
         self.basic_only = basic_only
+        self.space_times = space_times    # file times padded with spaces ("2026-12- 9 17: 0: 1"), as the older NVRs do
+        self.old_digest = old_digest      # the 8-character code an older NVR expects (no random, as on the real ones)
         self.slow_channels = set(slow_channels)
         self.refuse = set(refuse)
         self.storage_needs_instance = storage_needs_instance
@@ -143,8 +146,8 @@ class DahuaMock:
                 self._challenges[session] = rnd
             return {"id": req.get("id"), "result": False, "session": session,
                     "error": {"code": 268632079, "message": "Component error: login challenge!"},
-                    "params": {"encryption": "Basic" if self.basic_only else "Default",
-                               "random": rnd, "realm": REALM}}
+                    "params": {"encryption": "Basic" if self.basic_only else "OldDigest" if self.old_digest else "Default",
+                               "random": "" if self.old_digest else rnd, "realm": REALM}}
         with self._lock:
             self.logins += 1
             self.login_params.append(dict(p))
@@ -153,6 +156,9 @@ class DahuaMock:
         ok = (rnd is not None and not self.basic_only and p.get("userName") == self.user and p.get("password") == want
               and p.get("clientType") == "Web3.0" and p.get("loginType") == "Direct"
               and p.get("authorityType") == "Default")
+        if self.old_digest:
+            ok = (rnd is not None and p.get("userName") == self.user and p.get("password") == self.old_digest
+                  and p.get("authorityType") == "OldDigest")
         if not ok:
             return {"id": req.get("id"), "result": False, "session": req.get("session"),
                     "error": {"code": 268632085, "message": "User or password not valid"},
@@ -290,6 +296,9 @@ class DahuaMock:
                   "VideoStream": f.get("stream", "Main"), "Flags": list(f.get("flags", ["Timing"])),
                   "Events": ["AlarmLocal"], "Length": 360579072, "Disk": 0, "Partition": 0,
                   "FilePath": "/mnt/dvr/sda0/x.dav"} for f in batch]
+        if self.space_times:
+            for i in infos:
+                i.update({k: re.sub(r"(?<=[-: ])0(?=\d)", " ", i[k]) for k in ("StartTime", "EndTime")})
         return {"result": True, "params": {"found": len(infos), "infos": infos}}
 
     def _m_mediaFileFind_close(self, p, obj, session):
