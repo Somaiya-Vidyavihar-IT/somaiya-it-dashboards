@@ -365,6 +365,9 @@ def _cctv_recording(cfg):
     except creds.CredentialError:
         print("NVR password not stored: run netmon set-password nvr")
         return 1
+    except cctv_recording.OldDevices as exc:
+        print(f"{exc}: run netmon cctv")
+        return 1
     for n in result["nvrs"].values():
         verdicts = [c["verdict"] for c in n["channels"]]
         days = n.get("retentionDays")

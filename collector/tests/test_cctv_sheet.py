@@ -785,6 +785,35 @@ class Campuses(unittest.TestCase):
         snap = self.collect(16, ["BBB"], rows=rows(lab="AAA", hall="AAA"))
         self.assertEqual((tabs(snap), snap["devices"], self.asked), ([], [], []))
 
+    def test_last_entity_set_to_no_stops(self):
+        """The rule "no Yes at all keeps the previous list" is about the whole column, not about this server's rows."""
+        self.collect(0, ["BBB"])
+        off = rows()
+        off[2][2] = "No"
+        for minutes in (16, 17):
+            snap = self.collect(minutes, ["BBB"], rows=off)
+            self.assertEqual((tabs(snap), snap["devices"]), ([], []))
+            self.assertEqual(sum("no entity on this server's campuses is marked Monitor = Yes" in i for i in issues(snap)), 1)
+
+    def test_a_cleared_monitor_column_keeps_the_previous_list(self):
+        self.collect(0, ["BBB"])
+        cleared = rows()
+        cleared[1][2] = cleared[2][2] = ""
+        snap = self.collect(16, ["BBB"], rows=cleared)
+        self.assertEqual(tabs(snap), ["Hall"])
+        self.assertTrue(any("still monitoring the previous list" in i for i in issues(snap)))
+
+    def test_entity_of_the_config_list_without_a_campus_is_reported(self):
+        """No Monitor column: cctv.sheet_tabs decides, and nobody else would say that Hall is left out."""
+        self.cfg["cctv"]["sheet_tabs"] = ["Lab", "Hall"]
+        for code in ("", "ZZZ"):
+            plain = [["Institute Name", "Campus", "IT SPOC"], ["Lab", "AAA", "lab@somaiya.edu"], ["Hall", code, "hall@somaiya.edu"]]
+            for minutes, force in ((0, True), (1, False)):
+                snap = self.collect(minutes, ["AAA"], rows=plain, force=force)
+                self.assertEqual(tabs(snap), ["Lab"])
+                self.assertEqual([i for i in issues(snap) if i.startswith("Hall ")],
+                                 ["Hall is in cctv.sheet_tabs but has no Campus from the Campuses tab, so no server checks it"])
+
     def test_config_tab_list_cannot_bring_back_another_campus(self):
         self.cfg["cctv"]["sheet_tabs"] = ["Lab", "Hall"]
         self.assertEqual(tabs(self.collect(0, ["BBB"], rows=rows(lab="AAA", hall="AAA"))), [])
@@ -811,7 +840,7 @@ class Campuses(unittest.TestCase):
     def test_never_read_checks_nothing(self):
         for minutes in (0, 5):
             snap = self.collect(minutes, ["AAA"], rows=ROWS_NO_CAMPUS)
-            self.assertEqual(snap["devices"], [])
+            self.assertEqual((snap["devices"], snap["campuses"]), ([], []), "it covers no campus: not zero cameras")
             self.assertTrue(any("nothing is checked" in i for i in issues(snap)), minutes)
         self.assertEqual(tabs(self.collect(10, ["AAA"])), ["Lab"], "tried again every round, not after 15 minutes")
 
@@ -851,7 +880,7 @@ class Campuses(unittest.TestCase):
         """A mistyped code in config.toml would leave a whole campus unchecked."""
         snap = self.collect(0, ["AAA", "BBX"])
         self.assertEqual(sum("BBX" in i for i in issues(snap)), 1)
-        self.assertEqual(snap["campuses"], [{"code": "AAA", "name": "North"}, {"code": "BBX", "name": "BBX"}])
+        self.assertEqual(snap["campuses"], [{"code": "AAA", "name": "North"}], "BBX is not covered: not zero cameras")
 
     def test_every_sheet_problem_names_its_campus(self):
         self.cfg["campus"]["report_unassigned"] = True

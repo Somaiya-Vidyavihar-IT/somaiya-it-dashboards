@@ -33,6 +33,9 @@ const recordingOn=snap=>snap.recording?.enabled===true;
 function combine(parts,code){
  parts=list(parts).filter(p=>p?.snap);
  if(!parts.length)return null;
+ // A server that could not read its campuses covers none of them: it has no numbers to show.
+ parts=parts.filter(p=>!(p.snap.source==='sheet'&&p.snap.campuses?.length===0));
+ if(!parts.length)return null;
  if(parts.length===1&&parts[0].snap.source!=='sheet')return parts[0].snap;
  if(code)parts=parts.filter(p=>list(p.snap.campuses).some(c=>c.code===code));
  if(!parts.length)return null;

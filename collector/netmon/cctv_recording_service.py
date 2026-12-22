@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import creds
 from .cctv_mail import IST
-from .cctv_recording import RESULT_FILE, run_round
+from .cctv_recording import RESULT_FILE, OldDevices, run_round
 
 log = logging.getLogger("netmon.cctv.recording")
 
@@ -80,7 +80,8 @@ def merge_recording(snap, rec, cc, now, status=None):
 
 class RecordingPoller:
     """Runs the recording check every recording_minutes inside the API process (first round a minute after start),
-    and at once when someone presses Check recordings now. publish() then puts the results in cctv.json."""
+    and at once when someone presses Check recordings now. publish() then puts the results in cctv.json. While cctv.json
+    is not yet about this server's campuses (OldDevices), it tries again after first_delay_s: publish() checks the cameras."""
 
     def __init__(self, cfg, store, round=run_round, first_delay_s=60, interval_s=None, publish=None):
         self.cfg, self.store, self.round, self.publish = cfg, store, round, publish
@@ -89,6 +90,7 @@ class RecordingPoller:
         self.paused = {}                  # NVR ip -> sha256 of the password it refused; lives only in memory
         self.wake, self.lock = threading.Event(), threading.Lock()
         self.busy, self.by, self.started, self.step, self.error = False, "", None, None, None
+        self.too_early = False            # the last round found another server's devices in cctv.json
 
     def request(self, by):
         """Ask for a round now. False when one is running or already asked for. A refused NVR stays paused."""
@@ -132,12 +134,15 @@ class RecordingPoller:
                 self.busy, self.by, self.step = False, "", None
 
     def _round(self, now):
-        ok, error = True, None
+        ok, error, self.too_early = True, None, False
         try:
             self.round(self.cfg, self.store, now, paused=self.paused, progress=self._progress)
         except creds.CredentialError:
             ok, error = False, NO_PASSWORD
             log.warning("cctv recording: %s", NO_PASSWORD)
+        except OldDevices as exc:
+            ok, error, self.too_early = False, str(exc), True
+            log.warning("cctv recording: %s", error)
         except Exception as exc:  # noqa: BLE001 - a failed round must never end the thread
             ok, error = False, ("%s: %s" % (exc.__class__.__name__, exc))[:300]
             log.exception("cctv recording round failed")
@@ -155,7 +160,7 @@ class RecordingPoller:
         while not stop.is_set():
             self.run_one()
             if not stop.is_set():
-                self.wake.wait(self.interval_s)
+                self.wake.wait(self.first_delay_s if self.too_early else self.interval_s)
 
     def start(self):
         threading.Thread(target=self.loop, name="cctv-recording", daemon=True).start()

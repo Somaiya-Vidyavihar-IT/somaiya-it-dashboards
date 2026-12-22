@@ -38,6 +38,7 @@ for(const html of [...pages,network,cctv]){assert.ok(html.includes('shared/embed
 assert.ok(hub.includes('<nav id="dash-tabs" aria-label="Dashboards" hidden>'));assert.equal((hub.match(/<a href="#(production-support|koha-support|uat-observations|network-monitoring|cctv-monitoring)">/g)||[]).length,5);assert.ok(hub.includes("setAttribute('aria-current','page')"));
 const tokens=new Set();
 for(const html of [hub,...pages,network,cctv]){for(const m of html.matchAll(/\.js\?v=([^"']+)/g))tokens.add(m[1]);for(const m of html.matchAll(/searchParams\.set\('v','([^']+)'\)/g))tokens.add(m[1]);}
+for(const html of [network,cctv])assert.match(html,/config\.js\?v=/,'The campus pages need the config.js of their own release');
 assert.equal(tokens.size,1,'One release token across hub, pages, and shared scripts: '+[...tokens].join(', '));
 
 console.log('Passed table sorting: accessible headers, aria-sort, blanks last, no mutation; hub accessibility markup and tabs; embedded mode; single release token.');

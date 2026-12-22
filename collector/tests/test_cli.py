@@ -143,7 +143,9 @@ class Cli(unittest.TestCase):
         self.assertTrue(any("fingerprint.txt" in l for l in out))
 
     def _raw(self, **collector):
-        return {"collector": {"switch_username": "u", **collector}, "subnets": [{"cidr": "10.0.0.0/30"}]}
+        """data_dir is always a temporary folder: the install script runs the tests where nothing can be written."""
+        return {"collector": {"switch_username": "u", "data_dir": os.path.join(self.tmp.name, "data"), **collector},
+                "subnets": [{"cidr": "10.0.0.0/30"}]}
 
     def test_management_ranges(self):
         import ipaddress

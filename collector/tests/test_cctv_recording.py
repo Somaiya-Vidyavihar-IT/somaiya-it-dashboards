@@ -190,11 +190,12 @@ class FakeClient:
 
 def cam(ip, tab, row, name=None):
     return {"kind": "camera", "ip": ip, "name": name or "Cam %s" % ip, "tab": tab, "row": row, "status": "up",
-            "nvr": None}
+            "nvr": None, "campus": "AAA"}
 
 
 def nvr(ip, tab, row, status="up"):
-    return {"kind": "nvr", "ip": ip, "name": "NVR %s" % ip, "tab": tab, "row": row, "status": status, "nvr": None}
+    return {"kind": "nvr", "ip": ip, "name": "NVR %s" % ip, "tab": tab, "row": row, "status": status, "nvr": None,
+            "campus": "AAA"}
 
 
 def refuse():
@@ -247,6 +248,19 @@ class Round(RoundBase):
         n = len(r["nvrs"])
         self.assertGreater(n, 0)
         self.assertEqual(seen, [(i, n) for i in range(n + 1)])
+
+    def test_no_login_while_cctv_json_holds_another_servers_devices(self):
+        """After a change of campus.serves or an update, cctv.json is the old one until the first check has finished."""
+        self.run_round()
+        before = [self.store.read(cctv_recording.RESULT_FILE), self.store.read(*cctv_recording.STATE_FILE)]
+        for old in ({"campus": "BBB"}, {"campus": None}):
+            self.calls.clear()
+            self.devices = [nvr(NVR_A, "Hall", 2), {**nvr("192.0.2.77", "Lab", 2), **old}]
+            with self.assertRaisesRegex(cctv_recording.OldDevices, "first camera check"):
+                self.run_round()
+            self.assertEqual(self.calls, [], "each login could lock an account that another server uses")
+        self.assertEqual([self.store.read(cctv_recording.RESULT_FILE), self.store.read(*cctv_recording.STATE_FILE)], before,
+                         "nothing learnt so far is lost")
 
     def test_round_writes_verdicts_and_join(self):
         r = self.run_round()

@@ -180,6 +180,11 @@ def brand_hint(dev, prev):
     return "hikvision" if "hikvision" in model or model.startswith("ds-") else "dahua"
 
 
+class OldDevices(Exception):
+    """cctv.json still lists devices this server does not check: no camera check has finished since campus.serves changed
+    (or since the update that brought campuses). A round now would log in to NVRs that another server checks."""
+
+
 class _Round:
     """Shared state of one round. Worker threads touch only the login gates and `paused`, under self.lock."""
 
@@ -190,6 +195,8 @@ class _Round:
         self.weekday = now.astimezone(IST).weekday()
         snap = store.read("cctv.json", default={}) or {}
         self.devices = [d for d in snap.get("devices") or [] if d.get("ip")]
+        if any(d.get("campus") not in cfg["campus"]["serves"] for d in self.devices):
+            raise OldDevices("The recording check waits for the first camera check with the campuses in config.toml")
         self.hours = (snap.get("emailConfig") or {}).get("recordingHours") or {}
         self.prev = store.read(RESULT_FILE, default={}) or {}
         self.state = store.read(*STATE_FILE, default={}) or {}
@@ -547,7 +554,8 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
 
     client_factory(host) -> NvrClient and hik_factory(host) -> HikClient (default: from config and the stored
     passwords; no Hikvision password = Hikvision NVRs are not checked). paused maps NVR ip -> sha256 of the
-    password it refused; it is updated in place and never written to disk. progress(done, total) counts NVRs."""
+    password it refused; it is updated in place and never written to disk. progress(done, total) counts NVRs.
+    Raises OldDevices, before any login, while cctv.json is not yet about this server's campuses."""
     r = _Round(cfg, store, now, client_factory, {} if paused is None else paused, monotonic, hik_factory)
     nvr_devs = [d for d in r.devices if d.get("kind") == "nvr"]
     progress = progress or (lambda done, total: None)

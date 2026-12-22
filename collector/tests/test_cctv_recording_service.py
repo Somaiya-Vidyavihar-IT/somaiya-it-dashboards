@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from netmon import cctv_recording_service as svc, creds
-from netmon.cctv_recording import RESULT_FILE
+from netmon.cctv_recording import RESULT_FILE, OldDevices
 from netmon.store import Store
 
 NOW = datetime(2026, 1, 7, 6, 30, tzinfo=timezone.utc)
@@ -207,6 +207,22 @@ class Poller(unittest.TestCase):
         st = self.store.read("cctv-recording-status.json")
         self.assertEqual((st["ok"], st["error"]), (False, "NVR password not stored: run netmon set-password nvr"))
         self.assertIsNone(self.store.read(RESULT_FILE))
+        self.log.exception.assert_not_called()
+
+    def test_old_devices_are_tried_again_soon_not_after_an_hour(self):
+        published, stop, seen = [], threading.Event(), []
+
+        def rnd(cfg, store, now, paused=None, progress=None):
+            seen.append(1)
+            if len(seen) == 1:
+                raise OldDevices("waits")
+            stop.set()
+        poller = svc.RecordingPoller(self.cfg, self.store, round=rnd, first_delay_s=0.01, interval_s=3600,
+                                     publish=lambda: published.append(1))
+        t = threading.Thread(target=poller.loop, args=(stop,), daemon=True)
+        t.start()
+        t.join(5)
+        self.assertEqual((len(seen), len(published)), (2, 2), "publish runs the camera check it waits for")
         self.log.exception.assert_not_called()
 
     def test_error_truncated(self):

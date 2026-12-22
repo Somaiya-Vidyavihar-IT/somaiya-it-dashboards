@@ -211,8 +211,8 @@ install_netmon() { # commit
   prepare_server
   build_new "$1"
   test_new
-  # After the tests, because they expect a copy without a release number.
-  echo "$1" >"$BASE/app.new/collector/RELEASE"
+  # After the tests, because they expect a copy without a release number. Always 7 characters: the page compares servers.
+  echo "${1:0:7}" >"$BASE/app.new/collector/RELEASE"
   render "$WORK/units"
   swap_in
   install_units

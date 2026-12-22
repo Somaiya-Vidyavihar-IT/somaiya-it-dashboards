@@ -117,6 +117,17 @@ class ScriptText(unittest.TestCase):
         calls = [line for line in code if re.search(r"(?<![\w.-])(systemctl|service|invoke-rc\.d)\s", line)]
         self.assertEqual(calls, ["systemctl daemon-reload"])
 
+    def test_release_is_always_seven_characters(self):
+        """The page compares the releases of the servers: the same commit must read the same however it was typed."""
+        with open(SCRIPT, encoding="utf-8") as fh:
+            line = next(line.strip() for line in fh if line.strip().endswith('/RELEASE"') and ">" in line)
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "app.new", "collector"))
+            for typed in ("abcdef1", "abcdef1" + "0" * 33):
+                subprocess.run(["bash", "-c", f'BASE="$2"; f() {{ {line}; }}; f "$1"', "x", typed, d], check=True)
+                with open(os.path.join(d, "app.new", "collector", "RELEASE"), encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), "abcdef1\n")
+
 
 if __name__ == "__main__":
     unittest.main()

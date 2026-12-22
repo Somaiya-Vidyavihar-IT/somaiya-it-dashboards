@@ -6,7 +6,8 @@
   config.toml's [campus] serves lists the codes this server checks. Every other entity is left to another server:
   its tab is not read, pinged or emailed about (see campus.py and load_sheet).
 - Which of those tabs are read: the Email Config tab's Monitor column decides (rows with Monitor = Yes, one tab per site name).
-  1) Monitor column with Yes rows: those tabs. 2) Column but no Yes row: keep the previous list, else cctv.sheet_tabs.
+  1) Monitor column with Yes rows: those tabs (none of them this server's: nothing, and a Sheet problem says so).
+  2) Column but no Yes row for any campus: keep the previous list, else cctv.sheet_tabs.
   3) No Monitor column: cctv.sheet_tabs; if the column was in use before (renamed or deleted), a Sheet problem says so
   and, while cctv.sheet_tabs is empty, the previous list is kept. 4) Email Config unreadable: keep the previous list,
   else cctv.sheet_tabs.
@@ -186,6 +187,9 @@ def resolve_tabs(email_cfg, previous, config_tabs, existing, email_tab, column_s
         ok = filt(email_cfg["monitor"], True)
         if ok:
             return ok, "email-config", problems
+        if email_cfg.get("monitorInUse") and not email_cfg["monitor"]:  # the column was not cleared: these are all No
+            problem("nothing is monitored: no entity on this server's campuses is marked Monitor = Yes", "")
+            return [], "email-config", problems
         case = "no-yes"
     elif email_cfg is None:
         case = "unreadable"
@@ -519,6 +523,10 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, for
     campus_problems = [{"tab": CAMPUSES_TAB, "row": None, "text": code, "issue": f"this server is set to check {code}, "
                         "which is not in the Campuses tab, so nothing is checked for it"}
                        for code in serves if names and code not in names]
+    if names and cache["tabsFrom"] in ("config", "none"):  # assign() only names entities marked Monitor = Yes
+        campus_problems += [{"tab": cc.get("email_config_tab") or "Email Config", "row": None, "text": "",
+                             "issue": f"{t} is in cctv.sheet_tabs but has no Campus from the {CAMPUSES_TAB} tab, so no server "
+                                      "checks it"} for t in cc["sheet_tabs"] if t not in cache["assigned"]]
     if cfg["campus"]["report_unassigned"]:
         campus_problems += cache.get("campusProblems", [])
     return {"rows": {t: cache["rows"][t] for t in mine(cache["rows"])}, "readAt": cache["readAt"], "error": error,
@@ -585,7 +593,9 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             "summary": dict(summarize(unique(devices), []), sheetProblems=len(problems),
                             sharedCameras=sum(1 for d in unique(devices) if d["sharedWith"])),
             "institutes": institutes(devices),
-            "campuses": [{"code": c, "name": sheet["campusNames"].get(c, c)} for c in serves], "entityCampus": entity_campus,
+            # Only the campuses this server really covers: a code that was not read has no devices, which is not zero devices.
+            "campuses": [{"code": c, "name": sheet["campusNames"][c]} for c in serves if c in sheet["campusNames"]],
+            "entityCampus": entity_campus,
             "devices": devices, "sheetProblems": problems, "sheetRowsSkipped": skipped, "sheetReadAt": read_at,
             "sheetError": read_error, "emailConfig": email_cfg, "notInSolarWinds": [], "notInSolarWindsAt": None, "notInSolarWindsError": None,
             "rules": {"source": "sheet", "sheetTabs": tabs, "tabsFrom": sheet["tabsFrom"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],

@@ -523,7 +523,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
 
  // Switch terminal: the Terminal button and the terminal box in the switch window. NetmonTerminal is a fake here,
  // and the libraries "load" when the page adds them to <head>.
- {const TOKEN='2026-12-18-4',REFUSED='The dashboard cannot log in to this switch. Use Reconnect first.',termMe={email:'net@somaiya.edu',canRun:true,canTerminal:true,apiVersion:5};
+ {const TOKEN='2026-12-22-1',REFUSED='The dashboard cannot log in to this switch. Use Reconnect first.',termMe={email:'net@somaiya.edu',canRun:true,canTerminal:true,apiVersion:5};
   const settle=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r))};
   // One session per screen; opening again closes the old one inside open(), as terminal.js does.
   const fakeTerminal=()=>{const t={sessions:[],screens:new Map()};

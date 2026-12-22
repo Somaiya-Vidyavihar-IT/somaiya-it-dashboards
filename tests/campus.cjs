@@ -91,6 +91,11 @@ const both=snap(['AAA','BBB'],{...plain(north),campuses:[{code:'AAA',name:'North
  assert.equal(combine([{api:N,snap:both}],'').sheetRowsSkipped,4);}
 assert.equal(merge([NP],'BBB'),null,'A campus no server here checks has no data, not zeros');
 
+// A server that could not read its campuses covers none: that is no data, not zero cameras.
+{const nothing=snap([],{summary:{cameras:counts(),nvrs:counts(),escalated:0,notInSolarWinds:0,sheetProblems:1,sharedCameras:0},institutes:[],devices:[]});
+ assert.equal(merge([{api:N,snap:nothing}],''),null);assert.deepEqual(combine([{api:N,snap:nothing},SP],'').summary,combine([SP],'').summary);
+ const before={...plain(north)};delete before.campuses;delete before.entityCampus;assert.equal(combine([{api:N,snap:before}],'').summary.cameras.total,2,'A collector from before campuses still shows');}
+
 // Recording results out of date on one server (review focus 4).
 // The collector marks every NVR of such a server 'stale'.
 const old=(s,o)=>({...s,devices:s.devices.map(d=>d.kind==='nvr'?{...d,recordingCheck:{status:'stale',shortRetention:false}}:d),recording:{...s.recording,stale:true,generatedAt:null,seconds:null,nvrStatus:{},problems:[{tab:'',nvr:'',issue:'The recording check has not finished'}],...o}});

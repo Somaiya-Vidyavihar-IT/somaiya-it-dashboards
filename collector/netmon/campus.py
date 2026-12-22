@@ -56,11 +56,13 @@ def assign(email_cfg, names):
 
 
 def limit(email_cfg, assigned, serves):
-    """A copy of email_cfg with only the entities on a campus in serves. Problems about no entity are kept."""
+    """A copy of email_cfg with only the entities on a campus in serves. Problems about no entity are kept.
+    monitorInUse: some entity in the whole tab, on any campus, is marked Monitor = Yes."""
     mine = {e for e, code in assigned.items() if code in serves}
     out = dict(email_cfg)
     for key in ("sites", "modes", "recordingHours", "campus", "entityRows"):
         out[key] = {e: v for e, v in email_cfg[key].items() if e in mine}
     out["monitor"] = [e for e in email_cfg["monitor"] if e in mine]
+    out["monitorInUse"] = bool(email_cfg["monitor"])
     out["problems"] = [p for p in email_cfg["problems"] if "entity" not in p or p["entity"] in mine]
     return out

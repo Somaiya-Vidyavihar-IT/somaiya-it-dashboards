@@ -1,6 +1,6 @@
 # netmon: campus network collector and API
 
-Backend for the hub's **Network Monitoring** dashboard (`site/network-monitoring/`) and **CCTV Monitoring** dashboard (`site/cctv-monitoring/`, see [CCTV dashboard](#cctv-dashboard)). It runs on a campus Windows host, never on GitHub Pages.
+Backend for the hub's **Network Monitoring** dashboard (`site/network-monitoring/`) and **CCTV Monitoring** dashboard (`site/cctv-monitoring/`, see [CCTV dashboard](#cctv-dashboard)). It runs on a campus server (Ubuntu or Windows), never on GitHub Pages. Several servers can share one CCTV sheet, each checking its own campuses (see [Campuses](#campuses-campus)).
 
 - **Collector:** logs in over SSH with a read-only account and sends only `show` commands to the Nexus 9K core, the Catalyst / SG / CBS / C1300 distribution and access switches, and the Aruba WLCs. The workflow follows the network team's LLD: sweep the configured subnets for TCP/22, log in, `show version`, CDP + LLDP neighbours, crawl new neighbours inside the configured subnets, then write reports.
 - **Outputs** (in `data_dir`): `latest.json` (the dashboard snapshot), timestamped snapshots, `inventory-latest.xlsx` (Devices, Connectivity Matrix, Access Points, Problem Ports, Findings, Neighbours) and `topology-latest.dot` (Graphviz).
@@ -46,11 +46,31 @@ Nothing here writes to devices. Every command is asserted at import time to star
 
 **Uplink load (`netmon-uplinks`).** `C:\netmon\netmon uplinks` reads the outgoing rate of every uplink port (output rate against the port's bandwidth; a port-channel is shown as the bundle plus its member ports) and writes `data\uplinks.json`. Core and distribution switches are read every 10 minutes, other switches when their last reading is 30 minutes old or more. Task Scheduler stops a round after 9 minutes, so the poller starts no switch after 7 minutes and writes its results as it goes; switches it did not reach are read first in the next round (core and distribution first, then the oldest readings). Task Scheduler history showing LastTaskResult `0x41306` for `netmon-uplinks` means a round was stopped at the time limit. Only the credential set that last worked for that switch is tried (no failed-login attempts added). An uplink at 75 % or more outgoing raises an alert at the first reading and clears when it drops below 75 %. SG / CBS / C1300 switches give byte totals, not a rate (`show interfaces counters`), so the poller reads the link speeds (`show interfaces status`) and then each uplink's counters (`show interfaces counters gi26`, port by port, because an SG300-28 garbles the full table) twice, 30 seconds apart, in one login: the rate is the bytes sent in between divided by the time (network team choice, 2026-11-27). Each such switch keeps a worker busy for about 30 seconds longer. Numbers too wide for their column (C1300) continue on the next line and are joined; a line the reader does not recognise ends the block, so numbers after it are never filed under the wrong heading; a port that is down (no speed), missing from the counters or whose counters were reset between the readings shows "Not read" with the reason. Bundles on these switches are not read yet, so their uplinks are shown as single ports. The page shows this on the "Uplink load" tab, an Overview tile and rows in the switch dialog.
 
-**API:** `GET /api/v1/uplinks` returns that file (`{}` before the first round); `POST /api/v1/forget` (body `{"ip": "10.0.0.5"}`) removes a Down or SSH-failed switch (never a core seed). Both are for the network team only; the forget request is written to `audit.log`. `API_VERSION` is 5.
+**API:** `GET /api/v1/uplinks` returns that file (`{}` before the first round); `POST /api/v1/forget` (body `{"ip": "10.0.0.5"}`) removes a Down or SSH-failed switch (never a core seed). Both are for the network team only; the forget request is written to `audit.log`. `API_VERSION` is 6.
 
 **Switch terminal.** `netmon/terminal.py` and `netmon/termlogin.py` serve a live command line to one switch at a time (`/api/v1/terminal/*`, shown on the page as a button in the switch details). It uses only the login set remembered for that switch. Who sees it: only the people in `[terminal] users` in `config.toml` (they must also be in `server.network_team`; `/api/v1/me` answers `canTerminal`). The list is empty by default. Adding or removing a person needs a restart of `netmon-api`. Sessions end after 5 minutes idle, when the sign-in ends or the browser is gone; at most 3 run at once. Typed text and switch output are never logged; the audit log has only the open and close lines. This is the one place where the collector side sends what a person types; everything else stays show-only.
 
 **No SSH from the collector.** A neighbour switch whose management IP is in a configured subnet but does not answer tcp/22 from the collector is listed as its own switch (state "No SSH from collector", linked under the switch that sees it, with a `no-ssh` warning finding) instead of only an info finding. The 15-minute check skips it. Reconnect on it checks tcp/22 first and logs in only if it now answers; the switches behind it are crawled by the next full run. Output goes to `data\refresh.log`; the result to `data\refresh-status.json`.
+
+## Install or update on Ubuntu
+
+`deploy/setup-ubuntu.sh` installs or updates the code, the Python packages, the `netmon` command and the systemd units. Python must be 3.11 or newer.
+
+```bash
+sudo bash setup-ubuntu.sh <commit>           # 7 to 40 characters, already on GitHub; use this script from that same commit
+bash setup-ubuntu.sh --render <folder>       # only write the command and the units into a folder, to look at them
+```
+
+What it does, in order: downloads the commit beside the running version, runs the unit tests as user `netmon`, writes the release number (the first 7 characters) to `collector/RELEASE`, swaps the new version in, writes the units. If a step before the swap fails, the running version is not changed. If a unit test fails, run it again first: one timing test has failed under load and passed on the rerun.
+
+What it never does: enable, start or restart a service, or change `config.toml`, `/etc/netmon`, `tls`, `secrets`, `data` or any `*.service.d` drop-in. After it, by hand:
+
+1. New server only: create `/opt/netmon/config.toml` from `config.example.toml` with the Linux paths, and `/etc/netmon/passwords.env`.
+2. `sudo netmon check-config`. **Updating from a version before `[campus]`:** add that section to `config.toml` before running the script. The timed jobs use the new code from the swap on and stop with an error without it.
+3. `sudo systemctl restart netmon-api`. The API runs the old code until then. Every start uses one login attempt on each NVR whose login is not on hold.
+4. New server only: enable the timers it needs.
+
+The script ends by printing the command that goes back to the previous version. Going back does not change the units back.
 
 ## Install on the collector host (Windows 10/11 or Windows Server)
 
@@ -93,7 +113,7 @@ A plain-language, step-by-step guide for the network team is kept in the network
     curl.exe -k https://localhost:8443/api/v1/health
     ```
     `install-tasks.ps1` registers `netmon-full-run`, `netmon-reach`, `netmon-uplinks`, `netmon-wlc`, `netmon-apsaver` and `netmon-api`. When updating an older install, re-run it elevated so `netmon-uplinks` and `netmon-wlc` are created, and restart `netmon-api`.
-11. **Hub.** Set `netmonApiBase` in `site/config.js` to `https://netmon.somaiya.edu:8443` and publish (`dev` first).
+11. **Hub.** Add the server's address to its campuses in `site/config.js` (`campuses`, see the [main README](../README.md#campuses)) and publish (`dev` first).
 
 ### Commands added in this release
 
@@ -141,6 +161,44 @@ The CCTV page shows cameras and NVRs up or down, the NVR inventory, and everythi
 - **Down since:** the collector's own history (`data\state\cctv-reach.json`): "observed" (exact to one round) when a device that answered earlier stops answering; "at least since" when it was already down the first time it was checked.
 - **Setup:** copy the key to `service_account_file`, set `source`, `sheet_id` and `viewers` in `[cctv]` (and `sheet_tabs` only if the Email Config tab has no Monitor column yet), run `C:\netmon\netmon check-config` and `C:\netmon\netmon cctv`, then restart `netmon-api`.
 
+### Campuses (`[campus]`)
+
+Several servers can read the same sheet. The sheet says which campus an entity is on; `config.toml` says which campuses a server checks. A server reads, pings and emails about only its own entities (`netmon/campus.py`).
+
+**In the sheet**
+
+- A tab named `Campuses` with the header `Code | Name`, one row per campus. Codes are 2 to 12 letters, digits or `-`.
+- A column with the header `Campus` (exactly) in the Email Config tab, holding one code per entity.
+
+**In `config.toml`**
+
+```toml
+[campus]
+serves = ["<CODE>"]          # required in sheet mode, no default; may be several codes
+report_unassigned = true     # on exactly one server
+```
+
+List each code on **one** server only, or two servers email about the same entity. A change to `serves` needs a restart of `netmon-api` and counts from its first round.
+
+| Entity with Monitor = Yes | Result |
+|---|---|
+| Code in `serves` | Checked and emailed by this server |
+| Another code from the Campuses tab | Left to its own server; nothing is reported here |
+| Blank or unknown code | Not checked anywhere; the `report_unassigned` server lists it as a sheet problem |
+| Campus column or Campuses tab missing or unreadable | The last good list is kept and the problem is reported. A server that never had a good list checks nothing and says so |
+
+Good to know:
+
+- A code in `serves` that is not in the Campuses tab is always reported.
+- An entity listed in `cctv.sheet_tabs` without a campus is reported while that list is in use.
+- Setting a server's last entity to Monitor = No stops its checks. The previous list is kept only when no entity on any campus is marked Yes.
+- After a change to `serves`, the recording check waits until a camera check with the new campuses has finished, so it never logs in to another server's NVRs.
+- **Not reported by the collector:** an entity whose code is in the Campuses tab but in no server's `serves`. The CCTV page shows such a campus as "not loaded" only if it is listed in `site/config.js`. Set up the server before giving entities its code.
+- When an entity moves to another campus, each server sees it at its next sheet read, so for up to `sheet_minutes` (15) both or neither may check it. **Check now** on both servers ends that at once.
+- System emails say which server they are from: `[CCTV <CODE>] Monitoring problems to fix`. Entity emails do not change.
+- `cctv.json` carries `campus` on every device and sheet problem, `campuses` and `entityCampus`. `/api/v1/me` and `/api/v1/cctv/me` carry `campuses` and `release`.
+- One server cannot check two campuses that use the same addresses: a repeated IP on one server is a sheet problem. On different servers it is fine.
+
 ### Emails (sheet mode, `netmon/cctv_mail.py`)
 
 Sent as `mail_from` (itsurveillance@somaiya.edu). **Each entity's switch and all recipients are in the sheet's `email_config_tab`** ("Email Config"), read separately from the camera tabs, so a missing or broken email tab never stops monitoring (emails just count as Off):
@@ -152,7 +210,7 @@ VTI            | Test   | spoc@...| cc@...| partner@... | head@...
 
 **Emails** (header `Emails`, also `Email switch`, `Emails switch` or `Email alerts`) is one switch per entity, case and surrounding spaces ignored: **Off** = nothing is sent for that entity (its outages are still remembered, so switching it on later sends no old news, and its mails still waiting are dropped); **Test** = everything only to `email_team`, with "[TEST]" and the would-be recipients in the text; **On** = the real recipients. A blank cell or no Emails column means Test; any other value, or two switch columns that disagree, means Test plus a sheet problem, so a mistake never mails anyone outside the team. An unreadable tab means Off. On the Connection tab an entity is **Live** (On) or **Trial (Test)** / **Trial (Off)**. The old A1 `Emails | On` switch row is no longer used: if it is still there it is ignored and listed as a sheet problem until it is deleted. Switching an entity from Test to On does not resend escalations already sent in Test; its next daily report shows everything down.
 
-`Institute Name` is the monitored tab's name. **IT SPOC** and **Vendor** / **Partner** cells are To; **CC** and **SVV IT SPOC** cells are Cc; a header starting with `To ` or `CC ` decides instead (e.g. `To SVV IT SPOC`); **Escalation** cells are added only to escalations. `email_team` (its own list under `[cctv]`; it never falls back to `server.network_team`, which is only dashboard access) gets every Test mail and is copied on urgent mails and escalations; if it is empty, those go to nobody (check-config warns). The daily system-problem mail and the "stopped checking" mail go To `system_to` (blank = `email_team`) and Cc `system_cc`, never marked [TEST], and are not sent when every entity is Off. Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
+`Institute Name` is the monitored tab's name. **IT SPOC** and **Vendor** / **Partner** cells are To; **CC** and **SVV IT SPOC** cells are Cc; a header starting with `To ` or `CC ` decides instead (e.g. `To SVV IT SPOC`); **Escalation** cells are added only to escalations. `email_team` (its own list under `[cctv]`; it never falls back to `server.network_team`, which is only dashboard access) gets every Test mail and is copied on urgent mails and escalations; if it is empty, those go to nobody (check-config warns). The daily system-problem mail and the "stopped checking" mail go To `system_to` (blank = `email_team`) and Cc `system_cc`, never marked [TEST], and are not sent when every entity is Off. The subject of both names the server, e.g. `[CCTV <CODE>] Monitoring problems to fix`. Cells that are not one valid address, columns without a known header, duplicate entities and monitored entities without an IT SPOC are listed as sheet problems (tab "Email Config").
 
 | Email | When | To |
 |---|---|---|

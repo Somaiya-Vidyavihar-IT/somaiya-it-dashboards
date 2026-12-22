@@ -320,6 +320,14 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  h=await open(SHARED,{[NORTH]:{codes:['AAA']}});assert.equal(text(h,'campus-note'),'South not loaded: its server does not check this campus. Totals are partial.');
  h.choose('BBB');assert.equal(h.el('stats').innerHTML,'');assert.ok(h.el('cam-rows').innerHTML.includes('No CCTV data loaded.'));
 
+ // A server that covers none of its campuses: no zeros, and the reason from its sheet problems.
+ {const none=why=>{const s=camp([]);Object.assign(s,{sheetProblems:[why]});return s},unread={tab:'Email Config',row:null,text:'',campus:null,issue:'Campus could not be read (no Campus column); nothing is checked until it can be read'};
+  let x=await open(TWO,pair({},{snap:none(unread)}));assert.equal(text(x,'campus-note'),'South not loaded: '+unread.issue+'. Totals are partial.');assert.ok(tile(x,'CAMERAS UP').includes('<strong>2 / 2<'));
+  x.choose('BBB');assert.equal(x.el('stats').innerHTML,'','No zeros');
+  x=await open(ONE.map(c=>({...c,cctv:NORTH})),{[NORTH]:{snap:none(unread)}});assert.equal(x.el('stats').innerHTML,'');assert.equal(text(x,'data-note'),'No CCTV data: '+unread.issue+'.');
+  const typo=camp(['AAA']);typo.sheetProblems.push({tab:'Campuses',row:null,text:'BBB',campus:null,issue:'this server is set to check BBB, which is not in the Campuses tab, so nothing is checked for it'});
+  x=await open(SHARED,{[NORTH]:{codes:['AAA','BBB'],snap:typo}});assert.ok(text(x,'campus-note').startsWith('South not loaded: this server is set to check BBB, which is not in the Campuses tab'),text(x,'campus-note'));}
+
  // The same address on both campuses: a fault on one never marks the other.
  h=await open(TWO,pair({snap:camp(['AAA'],{recording:{notOnNvr:[{tab:'Lab',ip:'192.0.2.11',name:'Lab Lobby',row:3}]}})}));
  {const rows=h.el('cam-rows').innerHTML.split('</tr>').filter(t=>t.includes('Not on NVR'));assert.equal(rows.length,1);assert.ok(rows[0].includes('Lab Lobby'));
