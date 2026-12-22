@@ -15,6 +15,7 @@
   python -m netmon [--config PATH] ntp-set --mark-tested "CBS350 3.5" --ip 10.0.0.1 --by NAME
   python -m netmon [--config PATH] ntp-set --clear-journal 10.0.0.1 --by NAME
   python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr | hikvision
+  python -m netmon [--config PATH] publish [--all]
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] cctv-recording
   python -m netmon [--config PATH] check-config
@@ -77,6 +78,9 @@ def main(argv=None):
     fg.add_argument("--locked", action="store_true", help=argparse.SUPPRESS)  # the API already took refresh.lock
     sub.add_parser("cctv", help="check cameras and NVRs once (the API does this every few minutes)")
     sub.add_parser("cctv-recording", help="check what the NVRs record, once (the API does this every recording_minutes)")
+    pb = sub.add_parser("publish", help="copy the dashboard files that changed to the two private Google Sheets in [publish], "
+                                        "for viewing off campus (no switch or NVR login)")
+    pb.add_argument("--all", action="store_true", help="send every file again, also unchanged ones")
     mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the Emails switches)")
     mt.add_argument("--to", required=True)
     s = sub.add_parser("serve", help="HTTPS API for the hub page")
@@ -153,6 +157,9 @@ def main(argv=None):
         change = {"apply": True, "by": args.by} if args.apply else {}
         return ntpset.run(cfg, every=args.all, institutes=args.institute, ips=args.ip, pilot=args.pilot, samples=args.samples,
                           **change)
+    if args.cmd == "publish":
+        from .publish import publish
+        return publish(cfg, everything=args.all)
     if args.cmd == "cctv-recording":
         return _cctv_recording(cfg)
     if args.cmd == "cctv-mail-test":
@@ -257,6 +264,9 @@ def main(argv=None):
             print("  CCTV: off (set cctv.sheet_id with source = \"sheet\", or cctv.solarwinds_host)")
         if cc["enabled"] and not cc["viewers"]:
             print("  WARNING: cctv.viewers is empty; nobody can open the CCTV dashboard.")
+        copies = cfg["publish"]
+        print(f"  Off-campus copy: network {'on' if copies['network_sheet_id'] else 'off'}, "
+              f"CCTV {'on' if copies['cctv_sheet_id'] else 'off'}")
         sv = cfg["ap_saver"]
         if sv["enabled"]:
             print(f"  AP saver: LOG-ONLY, APs in {', '.join(sv['ap_subnets'])}, checks {sv['start']}-{sv['end']} IST, "

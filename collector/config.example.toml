@@ -151,6 +151,14 @@ camera_ranges = []                        # untagged nodes in these CIDRs are ca
 ipam_ranges = []                          # CCTV subnets in SolarWinds IPAM: live IPs here that SolarWinds
                                           # does not poll are listed as "Not in SolarWinds"
 
+# Off-campus copy (`netmon publish`, timer netmon-publish every 5 minutes, Ubuntu only): the dashboard files, compressed,
+# in two private Google Sheets that the pages read when this server cannot be reached. Each sheet has one tab named
+# "Copy" and is shared with the account in cctv.service_account_file as Editor and with that dashboard's viewers as
+# Viewer, link sharing off. Never the CCTV source sheet: the cells are overwritten.
+[publish]
+network_sheet_id = ""                     # e.g. "<SHEET_ID>" (between /d/ and /edit in its address); blank = off
+cctv_sheet_id = ""                        # a second, different sheet; blank = off
+
 # AP power-saving pilot, LOG-ONLY (`netmon apsaver`, task netmon-apsaver every 10 minutes). From start to end
 # (IST) it reads the client count of the APs whose IP is in ap_subnets ('show ap active' on their WLC only) and
 # records which AP ports it WOULD turn off (0 clients on zero_checks checks in a row) and back on at end.

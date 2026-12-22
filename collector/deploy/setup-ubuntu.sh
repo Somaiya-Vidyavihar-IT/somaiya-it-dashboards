@@ -95,6 +95,7 @@ EOF
   render_job "$1" uplinks 9min 'OnCalendar=*:00/10'
   render_job "$1" wlc 20min 'OnCalendar=*:20'
   render_job "$1" apsaver 5min 'OnCalendar=*:00/10'
+  render_job "$1" publish 3min 'OnCalendar=*:03/5'
 }
 
 # ---- install ----

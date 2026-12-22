@@ -166,6 +166,7 @@ def validate(raw):
     campus = validate_campus(raw.get("campus", {}), required=cctv["enabled"] and cctv["source"] == "sheet")
     ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
     return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "campus": campus, "cctv": cctv,
+            "publish": validate_publish(raw.get("publish", {}), cctv),
             "ap_saver": ap_saver,
             "ntp": validate_ntp(raw.get("ntp", {})),
             "terminal": validate_terminal(raw.get("terminal", {}), srv["network_team"])}
@@ -270,6 +271,24 @@ DEFAULT_NVR_NAME_PATTERN = r"(?<![A-Za-z])NVR(?![A-Za-z])"  # SAV-PHY-NVR-1, D.e
 DEFAULT_SA_FILE = r"C:\netmon\secrets\cctv-sheet.json"
 
 
+SHEET_ID = re.compile(r"[A-Za-z0-9_-]{20,100}")
+
+
+def validate_publish(raw, cctv):
+    """[publish]: the two private Google Sheets that hold the off-campus copy; a blank ID is off. publish overwrites
+    cells, so neither may be the CCTV source sheet, and the two viewer lists differ, so they may not be one sheet."""
+    out = {}
+    for key in ("network_sheet_id", "cctv_sheet_id"):
+        out[key] = str(raw.get(key, "")).strip()
+        if out[key] and not SHEET_ID.fullmatch(out[key]):
+            raise ConfigError(f"publish.{key} must be the long ID from the sheet's address (between /d/ and /edit)")
+        if out[key] and out[key] == cctv["sheet_id"]:
+            raise ConfigError(f"publish.{key} is the CCTV source sheet (cctv.sheet_id): use a separate, empty sheet")
+    if out["network_sheet_id"] and out["network_sheet_id"] == out["cctv_sheet_id"]:
+        raise ConfigError("publish.network_sheet_id and publish.cctv_sheet_id must be two different sheets")
+    return out
+
+
 def validate_cctv(raw):
     """[cctv]: cameras and NVRs, listed by SolarWinds (source = "solarwinds") or by the CCTV Google Sheet and
     checked by the collector itself (source = "sheet"). Disabled (enabled = False) until that source is set."""
@@ -347,7 +366,7 @@ def validate_cctv(raw):
     cc["sheet_id"] = str(cc["sheet_id"]).strip()
     if cc["source"] == "sheet":
         cc["enabled"] = bool(cc["sheet_id"])
-        if cc["enabled"] and not re.fullmatch(r"[A-Za-z0-9_-]{20,100}", cc["sheet_id"]):
+        if cc["enabled"] and not SHEET_ID.fullmatch(cc["sheet_id"]):
             raise ConfigError("cctv.sheet_id must be the long ID from the sheet's address (between /d/ and /edit)")
         tabs = cc["sheet_tabs"]
         if not isinstance(tabs, list) or not all(isinstance(t, str) and t.strip() for t in tabs):

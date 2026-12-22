@@ -17,6 +17,7 @@ Nothing here writes to devices. Every command is asserted at import time to star
 | `netmon-uplinks` | every 10 minutes (stopped after 9) | `python -m netmon uplinks` (outgoing load of uplink ports; read-only `show` commands) |
 | `netmon-wlc` | every hour at :20 (stopped after 20 min) | `python -m netmon wlc` (Aruba WLCs read again; the snapshot's AP data is rebuilt, no switch logins) |
 | `netmon-apsaver` | every 10 minutes (stopped after 5 min) | `python -m netmon apsaver` (AP power-saving pilot, log-only; does nothing unless `[ap_saver] enabled = true`) |
+| `netmon-publish` (Ubuntu only) | every 5 minutes, at :03, :08, ... (stopped after 3 min) | `python -m netmon publish` (copies changed dashboard files to two private Google Sheets; does nothing unless `[publish]` is set) |
 | `netmon-api` | at startup, auto-restart | `python -m netmon serve` |
 | Run now (dashboard) | on demand, IT Network Team | same as the full run; one run at a time |
 | CCTV: SolarWinds read | every `cctv.poll_minutes` (5) inside `netmon-api`, and on demand | `python -m netmon cctv` runs one read by hand |
@@ -51,6 +52,22 @@ Nothing here writes to devices. Every command is asserted at import time to star
 **Switch terminal.** `netmon/terminal.py` and `netmon/termlogin.py` serve a live command line to one switch at a time (`/api/v1/terminal/*`, shown on the page as a button in the switch details). It uses only the login set remembered for that switch. Who sees it: only the people in `[terminal] users` in `config.toml` (they must also be in `server.network_team`; `/api/v1/me` answers `canTerminal`). The list is empty by default. Adding or removing a person needs a restart of `netmon-api`. Sessions end after 5 minutes idle, when the sign-in ends or the browser is gone; at most 3 run at once. Typed text and switch output are never logged; the audit log has only the open and close lines. This is the one place where the collector side sends what a person types; everything else stays show-only.
 
 **No SSH from the collector.** A neighbour switch whose management IP is in a configured subnet but does not answer tcp/22 from the collector is listed as its own switch (state "No SSH from collector", linked under the switch that sees it, with a `no-ssh` warning finding) instead of only an info finding. The 15-minute check skips it. Reconnect on it checks tcp/22 first and logs in only if it now answers; the switches behind it are crawled by the next full run. Output goes to `data\refresh.log`; the result to `data\refresh-status.json`.
+
+## Off-campus copy (`[publish]`, `netmon/publish.py`)
+
+`netmon publish` copies the files the API serves to two private Google Sheets, so the dashboards can show a recent, view-only copy when this server cannot be reached. Runs, checks, refreshes, removals and the terminal are never available through it. It logs in to no switch or NVR.
+
+| Setting | Files copied |
+|---|---|
+| `network_sheet_id` | `latest.json`, `reachability.json`, `uplinks.json` |
+| `cctv_sheet_id` | `cctv.json` |
+
+- **What leaves the campus:** these files complete, with names, IPs, serials, MACs and faults, and in `cctv.json` also the email recipients. No passwords are in them. The cells are compressed, not encrypted: only the sheet's sharing protects them.
+- **Setup:** two new spreadsheets with one tab named `Copy`, link sharing off. Share both with the account in `cctv.service_account_file` as Editor and each with its dashboard's viewers as Viewer. Put the two IDs under `[publish]`, run `sudo netmon check-config` and `sudo netmon publish`, then enable `netmon-publish.timer`. A blank ID is off. The CCTV source sheet is refused, and the account stays Viewer there.
+- **Each round** sends the files that changed plus the time of the copy, in one request per sheet. After an error (exit code 1, reason in `logs/netmon-publish.log`) the next round sends the same files again. Exit code 2: another publish was running.
+- **`sudo netmon publish --all`** sends every file again. Use it after someone changed or cleared the cells by hand: netmon remembers what it sent (`data/state/publish.json`) and does not read the sheet.
+- **Access** has two places: the server list (`network_team`, `cctv.viewers`) and the sheet's sharing. Add or remove a person in both.
+- **Ubuntu only:** `install-tasks.ps1` creates no Windows task for it.
 
 ## Install or update on Ubuntu
 
@@ -278,7 +295,7 @@ The token also carries the hub's read-only Sheets scope, because the hub shares 
 
 ## Data handling
 
-`data_dir` holds switch names, IPs, serials and topology, and camera/NVR names and IPs: treat it as internal. Snapshots, reports and captures are pruned after `keep_days`. Lost links stay flagged until they age out. Back up `config.toml`; `data_dir` can be rebuilt by running the collector.
+`data_dir` holds switch names, IPs, serials and topology, and camera/NVR names and IPs: treat it as internal. With `[publish]` set, part of it is also in two private Google Sheets (see [Off-campus copy](#off-campus-copy-publish-netmonpublishpy)). Snapshots, reports and captures are pruned after `keep_days`. Lost links stay flagged until they age out. Back up `config.toml`; `data_dir` can be rebuilt by running the collector.
 
 ## Development
 
