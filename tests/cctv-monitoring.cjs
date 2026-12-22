@@ -3,7 +3,8 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const root=path.join(__dirname,'..');const html=fs.readFileSync(path.join(root,'site/cctv-monitoring/index.html'),'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(script);
-const campusJs=fs.readFileSync(path.join(root,'site/shared/campus.js'),'utf8');
+const campusJs=fs.readFileSync(path.join(root,'site/shared/campus.js'),'utf8'),copyJs=fs.readFileSync(path.join(root,'site/shared/copy.js'),'utf8');
+const zlib=require('node:zlib'),{createHash}=require('node:crypto');
 
 assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(script),'CCTV page keeps tokens and data in memory only');
 assert.ok(script.includes("Authorization:'Bearer '+accessToken"),'API calls carry the shared Google token');
@@ -29,23 +30,36 @@ const snapshot={schema:1,generatedAt:'2026-11-10T06:00:00Z',nodesRead:2847,
 function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false,disabled:false,title:'',open:false,dataset:{},
  classList:{set:new Set(),toggle(c,on){on===undefined?(this.set.has(c)?this.set.delete(c):this.set.add(c)):on?this.set.add(c):this.set.delete(c)},add(c){this.set.add(c)},remove(c){this.set.delete(c)},contains(c){return this.set.has(c)}},
  listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},click(){},remove(){}};}
+// An off-campus copy as `netmon publish` writes it: A1 and the parts of cctv.json in column B.
+function sheetCopy(snap,copiedAt=new Date().toISOString()){
+ const raw=JSON.stringify(snap),cells=zlib.gzipSync(raw).toString('base64').match(/.{1,400}/g);
+ return {A1:JSON.stringify({v:1,copiedAt,files:{cctv:{column:'B',cells:cells.length,digest:createHash('sha256').update(raw).digest('hex').slice(0,16)}}}),B:cells};
+}
+// sheets[id] is that spreadsheet: a sheetCopy, an HTTP status, or an Error to throw. Only the configured cctvCopy IDs may be read.
+function sheetAnswer(url,campuses,sheets){
+ const u=new URL(url),id=u.pathname.split('/')[3];assert.ok(campuses.some(c=>c.cctvCopy===id),'Only the configured copy is read: '+url);
+ const sheet=sheets[id];if(sheet instanceof Error)throw sheet;
+ if(typeof sheet==='number')return {ok:false,status:sheet,json:async()=>({})};
+ return {ok:true,status:200,json:async()=>({valueRanges:u.searchParams.getAll('ranges').map(x=>({range:x,values:[x==='Copy!A1'?[sheet.A1]:sheet.B]}))})};
+}
 // campuses: the config.js list. routes(path, method, server address) answers for every server; an address that is not in the list is an error.
-function harness(campuses,routes){
+function harness(campuses,routes,sheets={}){
  const bases=[...new Set(campuses.map(c=>c.cctv).filter(Boolean))],campusCols=[...html.matchAll(/class="campus-col"/g)].map(()=>makeEl('campus-col'));
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
  const calls=[],blobs=[];let callback;
  const oauth={initTokenClient(opts){assert.ok(opts.scope.includes('spreadsheets.readonly')&&opts.scope.includes('userinfo.email'));callback=opts.callback;return {requestAccessToken(){}}},hasGrantedAllScopes(){return true}};
  const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',campuses},google:{accounts:{oauth2:oauth}},addEventListener(){}};
- const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization});
+ const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization,timeout:opts.signal?.ms});
   if(url.includes('userinfo'))return {ok:true,json:async()=>({email:'guard@somaiya.edu'})};
+  if(url.startsWith('https://sheets.googleapis.com/'))return sheetAnswer(url,campuses,sheets);
   const base=bases.find(b=>url.startsWith(b+'/'));assert.ok(base,'The token goes only to addresses in config.js: '+url);
   const route=await routes(url.slice(base.length),opts.method||'GET',base);
   if(route instanceof Error)throw route;
-  return {ok:route.status<300,status:route.status,json:async()=>route.body};};
- class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
- const ctx={console,window,google:window.google,Intl,Date,URL:{createObjectURL:()=>'blob:x',revokeObjectURL(){}},Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,Math,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
+  return {ok:route.status<300,status:route.status,json:async()=>{if(route.body instanceof Error)throw route.body;return route.body}};};
+ class FakeBlob extends Blob{constructor(parts,o){super(parts,o);if(o?.type==='text/csv')blobs.push(parts.join(''))}}
+ const ctx={console,window,google:window.google,Intl,Date,URL:{createObjectURL:()=>'blob:x',revokeObjectURL(){}},Blob:FakeBlob,AbortSignal:{timeout:ms=>({ms})},Response,DecompressionStream,URLSearchParams,atob,Object,Error,Set,Map,String,Number,Promise,Math,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
   document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(q){return q==='.campus-col'?campusCols:[]},addEventListener(){},createElement(){return makeEl('a')},body:{appendChild(){}}}};
- vm.createContext(ctx);vm.runInContext(campusJs,ctx);vm.runInContext(script,ctx);
+ vm.createContext(ctx);vm.runInContext(campusJs,ctx);vm.runInContext(copyJs,ctx);vm.runInContext(script,ctx);
  return {ctx,campusCols,choose(code){const s=elements.get('campus-select');s.value=code;s.listeners.change()},el:id=>elements.get(id),calls,blobs,connect:async()=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:'fixture-token',expires_in:3600});}};
 }
 const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya.edu',canRefresh:true,apiVersion:3}}:p==='/api/v1/cctv/status'?{status:200,body:{poll:{state:'ok',ok:true,lastSuccessAt:snapshot.generatedAt,finishedAt:snapshot.generatedAt},polling:false,pollMinutes:5}}:p==='/api/v1/cctv/snapshot'?{status:200,body:snapshot}:p==='/api/v1/cctv/refresh'&&m==='POST'?{status:202,body:{started:true}}:{status:404,body:{error:'Not found'}};
@@ -362,5 +376,87 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   assert.ok(h.el('server-rows').innerHTML.includes('&lt;img')&&h.el('cam-rows').innerHTML.includes('&lt;img')&&h.el('server-warn').innerHTML.includes('&lt;img'));}
  h=harness([],viewer);await h.connect();assert.ok(text(h,'data-note').includes('campuses in config.js'));
 
- console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now, several campuses.');
+ // ---------- off-campus copy (made-up sheet IDs) ----------
+ const COPY_N='made-up-north-copy',COPY_S='made-up-south-copy',GOOGLE='https://sheets.googleapis.com/',LOST=()=>new TypeError('Failed to fetch');
+ const HOME=[{code:'AAA',name:'North',cctv:NORTH,cctvCopy:COPY_N}],BOTH=[HOME[0],{code:'BBB',name:'South',cctv:SOUTH,cctvCopy:COPY_S}];
+ const NO_ACCESS='This account cannot open the off-campus copy. Ask the IT team for access, or use the campus network or VPN.',ELSEWHERE='Works on campus or VPN';
+ const ago=min=>new Date(Date.now()-min*60000).toISOString(),load=x=>vm.runInContext('loadAll()',x.ctx),reads=x=>x.calls.filter(c=>c.url.startsWith(GOOGLE)).length;
+ const away=async(campuses,w,sheets)=>{const x=harness(campuses,world(w),sheets);await x.connect();return x};
+ const isCopy=(x,yes,why)=>assert.equal(x.el('copy-note').hidden,!yes,why+': '+text(x,'copy-note'));
+
+ // off campus: the copy is shown, and nothing can be started from it.
+ {const x=await away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:sheetCopy(camp(['AAA']),'2026-12-22T10:10:00Z')});
+  isCopy(x,true,'off campus');assert.ok(text(x,'copy-note').endsWith('Off campus: copy from 22 Dec 2026, 15:40 IST. Check now and Check recordings now work on campus or VPN.'),text(x,'copy-note'));
+  assert.ok(x.el('cam-rows').innerHTML.includes('Lab Lobby')&&x.el('nvr-rows').innerHTML.includes('Lab NVR'));assert.ok(tile(x,'CAMERAS UP').includes('<strong>2 / 2<'));
+  assert.ok(text(x,'data-note').startsWith('Checked 13 Nov 2026, 11:30 IST'),'The time of the data stays: '+text(x,'data-note'));assert.equal(x.el('data-note').classList.contains('error-note'),false);
+  assert.equal(text(x,'data-label'),'Campus CCTV API · Off-campus copy');assert.equal(text(x,'access-note'),'Viewing the off-campus copy');assert.ok(x.el('server-rows').innerHTML.includes('<span class="badge warn">Off-campus copy</span>'));
+  assert.equal(x.el('cert-help').hidden,false,'A new computer on campus also lands here');
+  for(const id of ['poll-now','rec-now']){assert.equal(x.el(id).hidden,false,id);assert.equal(x.el(id).disabled,true,id);assert.equal(x.el(id).title,ELSEWHERE)}
+  await x.el('poll-now').listeners.click();await x.el('rec-now').listeners.click();assert.deepEqual(posts(x),[]);
+  assert.ok(x.calls.filter(c=>c.url.startsWith(GOOGLE)).every(c=>c.auth==='Bearer fixture-token'&&c.method==='GET'));
+  // Every later load asks the server first; an unchanged copy is not read again.
+  x.calls.length=0;await load(x);assert.equal(x.calls[0].url,NORTH+'/api/v1/cctv/me');assert.equal(reads(x),1);isCopy(x,true,'still off campus');assert.ok(x.el('cam-rows').innerHTML.includes('Lab Lobby'));}
+ // slow address: 8 seconds for the first request of a load, 20 for the others.
+ {const x=await away(HOME,{[NORTH]:{codes:['AAA']}},{}),times=()=>x.calls.filter(c=>c.url.startsWith(NORTH)).map(c=>c.timeout);
+  assert.deepEqual(times(),[8000,20000,20000]);x.calls.length=0;await vm.runInContext('loadAll(true)',x.ctx);assert.deepEqual(times(),[8000,20000]);assert.ok(x.calls[0].url.endsWith('/status'));
+  // The list is known but the first status was lost: that status is the first request of the next load.
+  const w={[NORTH]:{codes:['AAA'],fail:p=>p.endsWith('/status')&&LOST()}},v=await away(HOME,w,{[COPY_N]:403});w[NORTH].fail=null;v.calls.length=0;await load(v);assert.deepEqual(v.calls.map(c=>c.timeout),[8000,20000]);
+  const y=await away(HOME.map(({cctvCopy,...c})=>c),{[NORTH]:{codes:['AAA']}});assert.ok(y.calls.filter(c=>c.url.startsWith(NORTH)).every(c=>c.timeout===20000),'No copy: 20 seconds as before');
+  const late=Object.assign(Error('timed out'),{name:'TimeoutError'}),z=await away(HOME,{[NORTH]:{codes:['AAA'],fail:late}},{[COPY_N]:sheetCopy(camp(['AAA']))});isCopy(z,true,'an address that never answers');
+  const cut=await away(HOME,{[NORTH]:{codes:['AAA'],fail:p=>p.endsWith('/snapshot')&&{status:200,body:late}}},{[COPY_N]:sheetCopy(camp(['AAA']))});isCopy(cut,true,'the answer stops half way');}
+ // short drop: one failed load keeps the live data, the second in a row shows the copy.
+ {const w={[NORTH]:{codes:['AAA']}},x=await away(HOME,w,{[COPY_N]:sheetCopy(camp(['AAA']))});isCopy(x,false,'live');
+  w[NORTH].fail=LOST();await load(x);isCopy(x,false,'one failed load');assert.equal(reads(x),0);assert.ok(text(x,'data-note').endsWith('Showing the last loaded data.'),text(x,'data-note'));assert.equal(x.el('poll-now').title,'');
+  w[NORTH].fail=null;await load(x);w[NORTH].fail=LOST();await load(x);isCopy(x,false,'not in a row');assert.equal(reads(x),0);
+  w[NORTH].fail={status:500,body:{error:'Disk full'}};await load(x);w[NORTH].fail=LOST();await load(x);isCopy(x,false,'an error answer in between: the server was reached');
+  await load(x);isCopy(x,true,'second in a row');assert.ok(!text(x,'data-note').includes('last loaded'));}
+ // Live data stays when the copy cannot be read.
+ {const w={[NORTH]:{codes:['AAA']}},x=await away(HOME,w,{[COPY_N]:403});w[NORTH].fail=LOST();await load(x);await load(x);
+  isCopy(x,false,'no copy');assert.ok(x.el('cam-rows').innerHTML.includes('Lab Lobby'));assert.equal(text(x,'data-note'),NO_ACCESS+' Showing the last loaded data.');}
+ // back on campus: live again, all of it from the server.
+ {const w={[NORTH]:{codes:['AAA'],fail:LOST()}},x=await away(HOME,w,{[COPY_N]:sheetCopy(camp(['AAA']))});isCopy(x,true,'off campus');
+  // The server answers but not with data: the copy stays, and nothing can be started.
+  w[NORTH].fail=p=>p.endsWith('/me')?null:{status:500,body:{error:'Disk full'}};await load(x);isCopy(x,true,'no good answer yet');assert.equal(x.el('poll-now').disabled,true);assert.ok(text(x,'data-note').startsWith('Disk full'));
+  w[NORTH].fail=null;w[NORTH].snap=camp(['AAA']);w[NORTH].snap.devices[1].name='Lab Live';x.calls.length=0;await load(x);
+  assert.ok(x.calls.some(c=>c.url===NORTH+'/api/v1/cctv/snapshot'));assert.equal(reads(x),0);isCopy(x,false,'live');assert.ok(x.el('cam-rows').innerHTML.includes('Lab Live')&&!x.el('cam-rows').innerHTML.includes('Lab Lobby'));
+  assert.equal(x.el('poll-now').disabled,false);assert.equal(x.el('poll-now').title,'');assert.equal(x.el('rec-now').disabled,false);assert.equal(text(x,'data-label'),'Campus CCTV API · Connected');assert.equal(x.el('cert-help').hidden,true);}
+ // denied: the copy is never a way around the server's list.
+ {const w={[NORTH]:{codes:['AAA'],fail:{status:403,body:{error:'Not on the list.'}}}},sheets={[COPY_N]:sheetCopy(camp(['AAA']))};let x=await away(HOME,w,sheets);
+  assert.equal(reads(x),0);isCopy(x,false,'denied');assert.equal(text(x,'data-note'),'Not on the list.');
+  w[NORTH].fail=LOST();x=await away(HOME,w,sheets);isCopy(x,true,'off campus');w[NORTH].fail={status:403,body:{error:'Not on the list.'}};await load(x);
+  isCopy(x,false,'denied later');assert.ok(!x.el('cam-rows').innerHTML.includes('Lab'),'The copy is cleared');}
+ // not shared: a clear message, not an endless "Checking".
+ {const sheets={[COPY_N]:403},w={[NORTH]:{codes:['AAA'],fail:LOST()}};let x=await away(HOME,w,sheets);
+  assert.equal(text(x,'data-note'),NO_ACCESS);isCopy(x,false,'not shared');assert.equal(text(x,'data-label'),'Campus CCTV API · Not loaded');assert.equal(text(x,'access-note'),'Not reachable');assert.equal(x.el('cert-help').hidden,false);assert.equal(text(x,'account-email'),'guard@somaiya.edu');
+  // Sharing taken away while the copy is open: it is cleared. A short Google fault keeps it.
+  sheets[COPY_N]=sheetCopy(camp(['AAA']));x=await away(HOME,w,sheets);sheets[COPY_N]=LOST();await load(x);isCopy(x,true,'Google unreachable');assert.ok(text(x,'data-note').includes('could not be reached'));
+  sheets[COPY_N]=404;await load(x);isCopy(x,false,'not shared any more');assert.ok(!x.el('cam-rows').innerHTML.includes('Lab'));assert.equal(text(x,'data-note'),NO_ACCESS);}
+ // A copy without the CCTV file, and a sign-in that Google no longer accepts.
+ {const x=await away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:{A1:JSON.stringify({v:1,copiedAt:ago(1),files:{}}),B:[]}});assert.equal(text(x,'data-note'),'The off-campus copy is not ready yet.');isCopy(x,false,'nothing in it');
+  const y=await away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:401});assert.equal(text(y,'account-email'),'Not signed in');assert.ok(text(y,'data-note').includes('expired'));}
+ // old copy.
+ {const at=async min=>away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:sheetCopy(camp(['AAA']),ago(min))});let x=await at(31);
+  assert.ok(text(x,'copy-note').startsWith('Old copy. Off campus: copy from'),text(x,'copy-note'));assert.ok(x.el('copy-note').classList.contains('error-note'));
+  x=await at(29);assert.ok(text(x,'copy-note').startsWith('Off campus: '));assert.ok(!x.el('copy-note').classList.contains('error-note'));}
+ // two servers: North live, South from its copy; both are in the totals. Then another campus.
+ {const w=pair({},{fail:LOST()}),sheets={[COPY_S]:sheetCopy(camp(['BBB']),ago(31))},x=await away(BOTH,w,sheets);
+  assert.ok(tile(x,'CAMERAS UP').includes('<strong>3 / 4<'),tile(x,'CAMERAS UP'));assert.ok(tile(x,'NVRS UP').includes('<strong>2 / 2<'));assert.equal(x.el('campus-note').hidden,true,text(x,'campus-note'));
+  assert.ok(text(x,'copy-note').startsWith('South: Old copy. Off campus: copy from'),text(x,'copy-note'));assert.ok(!text(x,'copy-note').includes('North'));
+  assert.equal(text(x,'data-label'),'Campus CCTV API · 1 of 2 connected · Off-campus copy');assert.ok(text(x,'access-note').startsWith('North: On the CCTV')&&text(x,'access-note').endsWith('South: Viewing the off-campus copy'));
+  assert.equal(x.el('poll-now').title,'Choose a campus first');assert.equal(x.el('cert-link').href,SOUTH+'/api/v1/health');
+  x.choose('BBB');isCopy(x,true,'South');assert.equal(x.el('poll-now').hidden,false);assert.equal(x.el('poll-now').disabled,true);assert.equal(x.el('poll-now').title,ELSEWHERE);assert.equal(text(x,'data-label'),'Campus CCTV API · Off-campus copy');
+  // another campus: nothing of the copy stays.
+  x.choose('AAA');isCopy(x,false,'North');assert.ok(!x.el('cam-rows').innerHTML.includes('Hall'));assert.equal(x.el('poll-now').disabled,false);assert.equal(x.el('poll-now').title,'');
+  // Both from copies: the oldest decides.
+  x.choose('');w[NORTH].fail=LOST();sheets[COPY_N]=sheetCopy(camp(['AAA']),ago(2));await load(x);await load(x);
+  assert.ok(text(x,'copy-note').startsWith('North, South: Old copy. Off campus: copy from '+vm.runInContext(`fmt(${JSON.stringify(JSON.parse(sheets[COPY_S].A1).copiedAt)})`,x.ctx)),text(x,'copy-note'));
+  assert.equal(text(x,'data-label'),'Campus CCTV API · Off-campus copy');assert.equal(x.el('poll-now').title,ELSEWHERE,'Choosing a campus would not help');}
+ // south has neither: named, and never zero.
+ {const x=await away(BOTH,pair({},{fail:LOST()}),{[COPY_S]:403});isCopy(x,false,'South has no copy');
+  assert.equal(text(x,'campus-note'),'South not loaded: '+NO_ACCESS+' Totals are partial.');assert.ok(tile(x,'CAMERAS UP').includes('<strong>2 / 2<'));assert.ok(!x.el('inst-rows').innerHTML.includes('Hall'));
+  x.choose('BBB');assert.equal(x.el('stats').innerHTML,'','No zeros');}
+ // no copy ID: the text from before, and Google Sheets is not asked.
+ {const x=await away(HOME.map(({cctvCopy,...c})=>c),{[NORTH]:{codes:['AAA'],fail:LOST()}});assert.equal(reads(x),0);isCopy(x,false,'no copy ID');assert.equal(text(x,'data-note'),'The campus API is unreachable. It is available only on the campus network or VPN.');}
+
+ console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now, several campuses, off-campus copy.');
 })().catch(e=>{console.error(e);process.exitCode=1});
