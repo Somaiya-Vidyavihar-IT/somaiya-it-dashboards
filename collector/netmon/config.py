@@ -163,10 +163,34 @@ def validate(raw):
     srv["allowed_domains"] = [d.strip().lower() for d in srv["allowed_domains"] if d.strip()]
     # cctv.email_team is its own list: it never falls back to server.network_team (dashboard access only).
     cctv = validate_cctv(raw.get("cctv", {}))
+    campus = validate_campus(raw.get("campus", {}), required=cctv["enabled"] and cctv["source"] == "sheet")
     ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
-    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver,
+    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "campus": campus, "cctv": cctv,
+            "ap_saver": ap_saver,
             "ntp": validate_ntp(raw.get("ntp", {})),
             "terminal": validate_terminal(raw.get("terminal", {}), srv["network_team"])}
+
+
+CAMPUS_CODE = re.compile(r"[A-Z0-9-]{2,12}")
+
+
+def validate_campus(raw, required):
+    """[campus]: the campuses this server checks (codes from the CCTV sheet's Campuses tab) and whether it is the one
+    server that reports entities with a blank or unknown code. required (CCTV reads the sheet): serves has no default,
+    because a guess would leave entities unchecked or have two servers check and email about them."""
+    serves, report = raw.get("serves", []), raw.get("report_unassigned", False)
+    if not isinstance(serves, list) or not all(isinstance(c, str) for c in serves):
+        raise ConfigError('campus.serves must be a list of campus codes, e.g. ["<CODE>"]')
+    serves = list(dict.fromkeys(c.strip().upper() for c in serves))
+    if required and not serves:
+        raise ConfigError("campus.serves is required: list the campus codes this server checks, "
+                          'e.g. serves = ["<CODE>"]')
+    for code in serves:
+        if not CAMPUS_CODE.fullmatch(code):
+            raise ConfigError(f"campus.serves: {code!r} is not a campus code (2 to 12 letters, digits or -)")
+    if not isinstance(report, bool):
+        raise ConfigError("campus.report_unassigned must be true or false")
+    return {"serves": serves, "report_unassigned": report}
 
 
 HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")

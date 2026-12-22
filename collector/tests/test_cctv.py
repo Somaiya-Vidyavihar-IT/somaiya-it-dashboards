@@ -206,7 +206,7 @@ class ConfigRules(unittest.TestCase):
 
     def test_email_team_is_its_own_list_and_never_the_network_team(self):
         base = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "192.0.2.0/24"}],
-                "server": {"network_team": ["net@somaiya.edu"]}}
+                "campus": {"serves": ["AAA"]}, "server": {"network_team": ["net@somaiya.edu"]}}
         cctv = {"source": "sheet", "sheet_id": "1" + "A" * 43, "viewers": ["v@somaiya.edu"]}
         blank = config.validate(dict(base, cctv=dict(cctv)))
         self.assertEqual(blank["cctv"]["email_team"], [])
@@ -215,7 +215,7 @@ class ConfigRules(unittest.TestCase):
         self.assertEqual(own["server"]["network_team"], ["net@somaiya.edu"])
 
     def test_system_to_and_cc_lists(self):
-        base = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "192.0.2.0/24"}]}
+        base = {"collector": {"switch_username": "u"}, "subnets": [{"cidr": "192.0.2.0/24"}], "campus": {"serves": ["AAA"]}}
         cctv = {"source": "sheet", "sheet_id": "1" + "A" * 43, "viewers": ["v@somaiya.edu"]}
         blank = config.validate(dict(base, cctv=dict(cctv)))
         self.assertEqual((blank["cctv"]["system_to"], blank["cctv"]["system_cc"]), ([], []))
@@ -287,7 +287,8 @@ class CctvApi(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIn("CCTV dashboard list", body["error"])
         self.assertEqual(self.req("GET", "/api/v1/cctv/me", "guard"),
-                         (200, {"email": "guard@somaiya.edu", "canRefresh": True, "canCheckRecordings": False, "apiVersion": 5}))
+                         (200, {"email": "guard@somaiya.edu", "canRefresh": True, "canCheckRecordings": False, "apiVersion": 6,
+                                "campuses": [], "release": "unknown"}))
         self.assertEqual(self.req("GET", "/api/v1/me", "guard")[0], 403, "a CCTV viewer gets no network data")
         self.assertEqual(self.req("GET", "/api/v1/snapshot", "guard")[0], 403)
         self.assertEqual(self.req("GET", "/api/v1/me", "net")[0], 200)

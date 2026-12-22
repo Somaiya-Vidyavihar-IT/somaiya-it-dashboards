@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from netmon import __main__ as cli, config, creds
+from netmon import __main__ as cli, config, creds, release
 
 
 class Cli(unittest.TestCase):
@@ -169,7 +169,7 @@ class Cli(unittest.TestCase):
         self.assertTrue(any("management ranges: 2 (1 with host bits, read as 10.30.5.0/24)" in l for l in out), out)
 
     def _check_config_out(self, **cctv):
-        cfg = config.validate({**self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], **cctv}})
+        cfg = config.validate({"campus": {"serves": ["AAA"]}, **self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], **cctv}})
         out = []
         with mock.patch("netmon.config.load", return_value=cfg), mock.patch("logging.basicConfig"), \
                 mock.patch("logging.FileHandler"), mock.patch("netmon.creds.status", return_value=[]), \
@@ -180,6 +180,7 @@ class Cli(unittest.TestCase):
 
     def _recording_cfg(self, **cctv):
         return config.validate({**self._raw(), "collector": {"switch_username": "u", "data_dir": os.path.join(self.tmp.name, "data")},
+                                "campus": {"serves": ["AAA"]},
                                 "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"], **cctv}})
 
     def _run_recording(self, cfg, result=None, error=None):
@@ -214,6 +215,21 @@ class Cli(unittest.TestCase):
         self.assertIn("192.0.2.12 Hall login-refused 0 ch 0 ok / 0 gaps / 0 not-recording retention - clock -", out)
         self.assertIn("cctv-recording.json", out)
 
+    def test_check_config_campus_line(self):
+        raw = {**self._raw(), "campus": {"serves": ["AAA", "BBB"], "report_unassigned": True}}
+        with mock.patch.object(self, "_raw", return_value=raw):
+            out = "\n".join(self._check_config_out())
+        self.assertIn("Campus: AAA, BBB", out)
+        self.assertIn("reports blank or unknown campuses: yes", out)
+
+    def test_release_is_the_first_line_of_the_file(self):
+        path = os.path.join(self.tmp.name, "RELEASE")
+        self.assertEqual(release.read(path), "unknown")
+        for content, want in (("abc1234\n", "abc1234"), ("abc1234\nmore\n", "abc1234"), ("\n", "unknown")):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            self.assertEqual(release.read(path), want)
+
     def test_check_config_recording_line(self):
         self.assertIn("  CCTV recording check: off", self._check_config_out())
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -224,7 +240,7 @@ class Cli(unittest.TestCase):
         self.assertIn("  CCTV recording check: on, user svvmonitor, password found, every 30 min", out)
 
     def test_set_password_accepts_nvr_and_stores_under_nvr_service(self):
-        cfg = config.validate({**self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"]}})
+        cfg = config.validate({"campus": {"serves": ["AAA"]}, **self._raw(), "cctv": {"source": "sheet", "sheet_id": "x" * 44, "sheet_tabs": ["Lab"]}})
         self.assertEqual(creds._service(cfg, "nvr"), f"{cfg['collector']['credential_service']}/nvr")
         with mock.patch.dict(os.environ, {"NETMON_NVR_PASSWORD": "pw"}):
             self.assertEqual(creds.get(cfg, "nvr"), ("svvmonitor", "pw"))

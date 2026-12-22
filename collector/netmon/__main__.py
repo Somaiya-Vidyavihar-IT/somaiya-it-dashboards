@@ -205,6 +205,10 @@ def main(argv=None):
             print("  WARNING: collector.seeds is empty; with sweep = false nothing will be discovered.")
         for f in (cfg["server"]["cert_file"], cfg["server"]["key_file"]):
             print(f"  {'found  ' if f and os.path.exists(f) else 'MISSING'} {f or '(not set)'}")
+        campus = cfg["campus"]
+        if campus["serves"]:
+            print(f"  Campus: {', '.join(campus['serves'])}; reports blank or unknown campuses: "
+                  f"{'yes' if campus['report_unassigned'] else 'no'}")
         cc = cfg["cctv"]
         if cc["enabled"] and cc["source"] == "sheet":
             sa = cc["service_account_file"]

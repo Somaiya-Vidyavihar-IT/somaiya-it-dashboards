@@ -80,9 +80,9 @@ class MeCanTerminal(unittest.TestCase):
 
     def test_can_terminal_follows_the_list(self):
         status, body = self.me("a")
-        self.assertEqual((status, body["canTerminal"], body["apiVersion"]), (200, True, 5))
+        self.assertEqual((status, body["canTerminal"], body["apiVersion"]), (200, True, 6))
         status, body = self.me("b")
-        self.assertEqual((status, body["canTerminal"], body["apiVersion"]), (200, False, 5))
+        self.assertEqual((status, body["canTerminal"], body["apiVersion"]), (200, False, 6))
 
 
 class TerminalApi(unittest.TestCase):

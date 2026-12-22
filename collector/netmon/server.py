@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config as config_mod, creds, known
+from . import config as config_mod, creds, known, release
 from .identity import KEY_RE
 from .store import NTP_BUSY, Store
 from .terminal import Manager, Refused
@@ -32,8 +32,8 @@ log = logging.getLogger("netmon.server")
 TOKENINFO = "https://oauth2.googleapis.com/tokeninfo"
 # 2: POST /api/v1/refresh (single-switch refresh); 3: /api/v1/cctv/* (CCTV dashboard);
 # 4: POST /api/v1/forget (Remove a Down or SSH-failed switch). GET /api/v1/uplinks came in the same release (no bump:
-# the page treats a 404 from it as "no data yet").
-API_VERSION = 5
+# the page treats a 404 from it as "no data yet"). 6: campuses and release in /me and /cctv/me.
+API_VERSION = 6
 
 WLC_BUSY = "The hourly WLC read is updating the dashboard data. Try again in a few seconds."
 
@@ -298,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         store = self.server.store
         if path == "/api/v1/me":
-            return self._send(200, {"email": email, "canRun": True, "apiVersion": API_VERSION,
+            return self._send(200, {"email": email, "canRun": True, **self.server.about,
                                     "canTerminal": email in self.server.cfg["terminal"]["users"]})
         if path == "/api/v1/status":
             reach = store.read("reachability.json", default={}) or {}
@@ -590,7 +590,7 @@ class Handler(BaseHTTPRequestHandler):
         store = self.server.store
         if path == "/api/v1/cctv/me":
             return self._send(200, {"email": email, "canRefresh": True,
-                                    "canCheckRecordings": self.server.recording is not None, "apiVersion": API_VERSION})
+                                    "canCheckRecordings": self.server.recording is not None, **self.server.about})
         if path == "/api/v1/cctv/status":
             return self._send(200, {"poll": store.read("cctv-status.json", default={}) or {},
                                     "polling": self.server.cctv.running(),
@@ -642,6 +642,8 @@ class NetmonServer(ThreadingHTTPServer):
             from .cctv import Poller
             cctv = Poller(cfg, self.store)
         self.cctv = cctv  # None: CCTV routes answer 404 "not set up"
+        # Read once, at start: after an update the files are new, but this process still runs the old release.
+        self.about = {"apiVersion": API_VERSION, "campuses": cfg["campus"]["serves"], "release": release.read()}
         self.recording = None  # RecordingPoller, set by serve() when the recording check is on
 
     def _index(self):
