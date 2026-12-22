@@ -3,6 +3,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const root=path.join(__dirname,'..');const html=fs.readFileSync(path.join(root,'site/cctv-monitoring/index.html'),'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(script);
+const campusJs=fs.readFileSync(path.join(root,'site/shared/campus.js'),'utf8');
 
 assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(script),'CCTV page keeps tokens and data in memory only');
 assert.ok(script.includes("Authorization:'Bearer '+accessToken"),'API calls carry the shared Google token');
@@ -10,6 +11,8 @@ assert.ok(!/<button(?![^>]*type="button")/.test(html),'Buttons declare type="but
 assert.ok(!/\/api\/v1\/(me|status|snapshot|run|refresh)'/.test(script),'The CCTV page only calls the CCTV routes');
 
 const API='https://netmon.test:8443';
+// One campus on one server: the page looks and works as it did before campuses.
+const ONE=[{code:'AAA',name:'North',cctv:API}];
 const dev=(o)=>Object.assign({kind:'camera',matchedBy:'range',location:'',vendor:'Unknown',model:'Unknown',type:'',status:'up',statusText:'',downSince:null,downSinceExact:null,downSinceSource:null,downHours:null,escalated:false},o);
 const snapshot={schema:1,generatedAt:'2026-11-10T06:00:00Z',nodesRead:2847,
  summary:{cameras:{total:3,up:1,warning:0,down:2,unmonitored:0,unknown:0,escalated:1},nvrs:{total:2,up:1,warning:0,down:1,unmonitored:0,unknown:0,escalated:1},escalated:2,notInSolarWinds:1},
@@ -26,27 +29,30 @@ const snapshot={schema:1,generatedAt:'2026-11-10T06:00:00Z',nodesRead:2847,
 function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false,disabled:false,title:'',open:false,dataset:{},
  classList:{set:new Set(),toggle(c,on){on===undefined?(this.set.has(c)?this.set.delete(c):this.set.add(c)):on?this.set.add(c):this.set.delete(c)},add(c){this.set.add(c)},remove(c){this.set.delete(c)},contains(c){return this.set.has(c)}},
  listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},click(){},remove(){}};}
-function harness(apiBase,routes){
+// campuses: the config.js list. routes(path, method, server address) answers for every server; an address that is not in the list is an error.
+function harness(campuses,routes){
+ const bases=[...new Set(campuses.map(c=>c.cctv).filter(Boolean))],campusCols=[...html.matchAll(/class="campus-col"/g)].map(()=>makeEl('campus-col'));
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
  const calls=[],blobs=[];let callback;
  const oauth={initTokenClient(opts){assert.ok(opts.scope.includes('spreadsheets.readonly')&&opts.scope.includes('userinfo.email'));callback=opts.callback;return {requestAccessToken(){}}},hasGrantedAllScopes(){return true}};
- const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',netmonApiBase:apiBase},google:{accounts:{oauth2:oauth}},addEventListener(){}};
+ const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',campuses},google:{accounts:{oauth2:oauth}},addEventListener(){}};
  const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization});
   if(url.includes('userinfo'))return {ok:true,json:async()=>({email:'guard@somaiya.edu'})};
-  const route=routes(url.replace(apiBase,''),opts.method||'GET');
+  const base=bases.find(b=>url.startsWith(b+'/'));assert.ok(base,'The token goes only to addresses in config.js: '+url);
+  const route=await routes(url.slice(base.length),opts.method||'GET',base);
   if(route instanceof Error)throw route;
   return {ok:route.status<300,status:route.status,json:async()=>route.body};};
  class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
  const ctx={console,window,google:window.google,Intl,Date,URL:{createObjectURL:()=>'blob:x',revokeObjectURL(){}},Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,Math,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
-  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){return makeEl('a')},body:{appendChild(){}}}};
- vm.createContext(ctx);vm.runInContext(script,ctx);
- return {ctx,el:id=>elements.get(id),calls,blobs,connect:async()=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:'fixture-token',expires_in:3600});}};
+  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(q){return q==='.campus-col'?campusCols:[]},addEventListener(){},createElement(){return makeEl('a')},body:{appendChild(){}}}};
+ vm.createContext(ctx);vm.runInContext(campusJs,ctx);vm.runInContext(script,ctx);
+ return {ctx,campusCols,choose(code){const s=elements.get('campus-select');s.value=code;s.listeners.change()},el:id=>elements.get(id),calls,blobs,connect:async()=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:'fixture-token',expires_in:3600});}};
 }
 const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya.edu',canRefresh:true,apiVersion:3}}:p==='/api/v1/cctv/status'?{status:200,body:{poll:{state:'ok',ok:true,lastSuccessAt:snapshot.generatedAt,finishedAt:snapshot.generatedAt},polling:false,pollMinutes:5}}:p==='/api/v1/cctv/snapshot'?{status:200,body:snapshot}:p==='/api/v1/cctv/refresh'&&m==='POST'?{status:202,body:{started:true}}:{status:404,body:{error:'Not found'}};
 
 (async()=>{
  // CCTV viewer: data loads from the CCTV routes only, device text is escaped, escalations and the IPAM gap show.
- let h=harness(API,viewer);await h.connect();
+ let h=harness(ONE,viewer);await h.connect();
  assert.ok(h.calls.filter(c=>c.url.startsWith(API)).every(c=>c.auth==='Bearer fixture-token'&&c.url.startsWith(API+'/api/v1/cctv/')),'Only authorised CCTV routes are called');
  assert.ok(h.el('cam-rows').innerHTML.includes('Lift cam &lt;img src=x onerror=alert(1)&gt;'),'Camera names are escaped');
  assert.ok(!h.el('cam-rows').innerHTML.includes('<img'),'No device text becomes markup');
@@ -73,30 +79,30 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.calls.some(c=>c.url===API+'/api/v1/cctv/refresh'&&c.method==='POST'));
 
  // Not on the CCTV list: data cleared, message shown, session kept.
- h=harness(API,(p)=>p==='/api/v1/cctv/me'?{status:403,body:{error:'This account is not on the CCTV dashboard list. Ask the IT Network Team to add it.'}}:viewer(p));
+ h=harness(ONE,(p)=>p==='/api/v1/cctv/me'?{status:403,body:{error:'This account is not on the CCTV dashboard list. Ask the IT Network Team to add it.'}}:viewer(p));
  await h.connect();
  assert.ok(h.el('data-note').textContent.includes('CCTV dashboard list'));assert.equal(h.el('data-label').textContent,'Campus CCTV API · Access denied');
  assert.ok(h.el('cam-rows').innerHTML.includes('No data'));assert.equal(h.el('account-email').textContent,'guard@somaiya.edu');assert.equal(h.el('poll-now').hidden,true);
 
  // A server from before the CCTV dashboard answers 404 Not found.
- h=harness(API,()=>({status:404,body:{error:'Not found'}}));await h.connect();
+ h=harness(ONE,()=>({status:404,body:{error:'Not found'}}));await h.connect();
  assert.ok(h.el('data-note').textContent.includes('does not have CCTV monitoring yet'));
 
  // CCTV not set up on the server: its own message is shown.
- h=harness(API,()=>({status:404,body:{error:'CCTV monitoring is not set up on the campus server ([cctv] in config.toml).'}}));await h.connect();
+ h=harness(ONE,()=>({status:404,body:{error:'CCTV monitoring is not set up on the campus server ([cctv] in config.toml).'}}));await h.connect();
  assert.ok(h.el('data-note').textContent.includes('not set up'));
 
  // Off campus: unreachable, with the certificate hint.
- h=harness(API,()=>new TypeError('Failed to fetch'));await h.connect();
+ h=harness(ONE,()=>new TypeError('Failed to fetch'));await h.connect();
  assert.ok(h.el('data-note').textContent.includes('campus network or VPN'));assert.equal(h.el('cert-help').hidden,false);
 
  // Expiry: 401 clears the data and the session.
- let expired=false;h=harness(API,(p,m)=>expired&&p==='/api/v1/cctv/status'?{status:401,body:{error:'Google authorization expired. Connect with Google again.'}}:viewer(p,m));
+ let expired=false;h=harness(ONE,(p,m)=>expired&&p==='/api/v1/cctv/status'?{status:401,body:{error:'Google authorization expired. Connect with Google again.'}}:viewer(p,m));
  await h.connect();assert.ok(h.el('cam-rows').innerHTML.includes('192.0.2.11'));expired=true;await vm.runInContext('loadAll(true)',h.ctx);
  assert.equal(h.el('account-email').textContent,'Not signed in');assert.ok(!h.el('cam-rows').innerHTML.includes('192.0.2.11'),'Camera data cleared on expiry');
 
  // Not configured.
- h=harness('',viewer);await h.connect();assert.ok(h.el('data-note').textContent.includes('not configured'));
+ h=harness([{code:'AAA',name:'North',cctv:''}],viewer);await h.connect();assert.ok(h.el('data-note').textContent.includes('not configured'));
 
  // Sheet mode: the CCTV sheet is the source and the collector pings each device itself.
  const sheetSnap={schema:1,source:'sheet',generatedAt:'2026-11-13T06:00:00Z',nodesRead:3,sheetReadAt:'2026-11-13T05:55:00Z',sheetError:'Google answered 503',sheetRowsSkipped:2,
@@ -111,7 +117,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
    recipients:{Lab:{to:['spoc@somaiya.edu'],cc:['partner<b>@example.com'],escalation:[]},Hall:{to:['hall@somaiya.edu'],cc:[],escalation:[]},
     Gym:{to:['gym@somaiya.edu'],cc:[],escalation:[]},'Pool <b>x</b>':{to:['pool@somaiya.edu'],cc:[],escalation:[]}}},
   rules:{source:'sheet',sheetTabs:['Lab'],tabsFrom:'email-config',check:'ping',tcpPorts:[80,554],checkTries:2,escalateHours:48,pollMinutes:5,sheetMinutes:15,ipamRanges:[]}};
- h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
+ h=harness(ONE,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  assert.equal(h.el('eyebrow').textContent,'CAMPUS CCTV · FROM THE CCTV SHEET');
  assert.equal(h.el('nav-gap').hidden,true,'No SolarWinds gap tab in sheet mode');assert.equal(h.el('nav-problems').hidden,false);
  assert.ok(h.el('data-note').textContent.includes('3 devices from the CCTV sheet (Lab)'));
@@ -122,13 +128,13 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.el('stats').innerHTML.includes('SHEET PROBLEMS')&&!h.el('stats').innerHTML.includes('NOT IN SOLARWINDS'));
  assert.ok(h.el('esc-rows').innerHTML.includes('3 d 0 h')&&!h.el('esc-rows').innerHTML.includes('≥'),'Observed outages are exact');
  assert.ok(h.el('rules').innerHTML.includes('ping (ICMP)'));
- const rulesCase=async(rules,body,want,note)=>{h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,rules:{...sheetSnap.rules,...rules}}}:viewer(p,m));await h.connect();const t=h.el('rules').innerHTML;assert.ok(t.startsWith('<li>'+want+' Rows whose'),'Rules line exact: '+t.slice(0,160));if(note!==undefined)assert.ok(h.el('prob-note').textContent.startsWith(note),'Problems note: '+h.el('prob-note').textContent)};
+ const rulesCase=async(rules,body,want,note)=>{h=harness(ONE,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,rules:{...sheetSnap.rules,...rules}}}:viewer(p,m));await h.connect();const t=h.el('rules').innerHTML;assert.ok(t.startsWith('<li>'+want+' Rows whose'),'Rules line exact: '+t.slice(0,160));if(note!==undefined)assert.ok(h.el('prob-note').textContent.startsWith(note),'Problems note: '+h.el('prob-note').textContent)};
  await rulesCase({tabsFrom:'email-config'},0,'Devices come from the CCTV sheet, tabs Lab (from the Email Config Monitor column).','1 row in Lab not monitored · ');
  await rulesCase({tabsFrom:'config'},0,'Devices come from the CCTV sheet, tabs Lab (from the VM config).');
  await rulesCase({tabsFrom:'previous'},0,'Devices come from the CCTV sheet, tabs Lab (previous list kept: see Sheet problems).');
  await rulesCase({tabsFrom:undefined},0,'Devices come from the CCTV sheet, tabs Lab.');
  await rulesCase({sheetTabs:[],tabsFrom:'none'},0,'No sheet tab is monitored: see Sheet problems.','1 row not monitored · no tab is monitored · 2 HDD rows skipped · ');
- h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();assert.equal(h.el('poll-now').textContent,'Check now');
+ h=harness(ONE,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();assert.equal(h.el('poll-now').textContent,'Check now');
  assert.ok(h.el('email-note').textContent.startsWith("Per entity: Emails column in the sheet's Email Config tab · Live 1 · Trial (Test) 1 · Trial (Off) 1 · from itsurveillance@somaiya.edu · daily report at 09:00 IST"),'Per-entity counts: '+h.el('email-note').textContent);
  assert.ok(h.el('email-note').textContent.includes('1 waiting to be sent')&&h.el('email-note').textContent.includes('last error: SMTPAuthenticationError'));
  assert.ok(h.el('email-note').classList.contains('error-note'),'A send error is highlighted');
@@ -139,14 +145,14 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   assert.ok(row('Pool &lt;b&gt;x&lt;/b&gt;').includes('>Not monitored<'),'An entity that is not monitored is not called Trial');
   assert.ok(!h.el('email-rows').innerHTML.includes('<b>x</b>'),'Entity names are escaped');
   assert.ok(row('Lab').indexOf('>Live<')<row('Lab').indexOf('spoc@somaiya.edu'),'The Emails column comes before the recipients');}
- const emailCase=async email=>{h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,email}}:viewer(p,m));await h.connect();return [h.el('email-note'),h.el('email-rows').innerHTML]};
+ const emailCase=async email=>{h=harness(ONE,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:{...sheetSnap,email}}:viewer(p,m));await h.connect();return [h.el('email-note'),h.el('email-rows').innerHTML]};
  {const [note,rows]=await emailCase({mode:'test',switch:'Test',mailFrom:'itsurveillance@somaiya.edu',digestTime:'09:00',sentToday:0,waiting:0,lastError:null,recipients:{Lab:{to:['spoc@somaiya.edu'],cc:[],escalation:[]}}});
   assert.ok(note.textContent.startsWith("Test: emails go only to the IT Network Team · switch in the sheet's Email Config tab"),'Old collector: the old switch note: '+note.textContent);
   assert.ok(rows.includes('<td>Lab</td><td>—</td>'),'Old collector: no per-entity state');}
  {const [note,rows]=await emailCase({mode:'error',lastError:'KeyError: <b>x</b>'});
   assert.ok(note.textContent.startsWith('Email rules failed')&&note.classList.contains('error-note'),'Failed rules: '+note.textContent);
   assert.ok(rows.includes('No entities in the Email Config tab.'));}
- h=harness(API,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
+ h=harness(ONE,(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body:sheetSnap}:viewer(p,m));await h.connect();
  h.blobs.length=0;vm.runInContext("downloadCsv('camera')",h.ctx);assert.ok(h.blobs[0].includes('Sheet tab')&&h.blobs[0].includes('Lab - NVR (192.0.2.10)'));
 
 
@@ -168,7 +174,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
    problems:[{tab:'Engineering',nvr:'192.0.2.2',issue:'Login refused <i>z</i>'}]};
   return r};
  const withSnap=(body)=>(p,m)=>p==='/api/v1/cctv/snapshot'?{status:200,body}:viewer(p,m);
- h=harness(API,withSnap(recSnap()));await h.connect();
+ h=harness(ONE,withSnap(recSnap()));await h.connect();
  assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('RECORDING GAPS')&&h.el('stats').innerHTML.includes('NVRS UNDER 20 DAYS'),'Retention minimum comes from the snapshot');
  assert.ok(h.el('cam-rows').innerHTML.includes('Gaps 3 h')&&h.el('cam-rows').innerHTML.includes('(63%)')&&h.el('cam-rows').innerHTML.includes('Not recording'));
  assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Stale verdicts are marked');
@@ -191,24 +197,24 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  assert.ok(h.el('cam-rows').innerHTML.includes('Not recording (old)'),'Cameras tab still shows the true verdict');
  // Stale: a notice replaces the lists.
  const stale=recSnap();stale.recording.stale=true;stale.recording.problems=[{tab:'',nvr:'',issue:'The recording check has not finished since 09 Nov 10:00 IST'}];
- h=harness(API,withSnap(stale));await h.connect();
+ h=harness(ONE,withSnap(stale));await h.connect();
  assert.ok(h.el('rec-rows').innerHTML.includes('Recording results are out of date')&&h.el('rec-rows').innerHTML.includes('has not finished since 09 Nov')&&!h.el('rec-rows').innerHTML.includes('Recorded twice'));
  // Summary and retention minimum missing: no crash, counts from the devices (ping-down camera left out), minimum 15.
  const nosum=recSnap();delete nosum.summary.recording;delete nosum.recording.retentionMinDays;
- h=harness(API,withSnap(nosum));await h.connect();assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('NVRS UNDER 15 DAYS'));
+ h=harness(ONE,withSnap(nosum));await h.connect();assert.ok(h.el('stats').innerHTML.includes('NOT RECORDING')&&h.el('stats').innerHTML.includes('NVRS UNDER 15 DAYS'));
  assert.ok(h.el('stats').innerHTML.includes('<strong>1</strong><small>Cameras with no video'),'Fallback count skips the ping-down camera');
  // Recording off: nothing recording-related is shown.
  const off=recSnap();off.recording={enabled:false};delete off.summary.recording;
- h=harness(API,withSnap(off));await h.connect();
+ h=harness(ONE,withSnap(off));await h.connect();
  assert.equal(h.el('nav-recording').hidden,true,'No Recording tab when the check is off');
  assert.ok(!h.el('stats').innerHTML.includes('NOT RECORDING')&&!h.el('cam-rows').innerHTML.includes('Not recording')&&!h.el('cam-rows').innerHTML.includes('· ch ')&&!h.el('nvr-rows').innerHTML.includes('12 d'));
  assert.ok(h.el('rec-status').textContent.includes('Off'));
  // A snapshot from before the feature (no recording key at all) behaves like off.
- h=harness(API,viewer);await h.connect();assert.equal(h.el('nav-recording').hidden,true);
+ h=harness(ONE,viewer);await h.connect();assert.equal(h.el('nav-recording').hidden,true);
 
  // Progress bars and Check recordings now.
  {const stat=(o)=>({status:200,body:{poll:{state:'running',startedAt:'2026-11-10T06:05:00Z',by:'guard@somaiya.edu',lastSuccessAt:snapshot.generatedAt},polling:false,pollMinutes:5,recordingCheck:{running:false,startedAt:null,by:'',progress:null,error:null},...o}});
-  const at=async(o,me,body=recSnap())=>{const x=harness(API,(p,m)=>p==='/api/v1/cctv/status'?stat(typeof o==='function'?o():o):p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya.edu',canRefresh:true,canCheckRecordings:true,apiVersion:4,...me}}:withSnap(body)(p,m));await x.connect();return x};
+  const at=async(o,me,body=recSnap())=>{const x=harness(ONE,(p,m)=>p==='/api/v1/cctv/status'?stat(typeof o==='function'?o():o):p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya.edu',canRefresh:true,canCheckRecordings:true,apiVersion:4,...me}}:withSnap(body)(p,m));await x.connect();return x};
   const poll=p=>({polling:true,poll:{state:'running',startedAt:'2026-11-10T06:05:00Z',by:'guard@somaiya.edu',lastSuccessAt:snapshot.generatedAt,progress:p}});
   let x=await at(poll({step:'ping',done:812,total:1988}));
   assert.equal(x.el('poll-bar').hidden,false);assert.equal(x.el('poll-bar-fill').style.width,'40%');assert.ok(!x.el('poll-bar').classList.contains('busy'));
@@ -232,5 +238,121 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   // An API without the button's route: not offered.
   x=await at({recordingCheck:undefined},{canCheckRecordings:undefined});assert.equal(x.el('rec-now').hidden,true);assert.equal(x.el('rec-bar').hidden,true);}
 
- console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now.');
+ // ---------- several campuses (invented: AAA North, BBB South) ----------
+ const NORTH='https://north.test:8443',SOUTH='https://south.test:8443';
+ const TWO=[{code:'AAA',name:'North',cctv:NORTH},{code:'BBB',name:'South',cctv:SOUTH}],SHARED=[{code:'AAA',name:'North',cctv:NORTH},{code:'BBB',name:'South',cctv:NORTH}];
+ const names={AAA:'North',BBB:'South'},tabOf={AAA:'Lab',BBB:'Hall'};
+ const camp=(codes,o={})=>{const devices=codes.flatMap(c=>{const t=tabOf[c],d=x=>dev({matchedBy:'sheet',institute:t,tab:t,campus:c,sharedWith:[],...x,key:x.ip});return [
+   d({kind:'nvr',name:t+' NVR',ip:'192.0.2.10',row:2,recordingCheck:{status:'ok'}}),d({name:t+' Lobby',ip:'192.0.2.11',row:3,recording:{verdict:'ok'}}),
+   d({name:t+' Gate',ip:c==='AAA'?'192.0.2.12':'192.0.2.22',row:4,recording:{verdict:'ok'},...(c==='BBB'?{status:'down',downSince:'2026-11-10T06:00:00Z',downSinceExact:true,downHours:72,escalated:true}:{})})]});
+  return {schema:1,source:'sheet',generatedAt:'2026-11-13T06:00:00Z',sheetReadAt:'2026-11-13T05:55:00Z',sheetError:null,sheetRowsSkipped:0,nodesRead:devices.length,
+   campuses:codes.map(code=>({code,name:names[code]})),entityCampus:Object.fromEntries(codes.map(c=>[tabOf[c],c])),
+   summary:{},institutes:codes.map(c=>({name:tabOf[c],cameras:2,camerasDown:c==='BBB'?1:0,nvrs:1,nvrsDown:0,escalated:c==='BBB'?1:0})),devices,
+   sheetProblems:codes.map(c=>({tab:tabOf[c],row:9,issue:'IP is blank',text:'',campus:c})),notInSolarWinds:[],
+   rules:{source:'sheet',sheetTabs:codes.map(c=>tabOf[c]),tabsFrom:'email-config',check:'ping',checkTries:5,escalateHours:48,pollMinutes:5,sheetMinutes:15,sharedTabs:[],ipamRanges:[]},
+   recording:{enabled:true,retentionMinDays:15,generatedAt:'2026-11-13T05:30:00Z',stale:false,seconds:60,nvrStatus:{ok:1},notOnNvr:[],notInSheet:[],recordedTwice:[],problems:[],...o.recording},
+   email:{modes:Object.fromEntries(codes.map(c=>[tabOf[c],'on'])),monitored:codes.map(c=>tabOf[c]),recipients:Object.fromEntries(codes.map(c=>[tabOf[c],{to:[tabOf[c].toLowerCase()+'@example.com'],cc:[],escalation:[]}])),sentToday:0,waiting:0}}};
+ // world[address] = {codes, release, me, status, snap, fail}: what that server answers.
+ const world=w=>(p,m,base)=>{const x=w[base],f=typeof x.fail==='function'?x.fail(p,m):x.fail;if(f)return f;
+  if(p==='/api/v1/cctv/me')return {status:200,body:{email:'guard@somaiya.edu',canRefresh:true,canCheckRecordings:true,apiVersion:6,campuses:x.codes,release:x.release||'abc1234',...x.me}};
+  if(p==='/api/v1/cctv/status')return {status:200,body:{poll:{state:'ok',ok:true,lastSuccessAt:'2026-11-13T06:00:00Z'},polling:false,pollMinutes:5,recordingCheck:{running:false},...x.status}};
+  if(p==='/api/v1/cctv/snapshot')return {status:200,body:x.snap||camp(x.codes)};
+  return m==='POST'?{status:202,body:{started:true}}:{status:404,body:{error:'Not found'}}};
+ const pair=(n={},s={})=>({[NORTH]:{codes:['AAA'],...n},[SOUTH]:{codes:['BBB'],...s}});
+ const open=async(campuses,w)=>{const x=harness(campuses,world(w));await x.connect();return x};
+ const posts=x=>x.calls.filter(c=>c.method==='POST').map(c=>c.url),tile=(x,label)=>x.el('stats').innerHTML.split('<div class="stat').find(t=>t.includes('>'+label+'<'))||'';
+ const text=(x,id)=>x.el(id).textContent;
+
+ // One campus: nothing new on the main screen.
+ h=harness(ONE,viewer);await h.connect();
+ assert.equal(h.el('campus-pick').hidden,true,'No selector for one campus');assert.equal(h.el('campus-note').hidden,true);assert.ok(h.campusCols.length>=5&&h.campusCols.every(c=>c.hidden),'No Campus column');
+ vm.runInContext("downloadCsv('camera')",h.ctx);assert.ok(!h.blobs[0].includes('Campus'));
+
+ // Two servers, both loaded.
+ h=await open(TWO,pair());
+ assert.equal(h.el('campus-pick').hidden,false);assert.ok(/All campuses.*North.*South/.test(h.el('campus-select').innerHTML));
+ assert.equal(text(h,'data-label'),'Campus CCTV API · 2 of 2 connected');assert.equal(h.el('campus-note').hidden,true);
+ assert.ok(tile(h,'CAMERAS UP').includes('<strong>3 / 4<'),'Totals add up: '+tile(h,'CAMERAS UP'));assert.ok(tile(h,'NVRS UP').includes('<strong>2 / 2<'));
+ assert.ok(h.campusCols.every(c=>!c.hidden));assert.ok(h.el('cam-rows').innerHTML.includes('<td>Lab</td><td>North</td>')&&h.el('cam-rows').innerHTML.includes('<td>Hall</td><td>South</td>'));
+ assert.ok(h.el('nvr-rows').innerHTML.includes('<td>Hall</td><td>South</td>')&&h.el('esc-rows').innerHTML.includes('<td>Hall</td><td>South</td>')&&h.el('prob-rows').innerHTML.includes('<td>Lab</td><td>North</td>'));
+ vm.runInContext("downloadCsv('camera')",h.ctx);{const lines=h.blobs[0].split('\r\n');assert.ok(lines[0].includes('Institute,Campus,IP'));assert.ok(lines.some(l=>l.includes('Hall,South,192.0.2.11')));}
+ assert.ok(h.calls.filter(c=>c.url.startsWith(SOUTH)).every(c=>c.auth==='Bearer fixture-token'&&c.url.startsWith(SOUTH+'/api/v1/cctv/')),'Only CCTV routes on every server');
+ // All campuses on two servers: which one to start is not clear, so nothing can be started.
+ for(const id of ['poll-now','rec-now']){assert.equal(h.el(id).hidden,false);assert.equal(h.el(id).disabled,true);assert.equal(h.el(id).title,'Choose a campus first')}
+ await vm.runInContext('pollNow()',h.ctx);await vm.runInContext('recNow()',h.ctx);assert.deepEqual(posts(h),[]);
+ // South chosen: only South, and the buttons act on its server.
+ h.choose('BBB');
+ assert.ok(!h.el('cam-rows').innerHTML.includes('Lab')&&h.el('cam-rows').innerHTML.includes('Hall Lobby'));assert.ok(tile(h,'CAMERAS UP').includes('<strong>1 / 2<'));assert.ok(!h.el('inst-rows').innerHTML.includes('Lab'));assert.ok(!h.el('email-rows').innerHTML.includes('lab@example.com'));
+ assert.equal(text(h,'data-label'),'Campus CCTV API · Connected');assert.equal(h.el('poll-now').disabled,false);assert.equal(h.el('poll-now').title,'');assert.equal(text(h,'poll-now'),'Check now');
+ await vm.runInContext('pollNow()',h.ctx);await vm.runInContext('recNow()',h.ctx);assert.deepEqual(posts(h),[SOUTH+'/api/v1/cctv/refresh',SOUTH+'/api/v1/cctv/recording-check']);
+ h.choose('');assert.ok(h.el('cam-rows').innerHTML.includes('Lab Lobby'),'Back to all');
+
+ // South cannot be reached: North stays, South is named, and nothing of it is shown as zero.
+ h=await open(TWO,pair({},{fail:new TypeError('Failed to fetch')}));
+ assert.ok(tile(h,'CAMERAS UP').includes('<strong>2 / 2<'));assert.equal(text(h,'data-label'),'Campus CCTV API · 1 of 2 connected');
+ assert.equal(h.el('campus-note').hidden,false);assert.equal(text(h,'campus-note'),'South not loaded: The campus API is unreachable. It is available only on the campus network or VPN. Totals are partial.');
+ assert.ok(!h.el('inst-rows').innerHTML.includes('Hall'));assert.equal(h.el('cert-help').hidden,false);assert.equal(h.el('cert-link').href,SOUTH+'/api/v1/health','The certificate link is for the server that failed');
+ assert.ok(text(h,'access-note').endsWith('South: Not reachable'),text(h,'access-note'));
+ h.choose('BBB');assert.equal(h.el('stats').innerHTML,'','No zeros');assert.equal(h.el('nav-gap').hidden,true,'Still the CCTV sheet: no SolarWinds tab');assert.ok(h.el('cam-rows').innerHTML.includes('No CCTV data loaded.')&&h.el('inst-rows').innerHTML.includes('No CCTV data loaded.'));assert.equal(text(h,'cam-count'),'');
+ assert.ok(text(h,'campus-note').startsWith('South not loaded: ')&&!text(h,'campus-note').includes('partial'));
+ // A slow server does not hold back the other one.
+ {let release;const wait=new Promise(ok=>release=ok),w=world(pair());h=harness(TWO,async(p,m,b)=>{if(b===SOUTH)await wait;return w(p,m,b)});const done=h.connect();
+  for(let i=0;i<50;i++)await null;await new Promise(ok=>setImmediate(ok));
+  assert.ok(h.el('cam-rows').innerHTML.includes('Lab Lobby'),'North is shown while South is still loading');assert.equal(text(h,'campus-note'),'South not loaded: still loading. Totals are partial.');
+  release();await done;assert.equal(h.el('campus-note').hidden,true);assert.ok(h.el('cam-rows').innerHTML.includes('Hall Lobby'));}
+ // South answered before and fails now: its last data stays, with its time.
+ {const w=pair();h=await open(TWO,w);w[SOUTH].fail={status:500,body:{error:'Disk <b>full</b>'}};await vm.runInContext('loadAll(true)',h.ctx);
+  assert.ok(h.el('cam-rows').innerHTML.includes('Hall Lobby'));assert.ok(text(h,'campus-note').startsWith('South: showing data from 13 Nov 2026, 11:30 IST.'),text(h,'campus-note'));assert.equal(text(h,'data-label'),'Campus CCTV API · 1 of 2 connected');}
+ // South refuses this account: its message is shown, its data is cleared, North and the session stay.
+ {const w=pair();h=await open(TWO,w);w[SOUTH].fail={status:403,body:{error:'This account is not on the South list.'}};await vm.runInContext('loadAll(true)',h.ctx);
+  assert.ok(h.el('cam-rows').innerHTML.includes('Lab Lobby')&&!h.el('cam-rows').innerHTML.includes('Hall'));assert.equal(text(h,'campus-note'),'South not loaded: This account is not on the South list. Totals are partial.');assert.equal(text(h,'account-email'),'guard@somaiya.edu');
+  h.choose('BBB');assert.equal(text(h,'data-label'),'Campus CCTV API · Access denied');assert.ok(h.el('cam-rows').innerHTML.includes('No data: This account is not on the South list.'));}
+ // South says the sign-in ended: signed out everywhere.
+ {const w=pair();h=await open(TWO,w);w[SOUTH].fail={status:401,body:{error:'Google authorization expired.'}};await vm.runInContext('loadAll(true)',h.ctx);
+  assert.equal(text(h,'account-email'),'Not signed in');for(const id of ['cam-rows','nvr-rows','inst-rows','email-rows'])assert.ok(!/Lab|Hall/.test(h.el(id).innerHTML),id+' cleared');assert.equal(h.el('stats').innerHTML,'');}
+
+ // One server for both campuses: read once, and All can start a check.
+ h=await open(SHARED,{[NORTH]:{codes:['AAA','BBB']}});
+ assert.equal(h.calls.filter(c=>c.url.endsWith('/snapshot')).length,1);assert.equal(text(h,'data-label'),'Campus CCTV API · Connected');assert.ok(tile(h,'CAMERAS UP').includes('<strong>2 / 3<'),'One server counts an IP once');
+ assert.equal(h.el('poll-now').disabled,false);assert.equal(text(h,'poll-now'),'Check now');await vm.runInContext('pollNow()',h.ctx);assert.deepEqual(posts(h),[NORTH+'/api/v1/cctv/refresh']);
+ h.choose('BBB');assert.equal(text(h,'poll-now'),'Check now (North + South)','The button says what it really checks');assert.equal(text(h,'rec-now'),'Check recordings now (North + South)');assert.ok(!h.el('cam-rows').innerHTML.includes('Lab'));
+ // The server does not check a campus it is listed for (for example during a move): not zero cameras.
+ h=await open(SHARED,{[NORTH]:{codes:['AAA']}});assert.equal(text(h,'campus-note'),'South not loaded: its server does not check this campus. Totals are partial.');
+ h.choose('BBB');assert.equal(h.el('stats').innerHTML,'');assert.ok(h.el('cam-rows').innerHTML.includes('No CCTV data loaded.'));
+
+ // The same address on both campuses: a fault on one never marks the other.
+ h=await open(TWO,pair({snap:camp(['AAA'],{recording:{notOnNvr:[{tab:'Lab',ip:'192.0.2.11',name:'Lab Lobby',row:3}]}})}));
+ {const rows=h.el('cam-rows').innerHTML.split('</tr>').filter(t=>t.includes('Not on NVR'));assert.equal(rows.length,1);assert.ok(rows[0].includes('Lab Lobby'));
+  assert.ok(h.el('rec-rows').innerHTML.includes('<td>Lab</td><td>North</td>'),'Campus in the Recording tab');}
+ // Recording results out of date on one server: the other's stay, and it is named.
+ h=await open(TWO,pair({snap:camp(['AAA'],{recording:{stale:true,generatedAt:null,problems:[{tab:'',nvr:'',issue:'not finished'}]}})},{snap:camp(['BBB'],{recording:{notInSheet:[{tab:'Hall',nvr:'192.0.2.10',nvrName:'n',channel:2,name:'Extra',ip:'192.0.2.40'}]}})}));
+ assert.ok(h.el('rec-rows').innerHTML.includes('Extra'));assert.ok(text(h,'rec-note').includes('North: results out of date, not shown'),text(h,'rec-note'));assert.ok(tile(h,'NOT RECORDING').includes('North out of date'));
+ {const s=camp(['AAA'],{recording:{stale:true,generatedAt:null}});s.devices[0].recordingCheck={status:'stale'};const x=await open(TWO,pair({snap:s}));assert.ok(!x.el('rec-rows').innerHTML.includes('check stale'),'Out-of-date NVR checks are not listed as faults');}
+ // The recording check is off on one server: its cameras are not "0 not recording".
+ {const x=await open(TWO,pair({},{snap:camp(['BBB'],{recording:{enabled:false}})}));assert.ok(tile(x,'NOT RECORDING').includes('South: check is off'),tile(x,'NOT RECORDING'));assert.equal(text(x,'rec-status'),'On · off for South');assert.ok(text(x,'rec-note').includes('South: check is off'));}
+ // Two servers report one campus: the totals say so.
+ {const x=await open(TWO,pair({codes:['AAA','BBB']}));assert.ok(text(x,'campus-note').includes('South is checked by 2 servers, so it is counted more than once.'),text(x,'campus-note'));x.choose('AAA');assert.equal(x.el('campus-note').hidden,true);}
+ // One server for both campuses: its email counts are for both.
+ {const x=await open(SHARED,{[NORTH]:{codes:['AAA','BBB']}});assert.ok(!text(x,'email-note').includes('whole campus server'));x.choose('BBB');assert.ok(text(x,'email-note').includes('sent, waiting and errors are for the whole campus server'));}
+ h.choose('AAA');assert.ok(h.el('rec-rows').innerHTML.includes('Recording results are out of date'));assert.ok(tile(h,'NOT RECORDING').includes('<strong>–<'),'Out of date is not zero');
+
+ // A check that runs on one server: named, and finished with its name.
+ {const w=pair({},{status:{polling:true,poll:{state:'running',startedAt:'2026-11-13T06:01:00Z',progress:{step:'ping',done:1,total:4}}}});h=await open(TWO,w);
+  assert.ok(text(h,'poll-note').startsWith('South: Checking now · 1 of 4 devices'));assert.equal(h.el('poll-bar-fill').style.width,'25%');
+  w[SOUTH].status={};await vm.runInContext('loadAll()',h.ctx);assert.equal(text(h,'toast'),'South: Check finished.');assert.equal(h.el('poll-bar').hidden,true);}
+
+ // Connection tab: one row per server, and what is wrong between them.
+ h=await open(TWO,pair());{const r=h.el('server-rows').innerHTML;assert.equal(r.split('<tr>').length-1,2);assert.ok(r.includes(NORTH)&&r.includes(`href="${SOUTH}/api/v1/health"`)&&r.includes('abc1234')&&r.includes('North')&&r.includes('13 Nov 2026, 11:30 IST'));assert.equal(h.el('server-warn').hidden,true);}
+ h=await open(TWO,pair({release:'abc1234'},{release:'def5678'}));assert.equal(h.el('server-warn').hidden,false);assert.ok(h.el('server-warn').innerHTML.includes('Releases differ: North abc1234, South def5678'));
+ h=await open(TWO,pair({codes:['AAA','BBB']}));assert.ok(h.el('server-warn').innerHTML.includes('South is checked by 2 servers'),h.el('server-warn').innerHTML);
+ h=await open(TWO,pair({},{codes:['AAA']}));assert.ok(h.el('server-warn').innerHTML.includes(SOUTH+' is listed for South in config.js but does not report it'));
+ h=await open(TWO,pair({},{fail:new TypeError('x')}));assert.ok(h.el('server-rows').innerHTML.includes('Not reachable'));
+ // Campus and release text from a server is escaped.
+ {const evil='<img src=x onerror=alert(1)>',snap=camp(['AAA']);snap.campuses.push({code:evil,name:evil});snap.devices[1].campus=evil;snap.sheetProblems.push({tab:'t',row:1,issue:'i',text:'',campus:evil});Object.assign(snap.institutes[0],{cameras:evil,nvrs:evil});
+  h=await open(TWO,pair({codes:['AAA',evil],release:evil,snap}));
+  for(const id of ['server-rows','server-warn','cam-rows','prob-rows','campus-select','inst-rows','rec-rows'])assert.ok(!h.el(id).innerHTML.includes('<img'),id);
+  assert.ok(h.el('server-rows').innerHTML.includes('&lt;img')&&h.el('cam-rows').innerHTML.includes('&lt;img')&&h.el('server-warn').innerHTML.includes('&lt;img'));}
+ h=harness([],viewer);await h.connect();assert.ok(text(h,'data-note').includes('campuses in config.js'));
+
+ console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now, several campuses.');
 })().catch(e=>{console.error(e);process.exitCode=1});
