@@ -213,7 +213,7 @@ SolarWinds already polls these devices; `netmon/cctv.py` only reads its results 
 
 The page sends the hub's shared Google access token as `Authorization: Bearer`. The API:
 
-1. checks it with Google `tokeninfo` (sent in the POST body). It must be issued to the hub's OAuth client ID, have a verified email, an allowed domain, and time left;
+1. checks it with Google `tokeninfo` (sent in the POST body). It must be issued to the hub's OAuth client ID (one of `server.google_client_id`, which can list two while the hub changes client), have a verified email, an allowed domain, and time left;
 2. requires the email to be in `server.network_team` for the network routes (`/api/v1/*`), or in `cctv.viewers` for the CCTV routes (`/api/v1/cctv/me`, `status`, `snapshot`, `POST refresh`). The two lists are separate: one gives no access to the other dashboard;
 3. caches a successful check for at most 5 minutes, keyed by a SHA-256 hash of the token. Tokens are never logged or written to disk;
 4. answers CORS only for `server.allowed_origins` (the hub origin), including the Private Network Access preflight.

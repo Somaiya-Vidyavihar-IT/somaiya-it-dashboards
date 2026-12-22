@@ -154,7 +154,7 @@ def validate(raw):
     srv.setdefault("port", 8443)
     srv.setdefault("cert_file", "")
     srv.setdefault("key_file", "")
-    srv.setdefault("google_client_id", "")
+    srv["google_client_id"] = _client_ids(srv.get("google_client_id", ""))
     srv.setdefault("allowed_origins", ["https://somaiya-vidyavihar-it.github.io"])
     srv.setdefault("allowed_domains", ["somaiya.edu"])
     srv.setdefault("network_team", [])
@@ -167,6 +167,18 @@ def validate(raw):
     return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver,
             "ntp": validate_ntp(raw.get("ntp", {})),
             "terminal": validate_terminal(raw.get("terminal", {}), srv["network_team"])}
+
+
+CLIENT_ID = re.compile(r"[A-Za-z0-9._-]+\.apps\.googleusercontent\.com")
+
+
+def _client_ids(value):
+    """server.google_client_id as a list: one ID, or several while the hub moves from one OAuth client to another."""
+    ids = ([value] if value else []) if isinstance(value, str) else value
+    if not isinstance(ids, list) or not all(isinstance(i, str) and CLIENT_ID.fullmatch(i.strip()) for i in ids):
+        raise ConfigError("server.google_client_id must be a Google OAuth client ID ending in "
+                          ".apps.googleusercontent.com, or a list of them")
+    return [i.strip() for i in ids]
 
 
 HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
