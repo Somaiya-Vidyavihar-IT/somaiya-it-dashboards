@@ -49,6 +49,7 @@ require('./table-sort.cjs');
 require('./koha-screenshots.cjs');
 
 require('./campus.cjs');
+require('./copy.cjs');
 require('./network-monitoring.cjs');
 require('./cctv-monitoring.cjs');
 require('./terminal.cjs');

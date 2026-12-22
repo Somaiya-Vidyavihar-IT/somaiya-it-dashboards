@@ -15,6 +15,13 @@ assert.deepEqual(plain(servers(list({cctv:N},{cctv:N+'/'}),'cctv')),[{api:N,camp
 assert.deepEqual(plain(servers(list({cctv:S},{cctv:N}),'cctv')).map(s=>s.api),[S,N],'In list order');
 assert.deepEqual(plain(servers(list({cctv:N,network:N},{cctv:N,network:''}),'network')),[{api:N,campuses:[{code:'AAA',name:'North'}]}],'A blank address is not offered');
 for(const none of [{campuses:[]},{},undefined])assert.deepEqual(plain(servers(none,'cctv')),[]);
+// The off-campus copy: one sheet per server and page, named by any of its campuses.
+{const copyOf=(a,b,kind)=>plain(servers(list(a,b),kind)).map(s=>s.copy);
+ assert.deepEqual(copyOf({cctv:N,cctvCopy:''},{cctv:N,cctvCopy:' made-up-cctv '},'cctv'),['made-up-cctv'],'One campus of a shared address is enough');
+ assert.deepEqual(copyOf({cctv:N,cctvCopy:'made-up-cctv'},{cctv:N,cctvCopy:''},'cctv'),['made-up-cctv']);
+ assert.deepEqual(copyOf({cctv:N,cctvCopy:'made-up-cctv'},{cctv:S},'cctv'),['made-up-cctv',undefined],'Not another server\'s copy');
+ assert.deepEqual(copyOf({network:N,networkCopy:'made-up-network',cctvCopy:'made-up-cctv'},{},'network'),['made-up-network'],'Each page has its own sheet');
+ assert.ok(!('copy' in servers(list({cctv:N,cctvCopy:' '},{}),'cctv')[0]),'No copy: no key');}
 
 // ---------- snapshots ----------
 const CODE={Lab:'AAA',Guard:'AAA',Hall:'BBB',Gym:'BBB'},NAME={AAA:'North',BBB:'South'};
