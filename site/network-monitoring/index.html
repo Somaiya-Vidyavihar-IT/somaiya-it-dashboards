@@ -7,7 +7,7 @@
 dialog.term-on{width:min(1400px,96vw)}.term-box{margin:10px 0 16px}.term-head{justify-content:space-between;margin-bottom:8px}#term-status{font-weight:bold;overflow-wrap:anywhere}#term-msg{margin:0 0 8px}.term-screen{height:min(62vh,640px);min-height:240px;padding:6px;background:#000;border-radius:6px;overflow:hidden}#term-note{margin:6px 0 0}@media(max-width:760px){dialog.term-on{width:100vw;max-width:100vw;height:100vh;max-height:100vh;margin:0;border-radius:0;padding:12px}.term-screen{height:55vh;min-height:200px}}.campus-pick{display:flex;gap:8px;align-items:center}.campus-pick select{width:auto;max-width:100%}</style></head><body>
 <header><img src="../assets/somaiya-university.svg" alt="Somaiya Vidyavihar University"><div class="actions"><span id="account-email">Not signed in</span><button type="button" id="google-connect" class="primary">Connect with Google</button><button type="button" id="disconnect" hidden>Disconnect all</button><a class="btn" href="../">Dashboard hub</a></div></header>
 <main><div class="eyebrow">CAMPUS NETWORK · IT NETWORK TEAM ONLY</div><h1>Network Monitoring</h1>
-<div class="panel sync" id="sync-panel"><div class="actions" style="justify-content:space-between"><b id="data-label">Campus network API · Not connected</b><div class="actions"><label id="campus-pick" class="campus-pick" hidden>Campus<select id="campus-select" autocomplete="off"></select></label><button type="button" id="refresh">↻ Refresh</button><button type="button" id="run-now" class="primary" hidden>Run discovery now</button></div></div><p id="data-note" role="status" aria-live="polite">Connect with Google. Only IT Network Team members can view this dashboard.</p><p id="cert-help" class="notice" hidden>First time on this computer? The campus API uses a self-signed certificate. <a id="cert-link" href="#" target="_blank" rel="noopener noreferrer">Open the campus API</a>, choose <b>Advanced → Proceed</b>, then come back and select Refresh. On the campus network or VPN only.</p><p class="run-line" id="run-line" hidden><span id="run-note" class="muted"></span><button type="button" id="view-progress" class="link-btn" hidden>View progress →</button></p><div id="run-bar" class="bar" role="progressbar" aria-label="Discovery progress, current step" aria-valuemin="0" aria-valuemax="100" hidden><span id="run-bar-fill"></span></div></div>
+<div class="panel sync" id="sync-panel"><div class="actions" style="justify-content:space-between"><b id="data-label">Campus network API · Not connected</b><div class="actions"><label id="campus-pick" class="campus-pick" hidden>Campus<select id="campus-select" autocomplete="off"></select></label><button type="button" id="refresh">↻ Refresh</button><button type="button" id="run-now" class="primary" hidden>Run discovery now</button></div></div><p id="data-note" role="status" aria-live="polite">Connect with Google. Only IT Network Team members can view this dashboard.</p><p id="copy-note" class="notice" role="status" hidden></p><p id="cert-help" class="notice" hidden>First time on this computer? The campus API uses a self-signed certificate. <a id="cert-link" href="#" target="_blank" rel="noopener noreferrer">Open the campus API</a>, choose <b>Advanced → Proceed</b>, then come back and select Refresh. On the campus network or VPN only.</p><p class="run-line" id="run-line" hidden><span id="run-note" class="muted"></span><button type="button" id="view-progress" class="link-btn" hidden>View progress →</button></p><div id="run-bar" class="bar" role="progressbar" aria-label="Discovery progress, current step" aria-valuemin="0" aria-valuemax="100" hidden><span id="run-bar-fill"></span></div></div>
 <nav class="actions section-nav" aria-label="Dashboard sections"><button type="button" class="nav active" data-view="overview">Overview</button><button type="button" class="nav" data-view="switches">Switches</button><button type="button" class="nav" data-view="topology">Topology</button><button type="button" class="nav" data-view="ports">Problem ports</button><button type="button" class="nav" data-view="neighbours">Neighbour issues</button><button type="button" class="nav" data-view="uplinks">Uplink load</button><button type="button" class="nav" data-view="clock">Time &amp; NTP</button><button type="button" class="nav" data-view="aps">Wireless APs</button><button type="button" class="nav" data-view="findings">Findings</button><button type="button" class="nav" data-view="discovery">Discovery</button><button type="button" class="nav" data-view="settings">Connection</button></nav>
 <section id="overview-view"><div class="stats" id="stats"></div><div class="panel"><h2>Institutes</h2><div class="table-wrap"><table id="inst-table"><thead><tr><th>Institute</th><th>Switches</th><th>Unreachable now</th><th>SSH failed</th><th>Needing attention</th><th>APs</th><th>APs not up</th></tr></thead><tbody id="inst-rows"></tbody></table></div></div></section>
 <section id="switches-view" class="panel hidden"><div class="actions" style="justify-content:space-between"><h2>Switches</h2><button type="button" id="dl-switches" title="Downloads the switches listed below, with the current filters and sort">Download inventory (CSV)</button></div><div class="filters"><label class="search">Search<input id="sw-search" type="search" placeholder="Hostname, IP, model, serial"></label><label>Institute<select id="sw-inst"><option value="">All institutes</option></select></label><label>Role<select id="sw-role"><option value="">All roles</option><option value="core">Core</option><option value="distribution">Distribution</option><option value="access">Access</option><option value="unknown">Not linked to core</option></select></label><label>State<select id="sw-state"><option value="">All</option><option value="attention">Needs attention</option><option value="down">Down</option><option value="not-answering">Not answering</option><option value="warning">Up · warning</option><option value="unreachable">Unreachable now</option><option value="ssh-failed">SSH failed</option><option value="no-ssh">No SSH from collector</option><option value="ok">Healthy</option></select></label><button type="button" id="sw-reset">Reset</button></div><p class="muted" id="sw-count" aria-live="polite"></p><div class="table-wrap"><table id="sw-table"><thead><tr><th>Switch</th><th>Institute</th><th>Role</th><th>Model</th><th>Mgmt IP</th><th>MAC</th><th>State</th><th>CPU</th><th>PoE used</th><th>Ports up</th><th>Flags</th></tr></thead><tbody id="sw-rows"></tbody></table></div></section>
@@ -24,7 +24,7 @@ dialog.term-on{width:min(1400px,96vw)}.term-box{margin:10px 0 16px}.term-head{ju
 <section id="discovery-view" class="panel hidden disc-table"><h2>Discovery</h2><p id="disc-status" class="disc-status" role="status" aria-live="polite"></p><p id="progress-summary" class="muted"></p><div id="progress-panel"><div class="filters"><label>Show<select id="progress-filter"><option value="">All</option><option value="active">Logging in or waiting</option><option value="failed">SSH failed</option><option value="no-ssh">No SSH</option><option value="ok">Read</option><option value="skipped">Skipped (other IP)</option></select></label></div><div class="table-wrap"><table><thead><tr><th>Switch</th><th>IP</th><th>Result</th><th>Time</th><th>Found via</th><th>Detail</th></tr></thead><tbody id="progress-rows"></tbody></table></div></div><div id="scan-panel" hidden><h3>Campus IP scan (last full run)</h3><p id="scan-counts" class="muted"></p><div id="web-only-panel" hidden><h3>Cisco web UI only (no SSH)</h3><p class="muted">Cisco devices the scan found with a web page (tcp/443 or 80) but no SSH (tcp/22) from the collector. They are only listed: the collector never logs in to web pages. Allow SSH from the collector to read them as switches.</p><div class="table-wrap"><table><thead><tr><th>IP</th><th>Institute</th><th>Web ports</th><th>Page title | server</th></tr></thead><tbody id="web-only-rows"></tbody></table></div></div></div><p class="notice">Full discovery runs at 08:00 and 16:30 IST and on demand (Run discovery now). Up/down comes from a TCP/22 check every 15 minutes; a switch read before that does not answer shows as Not answering with its last-known details, and as Down after two missed checks in a row, until it answers again or a team member removes it. Link, port, PoE and CPU figures are as of the last full run (uplink load has its own check every 10 minutes: Uplink load tab); one switch can be re-read from its details (Refresh switch / Reconnect).</p></section>
 <section id="settings-view" class="hidden"><div class="panel"><h2>Campus network API connection</h2><div class="connection-info"><b>API address</b><span id="api-base"></span><b>Account</b><span id="settings-email"></span><b>Access</b><span id="access-note"></span><b>Last full run</b><span id="last-run"></span><b>Last up/down check</b><span id="last-reach"></span><b>Last WLC read</b><span id="last-wlc"></span><b>Last successful load</b><span id="last-sync"></span><b>Refresh</b><span>Every 60 seconds while visible, every 5 seconds during a run or a switch refresh. The WLCs (access points) are read again every hour</span></div><p>This page holds no network data. After Google sign-in it calls the collector API on the campus server, which confirms your Google account and checks the IT Network Team list before returning anything. It works only on the campus network or VPN. Browsers may ask once to allow this site to reach a local network device; allow it.</p><p>The collector is read-only: it sends <code>show</code> commands over SSH and never changes switch or WLC configuration. Run discovery now starts the same full run as the 08:00 and 16:30 schedule; only one run can happen at a time.</p><p class="muted">Hub origin for the API's CORS list: <span id="required-origin"></span></p></div></section>
 </main><dialog id="details" aria-labelledby="detail-title"><div class="actions" style="justify-content:space-between"><h2 id="detail-title"></h2><div class="actions"><button type="button" id="open-terminal" hidden>Terminal</button><button type="button" id="remove-switch" hidden>Remove</button><button type="button" id="refresh-switch" hidden>Refresh switch</button><button type="button" id="close-details" aria-label="Close switch details">Close</button></div></div><p id="refresh-note" class="muted" role="status" aria-live="polite"></p><div id="refresh-bar" class="bar" role="progressbar" aria-label="Switch refresh progress" aria-valuemin="0" aria-valuemax="100" hidden><span id="refresh-bar-fill"></span></div><div id="term-box" class="term-box" hidden><div class="actions term-head"><span id="term-status"></span><div class="actions"><button type="button" id="term-stay" class="primary" hidden>Stay signed in</button><button type="button" id="term-again" class="primary" hidden>Reconnect</button><button type="button" id="term-end">Disconnect</button></div></div><p id="term-msg" class="notice" role="status" aria-live="polite" hidden></p><div id="term-screen" class="term-screen"></div><p id="term-note" class="muted">Closes after 5 minutes without typing.</p></div><div id="detail-body"></div></dialog><div id="toast" class="hidden" role="status"></div>
-<script src="../config.js?v=2026-12-22-1"></script><script src="../shared/session.js?v=2026-12-22-1"></script><script src="../shared/table-sort.js?v=2026-12-22-1"></script><script src="../shared/campus.js?v=2026-12-22-1"></script><script>
+<script src="../config.js?v=2026-12-22-1"></script><script src="../shared/session.js?v=2026-12-22-1"></script><script src="../shared/table-sort.js?v=2026-12-22-1"></script><script src="../shared/campus.js?v=2026-12-22-1"></script><script src="../shared/copy.js?v=2026-12-22-1"></script><script>
 'use strict';
 const $=id=>document.getElementById(id);
 // One campus server at a time (config.js campuses, network): a run, a refresh, a terminal and the topology all belong to one server.
@@ -35,6 +35,9 @@ const SHEET_SCOPE='https://www.googleapis.com/auth/spreadsheets.readonly',EMAIL_
 let tokenClient=null,accessToken='',tokenExpiresAt=0,loginPending=false,authGeneration=0,loginGeneration=0;
 let authState={configured:false,authenticated:false,email:''};
 let apiUnreachable=false,me=null,denied='',apiError='',snap=null,reach=null,status=null,loading=false,lastSync='',view='overview',tick=0,progress=null,detailKey='',detailSnap=null,detailUp=null,refreshPending=false,removePending=false,uplinks=null,uplinksAt=0;
+// Off-campus copy (shared/copy.js): while it is on screen, copy = {copiedAt, digests} and me and status are null. failedLoads: loads in a row that did not reach the server.
+let copy=null,failedLoads=0;
+const copyId=()=>SERVERS.find(s=>s.api===API)?.copy,COPY_OFF='Works on campus or VPN';
 // Switch terminal: the session, its last state, the switch it is for, and a generation that drops callbacks of a session or load the page has left.
 let term=null,termState=null,termKey='',termName='',termGen=0,termOpenedAt=0,termLibs=null;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -55,16 +58,16 @@ async function receiveToken(response){const generation=loginGeneration;loginPend
  catch(e){if(generation!==authGeneration)return;
   if(renewing&&authState.authenticated&&tokenExpiresAt>Date.now()){toast(`Google did not confirm the renewed sign-in. The current one stays in use until ${fmt(new Date(tokenExpiresAt).toISOString())}.`);renderSync();return}
   hideTerminal();accessToken='';tokenExpiresAt=0;authState.authenticated=false;apiError=e.message;renderSync()}}
-function clearData(){loadSeq++;loading=false;snap=null;reach=null;status=null;me=null;progress=null;uplinks=null;uplinksAt=0;render()}
+function clearData(){loadSeq++;loading=false;copy=null;failedLoads=0;snap=null;reach=null;status=null;me=null;progress=null;uplinks=null;uplinksAt=0;render()}
 function disconnectGoogle(){hideTerminal();window.SomaiyaSession?.forget?.();window.SomaiyaSession?.clear('Disconnected across all dashboards.');authGeneration++;accessToken='';tokenExpiresAt=0;loginPending=false;authState={...authState,authenticated:false,email:''};denied='';apiError='Disconnected. Connect with Google to view the network again.';clearData();closeDetails();toast('Disconnected from all dashboards. Network data was cleared from this page.')}
 function expire(message){hideTerminal();window.SomaiyaSession?.clear('Google authorization expired. Connect with Google again.');authGeneration++;accessToken='';tokenExpiresAt=0;authState={...authState,authenticated:false,email:''};apiError=message||'Google authorization expired. Connect with Google to continue.';clearData()}
 
 // ---------- campus API ----------
-async function api(path,method='GET',body){
+async function api(path,method='GET',body,ms=20000){
  if(!API)throw Object.assign(Error('The campus network API address is not configured (campuses in config.js).'),{status:0});
  let r;
  try{const headers={Authorization:'Bearer '+accessToken};if(body!==undefined)headers['Content-Type']='application/json';
-  r=await fetch(API+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(20000)})}
+  r=await fetch(API+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(ms)})}
  catch(e){throw Object.assign(Error(e.name==='TimeoutError'?'The campus network API timed out.':'The campus network API is unreachable. It is available only on the campus network or VPN.'),{status:0,network:true})}
  if(!r.ok){let msg='';try{msg=(await r.json()).error||''}catch{}throw Object.assign(Error(msg||'Network API error '+r.status),{status:r.status})}
  return r;
@@ -74,7 +77,11 @@ async function loadAll(force){
  if(loading||!authState.authenticated)return;
  if(Date.now()>=tokenExpiresAt){expire();return}
  loading=true;const seq=++loadSeq,generation=authGeneration,late=()=>seq!==loadSeq||generation!==authGeneration;renderSync();
- const get=async(path,none)=>{try{const body=await (await api(path)).json();if(late())throw Error('late');return body}catch(e){if(!late()&&e.status===404&&none!==undefined)return none;throw e}};
+ // With a copy to fall back on, the first request waits 8 seconds: off campus the address may resolve and never answer.
+ let wait=copyId()?8000:20000;
+ const get=async(path,none)=>{try{const r=await api(path,'GET',undefined,wait);wait=20000;
+  const body=await r.json().catch(e=>{throw e.name==='SyntaxError'?e:Object.assign(Error(e.message),{cut:true})});// cut: the connection was lost during the answer
+  if(late())throw Error('late');if(copy)leaveCopy();return body}catch(e){if(!late()&&e.status===404&&none!==undefined)return none;throw e}};
  try{
   if(!me)me=await get('/api/v1/me');
   const st=await get('/api/v1/status');
@@ -89,13 +96,34 @@ async function loadAll(force){
   if(st.reachabilityAt&&st.reachabilityAt!==reach?.checkedAt)reach=await get('/api/v1/reachability',reach);
   // Uplink load (written every 10 minutes): read about once a minute, not on every 5-second poll. 404 = an API without it yet.
   if(force||!uplinks||Date.now()-uplinksAt>=55000){uplinks=await get('/api/v1/uplinks',{});uplinksAt=Date.now()}
-  denied='';apiError='';apiUnreachable=false;lastSync=new Date().toISOString();render();
+  denied='';apiError='';apiUnreachable=false;failedLoads=0;lastSync=new Date().toISOString();render();
   const rf=st.refresh||{},rk=rf.ip||rf.id;if(wasRefreshing&&!st.refreshing&&rk)toast(rf.action==='forget'?(rf.state==='failed'?`Removing ${rf.hostname||rk} failed: ${rf.error||'see the collector logs'}`:`${rf.hostname||rk} removed from the dashboard.`):rf.state==='failed'?`Refresh of ${rk} failed: ${rf.error||'see the collector logs'}`:rf.ok?`${rf.hostname||rk} refreshed.`:`${rk}: login still fails (${rf.error||'unknown error'}).`);
  }catch(e){
   if(late())return;
-  if(e.status===401)expire(e.message);else if(e.status===403){denied=e.message;hideTerminal();clearData()}else{apiError=e.message+(snap?' Showing the last loaded data.':'');apiUnreachable=!!e.network}
+  if(e.status===401)expire(e.message);else if(e.status===403){denied=e.message;hideTerminal();clearData()}else{
+   const lost=!!(e.network||e.cut);failedLoads=lost?failedLoads+1:0;apiUnreachable=!!e.network;
+   // One lost load keeps live data on screen; a terminal in use is never replaced by the copy.
+   const error=lost&&copyId()&&(!snap||copy||failedLoads>1)&&!termBusy()?await loadCopy(late,e):e;
+   if(late())return;
+   if(error?.copy&&error.status===401)expire(error.message);
+   else if(copy&&[403,404].includes(error?.status)&&error.copy){apiError=error.message;clearData()}// no longer shared with this account
+   else{apiError=error?error.message+(snap?' Showing the last loaded data.':''):'';if(!error||!snap)render()}}
  }finally{if(!late()){loading=false;renderSync()}}
 }
+// Puts the off-campus copy on the page. Returns null, or the error to show (what is on screen then stays).
+async function loadCopy(late,lost){
+ try{
+  const next=await window.SomaiyaCopy.read(copyId(),accessToken,copy?.digests);
+  if(late())return null;if(termBusy())return lost;// opened during the read
+  const pick=(name,now)=>{const f=next.files[name];return !f?null:f.data===undefined?now:f.data};
+  snap=pick('latest',snap);reach=pick('reachability',reach);uplinks=pick('uplinks',uplinks);
+  me=status=progress=null;denied='';lastSync=new Date().toISOString();
+  copy={copiedAt:next.copiedAt,digests:Object.fromEntries(Object.entries(next.files).map(([name,f])=>[name,f.digest]))};
+  return null;
+ }catch(e){return e}
+}
+// The server answered: nothing of the copy may look live, so everything is read from the server again.
+function leaveCopy(){copy=null;snap=reach=uplinks=progress=null;uplinksAt=0}
 // Another campus: a running terminal is closed only if the user agrees; then nothing of the old server stays on the page.
 function chooseServer(){
  const next=SERVERS[Number($('campus-select').value)];if(!next||next.api===API)return;
@@ -133,6 +161,7 @@ const canTerm=()=>!!me?.canTerminal&&(me?.apiVersion||0)>=5;
 // The server logs in only with the login set that worked at the last read.
 const termAllowed=d=>!!d&&d.status==='ok'&&!!d.credentialSet&&!!d.ip;
 const termActive=()=>!!term?.active;
+const termBusy=()=>termActive()||termState?.phase==='loading';
 // Loaded on the first Terminal click only: xterm.css first (the screen is measured when it opens), then the scripts in order.
 function loadTerminal(){
  if(!termLibs){const failed=()=>Error('The terminal could not load. Reload the page and try again.');
@@ -164,7 +193,7 @@ function renderTerm(){
  $('term-status').textContent=s.phase==='loading'?'Loading the terminal…':s.phase==='connecting'?`Connecting to ${s.ip}…`:s.phase==='open'?`Connected to ${s.ip}${s.user?' as '+s.user:''} · ${clockText(Date.now()-termOpenedAt)}`:`Not connected to ${s.ip}.`;
  const msg=[TERM_WARN[s.warning]||'',s.message,s.notice].filter(Boolean).join(' ');$('term-msg').textContent=msg;$('term-msg').hidden=!msg;
  $('term-end').hidden=!live;$('term-stay').hidden=!live||s.warning!=='sign-in';$('term-stay').disabled=loginPending;
- $('term-again').hidden=s.phase!=='ended';$('term-again').disabled=!authState.authenticated||!termAllowed(findDev(snap,termKey));
+ $('term-again').hidden=s.phase!=='ended';$('term-again').disabled=!authState.authenticated||!canTerm()||!termAllowed(findDev(snap,termKey));
 }
 
 // ---------- progress ----------
@@ -206,10 +235,15 @@ function renderSync(){
  const lastAccount=window.SomaiyaSession?.lastAccount?.()||'';$('google-connect').textContent=lastAccount?'Reconnect':'Connect with Google';$('google-connect').disabled=loginPending;
  $('refresh').disabled=!connected||loading;
  const running=!!status?.running;
- $('run-now').hidden=!me?.canRun;$('run-now').disabled=running||loading;
- $('data-label').textContent='Campus network API · '+(!API?'Not configured':denied?'Access denied':!connected?'Not connected':loading?'Loading…':me?'Connected':'Checking access');
+ // The copy is view-only, and the page cannot know who may use the buttons: shown, but off.
+ $('run-now').hidden=!copy&&!me?.canRun;$('run-now').disabled=!!copy||running||loading;$('run-now').title=copy?COPY_OFF:'';
+ for(const id of ['dl-xlsx','dl-dot']){$(id).disabled=!!copy;$(id).title=copy?COPY_OFF:''}
+ const oldCopy=!!copy&&window.SomaiyaCopy.old(copy.copiedAt),copyNote=$('copy-note');copyNote.hidden=!copy;copyNote.classList.toggle('error-note',oldCopy);
+ copyNote.textContent=copy?`${oldCopy?'Old copy. ':''}Off campus: copy from ${fmt(copy.copiedAt)}. Run now, Refresh switch, Remove and the terminal work on campus or VPN.`:'';
+ const neither=apiUnreachable&&!!copyId()&&!me;// no server and no copy: not "Checking"
+ $('data-label').textContent='Campus network API · '+(!API?'Not configured':denied?'Access denied':!connected?'Not connected':copy?'Off-campus copy':loading?'Loading…':me?'Connected':neither?'Not reachable':'Checking access');
  const note=$('data-note');note.classList.toggle('error-note',!!(denied||apiError));
- note.textContent=denied||apiError||(!connected?'Connect with Google. Only IT Network Team members can view this dashboard.':snap?`Last full run ${fmt(snap.generatedAt)} (${snap.trigger==='manual'?'run now by '+(snap.triggeredBy||'team'):'scheduled'}) · Up/down checked ${fmt(reach?.checkedAt)}${snap.wlcReadAt?` · WLCs read ${fmt(snap.wlcReadAt)}`:''}${snap.refreshedAt?` · Last single-switch refresh ${fmt(snap.refreshedAt)}`:''}`:me?'No discovery data yet. The first collector run has not finished.':'Checking your access…');
+ note.textContent=denied||apiError||(!connected?'Connect with Google. Only IT Network Team members can view this dashboard.':snap?`Last full run ${fmt(snap.generatedAt)} (${snap.trigger==='manual'?'run now by '+(snap.triggeredBy||'team'):'scheduled'}) · Up/down checked ${fmt(reach?.checkedAt)}${snap.wlcReadAt?` · WLCs read ${fmt(snap.wlcReadAt)}`:''}${snap.refreshedAt?` · Last single-switch refresh ${fmt(snap.refreshedAt)}`:''}`:me||copy?'No discovery data yet. The first collector run has not finished.':'Checking your access…');
  const run=status?.run||{};
  const runText=running?`Discovery running: ${RUN_STEP[run.phase]||run.phase||'starting'}${run.phase==='sweep'&&progress?.sweepTotal&&progress.startedAt===run.startedAt?' · '+sweepText(progress):''}${run.total&&run.phase==='ssh'?` · ${run.done||0} of ${run.total} switches`:''} · started ${fmt(run.startedAt)}${run.by?' by '+run.by:''}.`:run.state==='failed'?`Last run failed at ${fmt(run.finishedAt)}: ${run.error||'see collector logs'}.`:'';
  $('run-note').textContent=runText;$('run-line').hidden=!runText;$('view-progress').hidden=!running||view==='discovery';
@@ -217,14 +251,14 @@ function renderSync(){
  $('disc-status').textContent=runText||(!snap?'No full discovery run loaded yet.':`Last full run finished ${fmt(run.finishedAt||snap.finishedAt||snap.generatedAt)}${run.durationSec?` in ${Math.max(1,Math.round(run.durationSec/60))} min`:''} (${snap.trigger==='manual'?'run now by '+(snap.triggeredBy||'team'):'scheduled'}).`);
  $('cert-help').hidden=!(apiUnreachable&&API&&connected);$('cert-link').href=API?API+'/api/v1/health':'#';
  $('api-base').textContent=API||'Not configured (set campuses in config.js)';
- $('access-note').textContent=denied?denied:me?'IT Network Team member · Run discovery allowed':connected?'Checking…':'Not connected';
+ $('access-note').textContent=denied?denied:me?'IT Network Team member · Run discovery allowed':copy?'Viewing the off-campus copy':connected?neither?'Not reachable':'Checking…':'Not connected';
  const dd=detailKey?findDev(snap,detailKey):null,rb=$('refresh-switch'),busyMine=!!status?.refreshing&&rfMineOf(status.refresh||{},dd),removing=status?.refresh?.action==='forget',rfMine=busyMine&&!removing;
- const canRefresh=(me?.apiVersion||0)>=2;rb.hidden=!me?.canRun||!dd||!dd.ip||!canRefresh;rb.disabled=!dd||running||!!status?.refreshing||refreshPending||removePending;
+ const canRefresh=(me?.apiVersion||0)>=2;rb.hidden=!copy&&(!me?.canRun||!canRefresh)||!dd||!dd.ip;rb.disabled=!!copy||!dd||running||!!status?.refreshing||refreshPending||removePending;
  rb.textContent=rfMine||refreshPending?'Refreshing…':dd&&dd.status!=='ok'?'Reconnect':'Refresh switch';
  // Remove (R7): rows the snapshot lists as Down and the live check has not seen answer, or (R10) SSH-failed rows marked removable, on a collector with POST /api/v1/forget (apiVersion 4).
  const rm=$('remove-switch');rm.hidden=!me?.canRun||!removable(dd)||(me?.apiVersion||0)<4;rm.disabled=running||!!status?.refreshing||refreshPending||removePending;
  rm.textContent=removePending||(busyMine&&removing)?'Removing…':'Remove';rm.title=dd?.status==='failed'?'Take this switch off the dashboard and stop logging in to its address (its login fails). A full run reads it again only if it is found as a neighbour or a Cisco host.':'Take this switch off the dashboard (it stopped answering). A full run finds it again if it comes back.';
- rb.title=dd&&(dd.status==='no-ssh'||notRead(dd))?'Check SSH (tcp/22) again and read this switch if it now answers':dd&&dd.status!=='ok'?'Try every credential set again on this switch only':'Log in to this switch only and read it again';
+ rb.title=copy?COPY_OFF:dd&&(dd.status==='no-ssh'||notRead(dd))?'Check SSH (tcp/22) again and read this switch if it now answers':dd&&dd.status!=='ok'?'Try every credential set again on this switch only':'Log in to this switch only and read it again';
  const tb=$('open-terminal'),tOk=termAllowed(dd);tb.hidden=!canTerm()||!dd;tb.disabled=!tOk;tb.title=tOk?'Open a command line on this switch, logged in with the dashboard\'s saved login':TERM_REFUSED;
  renderTerm();
  $('refresh-note').textContent=!dd?'':me?.canRun&&!canRefresh?'Refreshing one switch needs the updated collector on the campus server (update it, restart netmon-api, then reload this page).':refreshNote(dd);
@@ -239,7 +273,7 @@ function renderProgress(){
  const p=progress,live=!!p&&!!status?.running&&p.startedAt===status.run?.startedAt&&!p.finishedAt;
  // The campus IP scan is one phase line with counts, not a row per address.
  if(live&&p.phase==='sweep'){$('progress-summary').textContent=`Live: scanning the configured subnets (tcp 22, 443, 80): ${sweepText(p)}${p.sweepTotal&&p.sweepDone>=p.sweepTotal?' · checking which hosts are Cisco':''}.`;$('progress-rows').innerHTML=emptyRow(6,'Switches are listed here once the scan finishes and logins start.');return}
- if(!p?.items?.length){$('progress-summary').textContent='';$('progress-rows').innerHTML=emptyRow(6,snap?'No per-switch list yet. It is filled in by the next full run with the updated collector.':noData());return}
+ if(!p?.items?.length){$('progress-summary').textContent='';$('progress-rows').innerHTML=emptyRow(6,copy?'The switch-by-switch list is shown on campus or VPN.':snap?'No per-switch list yet. It is filled in by the next full run with the updated collector.':noData());return}
  const n=s=>p.items.filter(i=>i.state===s).length,sc=p.scan;
  $('progress-summary').textContent=(live?`Live, switch by switch (${p.phase||'starting'}): `:`Last full run, switch by switch (${fmt(p.finishedAt||p.updatedAt)}): `)+
   `${n('ok')} read · ${n('failed')} SSH failed · ${n('no-ssh')} no SSH`+(n('skipped')?` · ${n('skipped')} skipped (other IP of a known switch)`:'')+(n('running')||n('waiting')?` · ${n('running')} logging in · ${n('waiting')} waiting`:'')+

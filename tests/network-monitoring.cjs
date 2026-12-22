@@ -1,9 +1,9 @@
 // Fixture-only checks for the Network Monitoring page. No Google or campus API is contacted;
 // the snapshot below is invented and contains no real hosts.
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path'),zlib=require('node:zlib'),{createHash}=require('node:crypto');
 const root=path.join(__dirname,'..');const html=fs.readFileSync(path.join(root,'site/network-monitoring/index.html'),'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(script);
-const campusJs=fs.readFileSync(path.join(root,'site/shared/campus.js'),'utf8');
+const campusJs=fs.readFileSync(path.join(root,'site/shared/campus.js'),'utf8'),copyJs=fs.readFileSync(path.join(root,'site/shared/copy.js'),'utf8');
 
 assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(script),'Network page keeps tokens and data in memory only');
 assert.ok(script.includes("'Bearer '+accessToken"),'API calls carry the shared Google token');
@@ -32,25 +32,36 @@ function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false
  listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false},click(){this.clicked=true},remove(){}};}
 // extra (optional): window = more window properties (e.g. SomaiyaSession), head(node,window) = what happens to an element added to <head>.
 // campuses: the config.js list. routes(path, method, authorization, server address) answers for every server; an address that is not in the list is an error.
+// extra.sheet(id) = the off-campus copy with that ID: cells from packed(), {status} for a refusal, or an Error. Only IDs in the list may be asked.
 function harness(campuses,routes,extra={}){
- const bases=[...new Set(campuses.map(c=>c.network).filter(Boolean))];
+ const bases=[...new Set(campuses.map(c=>c.network).filter(Boolean))],copyIds=campuses.map(c=>c.networkCopy).filter(Boolean);
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
  const calls=[],tokenRequests=[],winListeners={},appended=[];let callback,grant=true,user='net@somaiya.edu';
  const oauth={initTokenClient(opts){assert.ok(opts.scope.includes('spreadsheets.readonly')&&opts.scope.includes('userinfo.email'));callback=opts.callback;return {requestAccessToken(o){tokenRequests.push(o)}}},hasGrantedAllScopes(){return grant}};
  const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',campuses},google:{accounts:{oauth2:oauth}},addEventListener(e,fn){(winListeners[e]||=[]).push(fn)},...extra.window};
- const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization,body:opts.body,type:opts.headers?.['Content-Type']});
+ const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization,body:opts.body,type:opts.headers?.['Content-Type'],timeout:opts.signal?.ms});
   if(url.includes('userinfo')){if(user instanceof Error)throw user;return {ok:true,json:async()=>({email:user})}}
+  if(new URL(url).host==='sheets.googleapis.com'){
+   const u=new URL(url),id=copyIds.find(i=>u.pathname==='/v4/spreadsheets/'+i+'/values:batchGet');assert.ok(id,'Only the copy in config.js is read: '+url);
+   const sheet=await extra.sheet(id);if(sheet instanceof Error)throw sheet;if(sheet.status)return {ok:false,status:sheet.status,json:async()=>({})};
+   return {ok:true,status:200,json:async()=>({valueRanges:u.searchParams.getAll('ranges').map(range=>({range,values:[sheet[/^Copy!([A-Z])/.exec(range)[1]]||[]]}))})};}
   const base=bases.find(b=>url.startsWith(b+'/'));assert.ok(base,'The token goes only to addresses in config.js: '+url);
   const route=await routes(url.slice(base.length),opts.method||'GET',opts.headers?.Authorization,base);
   if(route instanceof Error)throw route;
-  return {ok:route.status<300,status:route.status,json:async()=>route.body,text:async()=>route.body,blob:async()=>({})};};
- const blobs=[],links=[];class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
+  return {ok:route.status<300,status:route.status,json:async()=>{if(route.broken)throw route.broken;return route.body},text:async()=>route.body,blob:async()=>({})};};
+ const blobs=[],links=[];class FakeBlob extends Blob{constructor(parts){super(parts);if(typeof parts[0]==='string')blobs.push(parts.join(''))}}
  class FakeURL extends URL{static createObjectURL(){return 'blob:x'}static revokeObjectURL(){}}
- const ctx={console,window,google:window.google,Intl,Date,URL:FakeURL,Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
+ const ctx={console,window,google:window.google,Intl,Date,URL:FakeURL,Blob:FakeBlob,AbortSignal:{timeout:ms=>Object.assign(AbortSignal.timeout(ms),{ms})},Response,DecompressionStream,URLSearchParams,atob,Uint8Array,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
   document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){const a=makeEl('a');links.push(a);return a},body:{appendChild(){}},head:{appendChild(n){appended.push(n);extra.head?.(n,window)}}}};
- vm.createContext(ctx);vm.runInContext(campusJs,ctx);vm.runInContext(script,ctx);
+ vm.createContext(ctx);vm.runInContext(campusJs,ctx);vm.runInContext(copyJs,ctx);vm.runInContext(script,ctx);
  return {ctx,choose(i){const s=elements.get('campus-select');s.value=String(i);s.listeners.change()},window,el:id=>elements.get(id),calls,blobs,links,tokenRequests,winListeners,appended,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},
   answer:async(token)=>callback({access_token:token,expires_in:3600}),setGrant(v){grant=v},setUser(v){user=v}};
+}
+// The sheet as `netmon publish` writes it: A1 describes the files, each file is gzip + base64 in its own column.
+function packed(files,copiedAt=new Date().toISOString()){
+ const out={},meta={v:1,copiedAt,files:{}};
+ for(const [name,data] of Object.entries(files)){const raw=JSON.stringify(data),column={latest:'B',reachability:'C',uplinks:'D'}[name];out[column]=[zlib.gzipSync(raw).toString('base64')];meta.files[name]={column,cells:1,digest:createHash('sha256').update(raw).digest('hex').slice(0,16)}}
+ return {...out,A1:JSON.stringify(meta),A:[JSON.stringify(meta)]};
 }
 const progressDone={startedAt:'2026-11-05T02:20:00Z',finishedAt:'2026-11-05T02:30:00Z',phase:'done',items:[
  {ip:'10.0.0.1',kind:'switch',hostname:'core-01',state:'ok',error:null,seconds:4.2,source:'core seed',at:'2026-11-05T02:21:00Z'},
@@ -665,8 +676,100 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    const {h,ft,ss,run}=await make();run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];
    act(ss,run,h);assert.equal(s.closes,1,why+': the terminal closes');assert.equal(s.closedWith,'fixture-token',why+': closed before the sign-in changed');assert.equal(h.el('term-box').hidden,true);assert.equal(h.el('details').open,false,why+': then the window closes');}}
 
+ // ---------- off-campus copy: a private Google Sheet, read only when the campus server cannot be reached ----------
+ {const WITH=[{...ONE[0],networkCopy:'made-up-copy-id'}],ago=min=>new Date(Date.now()-min*60000).toISOString(),lost=()=>new TypeError('Failed to fetch');
+  const upCopy={checkedAt:'2026-11-05T03:20:00Z',limits:{},ports:[],switches:[]},copySnap={...snapshot,devices:snapshot.devices.map((d,i)=>i?d:{...d,hostname:'copy-core'})},files={latest:copySnap,reachability:reach,uplinks:upCopy};
+  // on: the campus server answers; sheet: what Google gives.
+  const make=async(o={},campuses=WITH,routes=team)=>{const s={on:false,sheet:packed(files),...o};s.h=harness(campuses,(p,m,a,b)=>s.on?routes(p,m,a,b):lost(),{sheet:id=>typeof s.sheet==='function'?s.sheet(id):s.sheet});
+   s.el=s.h.el;s.run=c=>vm.runInContext(c,s.h.ctx);s.load=()=>s.run('loadAll()');s.sheets=()=>s.h.calls.filter(c=>c.url.includes('sheets.googleapis.com'));s.api=()=>s.h.calls.filter(c=>c.url.includes('/api/v1/'));await s.h.connect();return s};
+  const inCopy=(s,why)=>{assert.equal(s.el('copy-note').hidden,false,why);assert.ok(s.el('data-label').textContent.endsWith('Off-campus copy'),why+': '+s.el('data-label').textContent)};
+  const isLive=(s,why)=>{assert.equal(s.el('copy-note').hidden,true,why);assert.ok(!s.el('data-label').textContent.includes('copy'),why)};
+  assert.ok(/<p id="copy-note" class="notice" role="status" hidden><\/p>/.test(html)&&html.indexOf('id="copy-note"')>html.indexOf('id="data-note"'),'The note sits under the status line');
+  assert.equal(html.match(/shared\/copy\.js\?v=([\w-]+)/)?.[1],html.match(/shared\/campus\.js\?v=([\w-]+)/)[1],'copy.js is loaded with the release token of the other scripts');
+
+  // off campus: the data of the copy, view-only.
+  {const s=await make(),el=s.el;inCopy(s,'off campus');
+   assert.ok(el('sw-rows').innerHTML.includes('copy-core')&&el('sw-rows').innerHTML.includes('Unreachable'),'Switches and reachability come from the copy');
+   assert.equal(s.run('uplinks.checkedAt'),upCopy.checkedAt);assert.ok(!el('sw-rows').innerHTML.includes('<img'),'Text from the copy is escaped');
+   assert.match(el('copy-note').textContent,/^Off campus: copy from \d\d \w+ \d{4}, \d\d:\d\d IST\. Run now, Refresh switch, Remove and the terminal work on campus or VPN\.$/);
+   assert.equal(el('copy-note').classList.contains('error-note'),false);assert.equal(el('data-note').classList.contains('error-note'),false);assert.ok(el('data-note').textContent.startsWith('Last full run'));
+   assert.equal(el('cert-help').hidden,false,'A new computer on campus also lands here');assert.equal(el('access-note').textContent,'Viewing the off-campus copy');
+   assert.equal(el('run-now').hidden,false);assert.equal(el('run-now').disabled,true);assert.equal(el('run-now').title,'Works on campus or VPN');
+   for(const id of ['dl-xlsx','dl-dot'])assert.equal(el(id).disabled,true,id+' asks the campus server');
+   s.run("openDevice('10.0.0.1')");assert.equal(el('refresh-switch').hidden,false);assert.equal(el('refresh-switch').disabled,true);assert.equal(el('refresh-switch').title,'Works on campus or VPN');
+   assert.equal(el('open-terminal').hidden,true);assert.equal(el('remove-switch').hidden,true);
+   for(const id of ['run-now','refresh-switch','remove-switch','open-terminal'])await el(id).listeners.click();
+   assert.ok(s.h.calls.every(c=>c.method==='GET'),'Nothing is started from the copy');assert.ok(s.sheets().every(c=>c.auth==='Bearer fixture-token'));
+   assert.ok(!el('progress-rows').innerHTML.includes('updated collector')&&el('progress-rows').innerHTML.includes('campus or VPN'),'No false reason for the missing run list');
+   // Later loads: the server first, then only what changed in the copy.
+   const n=s.h.calls.length;await s.load();const later=s.h.calls.slice(n);assert.deepEqual(later.map(c=>new URL(c.url).host),['netmon.test:8443','sheets.googleapis.com']);inCopy(s,'still off campus');assert.ok(el('sw-rows').innerHTML.includes('copy-core'));
+   s.sheet=packed({...files,latest:{...copySnap,devices:[{...copySnap.devices[0],hostname:'newer-core'}]}});await s.load();assert.ok(el('sw-rows').innerHTML.includes('newer-core'));assert.ok(el('sw-rows').innerHTML.includes('10.0.0.1'));
+   // Google fails later: the copy stays, with the reason.
+   s.sheet=lost();await s.load();inCopy(s,'Google lost');assert.ok(el('sw-rows').innerHTML.includes('newer-core'));assert.equal(el('data-note').textContent,'The off-campus copy could not be reached. Check the internet connection. Showing the last loaded data.');
+   // No longer shared: the data goes, as with a 403 from the server.
+   s.sheet={status:403};await s.load();assert.ok(!el('sw-rows').innerHTML.includes('newer-core'));assert.equal(el('copy-note').hidden,true);assert.ok(el('data-note').textContent.startsWith('This account cannot open the off-campus copy.'));assert.equal(el('refresh').disabled,false);}
+  // A copy without a full run yet says so, and never "Checking".
+  {const s=await make({sheet:packed({reachability:reach})});inCopy(s,'no latest');assert.ok(s.el('data-note').textContent.startsWith('No discovery data yet.'));}
+
+  // slow address: only the first request of a load is cut short.
+  {const s=await make({on:true});assert.deepEqual(s.api().map(c=>c.timeout),[8000,...s.api().slice(1).map(()=>20000)]);assert.ok(s.api()[0].url.endsWith('/me')&&s.api().length>4);
+   const n=s.api().length;await s.load();assert.ok(s.api()[n].url.endsWith('/status'));assert.deepEqual(s.api().slice(n).map(c=>c.timeout),[8000,...s.api().slice(n+1).map(()=>20000)]);
+   assert.equal(s.sheets().length,0,'On campus the copy is never read');isLive(s,'on campus');assert.equal(s.el('run-now').disabled,false);assert.equal(s.el('run-now').title,'');assert.equal(s.el('dl-xlsx').disabled,false);
+   s.h.calls.length=0;await s.run('runNow()');assert.equal(s.api()[0].timeout,20000,'A button keeps 20 seconds');
+   const none=await make({on:true},ONE);assert.ok(none.api().every(c=>c.timeout===20000),'Without a copy every request keeps 20 seconds');}
+
+  // short drop: live data stays after one failed load; the second in a row shows the copy.
+  {const s=await make({on:true}),el=s.el;s.on=false;await s.load();isLive(s,'one failure');assert.equal(s.sheets().length,0);assert.ok(el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(el('data-note').textContent.endsWith('Showing the last loaded data.'));
+   s.on=true;await s.load();s.on=false;await s.load();isLive(s,'one failure again, after a good load');assert.equal(s.sheets().length,0);
+   await s.load();inCopy(s,'two failures in a row');assert.ok(el('sw-rows').innerHTML.includes('copy-core'));assert.equal(s.run('me'),null);assert.equal(s.run('status'),null);
+   // A server that answers with an error was reached: not a drop.
+   let bad=false;const e=await make({on:true},WITH,(p,m)=>bad?{status:500,body:{error:'made-up error'}}:team(p,m));e.on=false;await e.load();e.on=bad=true;await e.load();e.on=false;await e.load();isLive(e,'an error between two drops');assert.equal(e.sheets().length,0);
+   // Live data stays when the copy cannot be read either.
+   const c=await make({on:true,sheet:{status:403}});c.on=false;await c.load();await c.load();isLive(c,'no copy to show');assert.ok(c.el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(c.el('data-note').textContent.startsWith('This account cannot open')&&c.el('data-note').textContent.endsWith('Showing the last loaded data.'));}
+  // The connection drops in the middle of an answer: the same as no answer.
+  {const s=await make({on:true},WITH,(p,m)=>p==='/api/v1/snapshot'?{status:200,broken:new TypeError('terminated')}:team(p,m));inCopy(s,'answer cut off');assert.equal(s.run('me'),null);}
+
+  // terminal open: never replaced by a copy, also while it is still loading or was opened during the read.
+  {const s=await make({on:true});s.run("term={active:true,close(){this.active=false}}");s.on=false;await s.load();await s.load();await s.load();isLive(s,'terminal open');assert.equal(s.sheets().length,0);
+   s.run("term=null;termState={phase:'loading',ip:'10.0.1.1',message:'',warning:'',notice:''}");await s.load();isLive(s,'terminal loading');assert.equal(s.sheets().length,0);
+   s.run('termState=null');s.sheet=()=>{s.run("term={active:true,close(){this.active=false}}");return packed(files)};await s.load();isLive(s,'terminal opened meanwhile');assert.ok(s.el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(s.el('data-note').textContent.endsWith('Showing the last loaded data.'));
+   // An ended session: its text stays readable, but Reconnect has no server to go to.
+   s.run("term={active:false,close(){}};termKey='10.0.1.1';termState={phase:'ended',ip:'10.0.1.1',message:'Disconnected.',warning:'',notice:''}");s.sheet=packed(files);await s.load();inCopy(s,'terminal ended');assert.equal(s.el('term-box').hidden,false);assert.equal(s.el('term-again').disabled,true);}
+
+  // back on campus: everything is read from the server again.
+  {const s=await make(),el=s.el;inCopy(s,'before');s.on=true;s.h.calls.length=0;await s.load();isLive(s,'back');
+   for(const p of ['me','status','snapshot','reachability','uplinks'])assert.ok(s.api().some(c=>c.url.endsWith('/api/v1/'+p)),p+' is read again');assert.equal(s.sheets().length,0);
+   assert.ok(el('sw-rows').innerHTML.includes('>core-01<')&&!el('sw-rows').innerHTML.includes('copy-core'));assert.equal(el('run-now').disabled,false);assert.equal(el('run-now').title,'');assert.equal(el('cert-help').hidden,true);assert.ok(el('data-label').textContent.endsWith('Connected'));}
+  // The server answers, then fails: nothing of the copy is left looking live.
+  {const s=await make({},WITH,(p,m)=>p==='/api/v1/snapshot'?{status:500,body:{error:'made-up error'}}:team(p,m));s.on=true;await s.load();isLive(s,'half back');assert.ok(!s.el('sw-rows').innerHTML.includes('copy-core'));assert.equal(s.el('data-note').textContent,'made-up error');}
+
+  // denied: the server's no is final, at the start and in copy mode.
+  {const no=()=>({status:403,body:{error:'Not on the list.'}}),s=await make({on:true},WITH,no);assert.equal(s.sheets().length,0);assert.equal(s.el('data-note').textContent,'Not on the list.');isLive(s,'denied');assert.equal(s.el('run-now').hidden,true);
+   const t=await make({},WITH,no);inCopy(t,'before the no');const n=t.sheets().length;t.on=true;await t.load();assert.equal(t.sheets().length,n);isLive(t,'denied later');assert.ok(!t.el('sw-rows').innerHTML.includes('copy-core'));}
+
+  // not shared: a clear message, not an endless "Checking".
+  {const s=await make({sheet:{status:403}});assert.equal(s.el('data-note').textContent,'This account cannot open the off-campus copy. Ask the IT team for access, or use the campus network or VPN.');assert.ok(s.el('data-label').textContent.endsWith('Not reachable'),s.el('data-label').textContent);assert.equal(s.el('access-note').textContent,'Not reachable');assert.equal(s.el('copy-note').hidden,true);assert.equal(s.el('run-now').hidden,true);assert.equal(s.el('cert-help').hidden,false);}
+  // Google rejects the sign-in: the session ends.
+  {const s=await make({sheet:{status:401}});assert.equal(s.el('account-email').textContent,'Not signed in');assert.ok(s.el('data-note').textContent.includes('Google authorization expired'));}
+
+  // old copy: a warning after 30 minutes.
+  {const s=await make({sheet:packed(files,ago(31))});inCopy(s,'old');assert.ok(s.el('copy-note').textContent.startsWith('Old copy. Off campus: copy from'));assert.ok(s.el('copy-note').classList.contains('error-note'));
+   s.sheet=packed(files,ago(29));await s.load();assert.ok(s.el('copy-note').textContent.startsWith('Off campus:'));assert.equal(s.el('copy-note').classList.contains('error-note'),false);}
+
+  // another campus: nothing of the old copy stays, and a late answer of the old sheet changes nothing.
+  {const two=[{...TWO[0],networkCopy:'north-copy'},{...TWO[1],networkCopy:'south-copy'}],southFiles=packed({latest:southSnap});
+   const s=await make({sheet:id=>id==='north-copy'?packed(files):southFiles},two);inCopy(s,'north');s.h.calls.length=0;s.h.choose(1);
+   assert.equal(s.el('copy-note').hidden,true);assert.ok(!s.el('sw-rows').innerHTML.includes('copy-core'));await until();for(let i=0;i<50&&s.el('copy-note').hidden;i++)await new Promise(ok=>setTimeout(ok,5));
+   inCopy(s,'south');assert.ok(s.el('sw-rows').innerHTML.includes('south-core'));assert.ok(s.sheets().every(c=>c.url.includes('/south-copy/')));assert.equal(s.run('reach'),null,'Not the reachability of the first campus');
+   const alone=await make({},[two[0],TWO[1]]);inCopy(alone,'north has a copy');alone.on=true;alone.h.choose(1);await until();isLive(alone,'south is live');
+   let go;const wait=new Promise(ok=>go=ok);const late=await make({on:true,sheet:async()=>{await wait;return packed(files)}},two,campusRoutes);late.on=false;await late.load();const old=late.load();await until();late.on=true;late.h.choose(1);await until();go();await old;isLive(late,'late copy');assert.equal(late.run('copy'),null);assert.equal(late.run('snap.devices[0].hostname'),'south-core');assert.ok(late.el('sw-rows').innerHTML.includes('south-core'));}
+
+  // no copy ID: as before.
+  {const s=await make({},ONE);isLive(s,'no copy ID');assert.equal(s.sheets().length,0);assert.equal(s.el('data-note').textContent,'The campus network API is unreachable. It is available only on the campus network or VPN.');await s.load();await s.load();assert.equal(s.sheets().length,0);}
+ }
+
  // Missing Google scopes.
  h=harness(ONE,team);h.setGrant(false);await h.connect();assert.ok(h.el('data-note').textContent.includes('grant'));assert.equal(h.el('account-email').textContent,'Not signed in');
 
- console.log('Passed Network Monitoring fixtures: team access, escaping, reachability, filters, details, commands run, Run now, run progress, campus scan and Cisco web UI list, uplink load, single-switch refresh, Down switches and Remove, DOT diagram, denial, off-campus, expiry, unconfigured API, scopes, disconnect, switch terminal window, several campuses.');
+ console.log('Passed Network Monitoring fixtures: team access, escaping, reachability, filters, details, commands run, Run now, run progress, campus scan and Cisco web UI list, uplink load, single-switch refresh, Down switches and Remove, DOT diagram, denial, off-campus, expiry, unconfigured API, scopes, disconnect, switch terminal window, several campuses, off-campus copy.');
 })().catch(e=>{console.error(e);process.exitCode=1});
