@@ -51,6 +51,7 @@ def validate(raw):
     col.setdefault("cpu_threshold", 80)
     col.setdefault("poe_threshold", 75)
     col.setdefault("uplink_threshold", 75)      # percent of link speed, outgoing rate only
+    col.setdefault("clock_threshold_seconds", 120)  # switch clock further off than this is highlighted
     col.setdefault("uplink_fast_minutes", 10)   # core and distribution switches
     col.setdefault("uplink_slow_minutes", 30)   # every other switch
     col.setdefault("uplink_workers", 16)
@@ -88,7 +89,7 @@ def validate(raw):
     for key in ("poe_threshold", "uplink_threshold"):
         if isinstance(col[key], bool) or not isinstance(col[key], int) or not 1 <= col[key] <= 100:
             raise ConfigError(f"collector.{key} must be a whole number from 1 to 100")
-    for key in ("uplink_fast_minutes", "uplink_slow_minutes", "uplink_workers"):
+    for key in ("clock_threshold_seconds", "uplink_fast_minutes", "uplink_slow_minutes", "uplink_workers"):
         if isinstance(col[key], bool) or not isinstance(col[key], int) or col[key] < 1:
             raise ConfigError(f"collector.{key} must be a positive integer")
     ports = col["scan_ports"]
@@ -163,7 +164,9 @@ def validate(raw):
     # cctv.email_team is its own list: it never falls back to server.network_team (dashboard access only).
     cctv = validate_cctv(raw.get("cctv", {}))
     ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
-    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver}
+    return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver,
+            "ntp": validate_ntp(raw.get("ntp", {})),
+            "terminal": validate_terminal(raw.get("terminal", {}), srv["network_team"])}
 
 
 HHMM = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -202,6 +205,39 @@ def validate_ap_saver(raw):
     return sv
 
 
+def validate_ntp(raw):
+    """[ntp]: the campus NTP servers (main first), the institutes `netmon ntp-set` leaves alone for now, and `enabled`:
+    whether `ntp-set --apply` may change switches at all (off unless set to true)."""
+    ntp = {"servers": raw.get("servers", []), "wait_institutes": raw.get("wait_institutes", [])}
+    for key, value in ntp.items():
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ConfigError(f'ntp.{key} must be a list of texts, e.g. ["..."]')
+        ntp[key] = [v.strip() for v in value if v.strip()]
+    try:
+        if len({ipaddress.IPv4Address(s) for s in ntp["servers"]}) != len(ntp["servers"]):
+            raise ValueError("the same server is listed twice")
+    except ValueError as exc:
+        raise ConfigError(f"ntp.servers must list IPv4 addresses, the main server first: {exc}")
+    ntp["enabled"] = raw.get("enabled", False)
+    if not isinstance(ntp["enabled"], bool):
+        raise ConfigError("ntp.enabled must be true or false")
+    if ntp["enabled"] and not ntp["servers"]:
+        raise ConfigError("ntp.enabled = true needs ntp.servers")
+    return ntp
+
+
+def validate_terminal(raw, team):
+    """[terminal]: the people who may open the live switch terminal. Each must already be on the network team."""
+    users = (raw or {}).get("users", [])
+    if not isinstance(users, list) or not all(isinstance(u, str) for u in users):
+        raise ConfigError('terminal.users must be a list of email addresses, e.g. ["<NAME>@somaiya.edu"]')
+    users = sorted({u.strip().lower() for u in users if u.strip()})
+    outside = [u for u in users if u not in team]
+    if outside:
+        raise ConfigError(f"terminal.users must also be in server.network_team: {', '.join(outside)}")
+    return {"users": users}
+
+
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 DEFAULT_NVR_NAME_PATTERN = r"(?<![A-Za-z])NVR(?![A-Za-z])"  # SAV-PHY-NVR-1, D.ed_NVR, KJSAC-NVR
@@ -222,11 +258,16 @@ def validate_cctv(raw):
     cc.setdefault("check", "ping")            # sheet mode: "ping" (ICMP echo) or "tcp" (connect to tcp_ports)
     cc.setdefault("tcp_ports", [80, 554])     # web UI and RTSP on Dahua/Hikvision cameras and NVRs
     cc.setdefault("check_timeout_ms", 1000)
-    cc.setdefault("check_tries", 2)           # down only after this many failed attempts in one round
+    cc.setdefault("check_tries", 5)           # pings (or TCP tries) sent to every device in each round, all of them
+    cc.setdefault("check_up_percent", 80)     # up when at least this % of them answer, else down (Amey, 2026-12-18)
     cc.setdefault("check_workers", 64)
     # Emails (sheet mode). Each entity's Off / Test / On switch (its Emails column) and the recipients are in the
     # sheet's email_config_tab.
     cc.setdefault("email_config_tab", "Email Config")
+    # Tabs that list cameras also listed in their own entity's tab (Amey, 2026-12-18: the security team's tab of
+    # common entrances, lobbies and roads). Such a camera is monitored under both tabs and both get its emails;
+    # any other repeated IP stays a sheet problem.
+    cc.setdefault("shared_tabs", [])
     cc.setdefault("mail_from", "itsurveillance@somaiya.edu")
     cc.setdefault("mail_from_name", "Somaiya CCTV Monitoring")
     cc.setdefault("smtp_host", "smtp.gmail.com")
@@ -291,6 +332,10 @@ def validate_cctv(raw):
             raise ConfigError('cctv.sheet_tabs must be a list of tab names, e.g. ["VTI", "HPC"]')
         cc["sheet_tabs"] = [t.strip() for t in tabs]
         cc["email_config_tab"] = str(cc["email_config_tab"]).strip()
+        shared = cc["shared_tabs"]
+        if not isinstance(shared, list) or not all(isinstance(t, str) and t.strip() for t in shared):
+            raise ConfigError('cctv.shared_tabs must be a list of tab names, e.g. ["Security"]')
+        cc["shared_tabs"] = [t.strip() for t in shared]
         if cc["enabled"] and not cc["sheet_tabs"] and not cc["email_config_tab"]:
             raise ConfigError("cctv.sheet_tabs is empty and there is no email_config_tab: list the tabs to monitor, "
                               "or add a Monitor column to the Email Config tab")
@@ -299,7 +344,8 @@ def validate_cctv(raw):
         ports = cc["tcp_ports"]
         if not isinstance(ports, list) or not ports or not all(isinstance(p, int) and 0 < p < 65536 for p in ports):
             raise ConfigError("cctv.tcp_ports must be a list of port numbers, e.g. [80, 554]")
-        for key, low, high in (("sheet_minutes", 1, 1440), ("check_timeout_ms", 100, 10000), ("check_tries", 1, 5),
+        for key, low, high in (("sheet_minutes", 1, 1440), ("check_timeout_ms", 100, 10000), ("check_tries", 1, 10),
+                               ("check_up_percent", 1, 100),
                                ("check_workers", 1, 256), ("smtp_port", 1, 65535), ("nvr_down_checks", 1, 50),
                                ("mass_down_min", 2, 10000), ("escalate_again_days", 1, 365),
                                ("urgent_per_site_hour", 1, 100)):

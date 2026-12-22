@@ -6,12 +6,26 @@ FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 def safe_cell(value):
     """Device text (LLDP names, descriptions) is untrusted: never let it become a spreadsheet formula."""
+    if isinstance(value, list):
+        value = ", ".join(map(str, value))
     if isinstance(value, str):
         value = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", value)  # openpyxl rejects control characters
         return "'" + value if value.startswith(FORMULA_START) else value
-    if isinstance(value, list):
-        return ", ".join(map(str, value))
     return value
+
+
+NTP_TEXT = {"synced": "Synced", "not-synced": "Configured, not synced", "not-configured": "Not configured",
+            "default-only": "Default servers only",
+            "unknown": "Could not read"}
+
+
+def _clock_row(d):
+    c = d.get("clock")
+    head = [d["institute"], d["hostname"], d["ip"], d["model"], d["version"]]
+    if not c:  # not logged in to on the last run, or read by a collector without the clock commands
+        return head + ["", "", None, "", "Not read", "", "", d["error"] or ""]
+    return head + [c["time"].replace("T", " "), c["zone"], c["offsetSec"], [s["host"] for s in c["servers"]],
+                   NTP_TEXT.get(c["ntp"], c["ntp"]), c["source"], c["readAt"], c["detail"]]
 
 
 def write_excel(snapshot, path):
@@ -43,6 +57,9 @@ def write_excel(snapshot, path):
         ("Neighbours", ["Hostname", "IP", "Local port", "Neighbour", "Neighbour IP", "Remote port", "Platform", "Kind", "Protocols"],
          [[d["hostname"], d["ip"], n["localPort"], n["name"], n["ip"], n["remotePort"], n["platform"], n["kind"], n["via"]]
           for d in snapshot["devices"] for n in d["neighbors"]]),
+        ("Time & NTP", ["Institute", "Hostname", "Mgmt IP", "Model", "OS version", "Switch time", "Time zone", "Clock off by (s)",
+                        "NTP servers", "NTP status", "Time source", "Read at (UTC)", "Detail"],
+         [_clock_row(d) for d in snapshot["devices"]]),
     ]
     wb = Workbook()
     wb.remove(wb.active)

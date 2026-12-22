@@ -91,6 +91,24 @@ class Cli(unittest.TestCase):
         detect.assert_not_called()
         self.assertEqual(calls, [("cisco_s300", "u2")], "learned driver and learned account first")
 
+    def test_capture_removes_ntp_keys_from_the_login_trace(self):
+        import types
+
+        def collect(ip, platform, user, pw, cfg, raw_sink=None):
+            self.trace = cfg["collector"]["_session_log"]
+            with open(self.trace, "w", encoding="utf-8") as fh:
+                fh.write("sw#show sntp configuration\nMD5 Authentication Keys\n---\n2  FakeKeyAlpha\n---\nUnicast Clients: enabled\nsw#\n")
+            return {"ok": False, "error": "x"}
+        args = types.SimpleNamespace(wlc=None, ip="10.0.0.9", platform="cisco_s300", cred_set="")
+        with mock.patch("netmon.creds.switch_sets", return_value=[("set1", "u1", "p1")]), \
+                mock.patch("netmon.devices.collect", side_effect=collect), mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit):  # cleaned even when the capture fails
+                cli._capture(self.cfg, args)
+        with open(self.trace, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertNotIn("FakeKey", text)
+        self.assertIn("Unicast Clients: enabled", text)
+
     def test_fingerprint_reads_only_banners_and_titles(self):
         from netmon.store import Store
         store = Store(self.cfg["collector"]["data_dir"])
@@ -250,6 +268,30 @@ class Cli(unittest.TestCase):
         with mock.patch("sys.stdout", out), self.assertRaises(SystemExit):
             cli.main(["--help"])
         self.assertIn("remove a Down or SSH-failed switch", " ".join(out.getvalue().split()))
+
+    def test_ntp_set_needs_exactly_one_choice(self):
+        with mock.patch.object(config, "load", return_value=self.cfg), mock.patch("logging.basicConfig"), \
+                mock.patch("logging.FileHandler"), mock.patch("netmon.ntpset.run", return_value=0) as run:
+            self.assertEqual(cli.main(["ntp-set", "--pilot", "--samples"]), 0)
+            run.assert_called_once_with(self.cfg, every=False, institutes=[], ips=[], pilot=True, samples=True)
+            self.assertEqual(cli.main(["ntp-set", "--ip", "10.0.0.1", "--ip", "10.0.0.2"]), 0)
+            self.assertEqual(run.call_args.kwargs["ips"], ["10.0.0.1", "10.0.0.2"])
+            self.assertEqual(cli.main(["ntp-set", "--institute", "A B"]), 0)
+            self.assertEqual(run.call_args.kwargs["institutes"], ["A B"])
+            for argv in (["ntp-set"], ["ntp-set", "--all", "--pilot"], ["ntp-set", "--all", "--apply"]):
+                with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stop:
+                    cli.main(argv)
+                self.assertEqual(stop.exception.code, 2)
+            self.assertEqual(run.call_count, 3)
+
+    def test_check_config_ntp_line(self):
+        self.assertIn("  NTP tool: not set up", self._check_config_out())
+        raw = {**self._raw(), "ntp": {"servers": ["10.9.0.25", "10.9.0.26"], "wait_institutes": ["WAIT"]}}
+        with mock.patch.object(self, "_raw", return_value=raw):
+            self.assertIn("  NTP tool: 2 servers, 1 institute waiting (read-only check)", self._check_config_out())
+        raw = {**raw, "ntp": {**raw["ntp"], "enabled": True}}
+        with mock.patch.object(self, "_raw", return_value=raw):
+            self.assertIn("  NTP tool: 2 servers, 1 institute waiting, changes ON", self._check_config_out())
 
 
 if __name__ == "__main__":

@@ -11,6 +11,10 @@ class CredentialError(RuntimeError):
     pass
 
 
+class CredentialReadError(CredentialError):
+    """The password store could not be read (as opposed to: nothing stored)."""
+
+
 def _service(cfg, kind, set_name=None):
     base = cfg["collector"]["credential_service"]
     if kind == "switch":
@@ -42,7 +46,7 @@ def _lookup(cfg, kind, username, set_name=None):
         import keyring
         return keyring.get_password(_service(cfg, kind, set_name), username) or ""
     except Exception as exc:  # keyring backend missing or locked
-        raise CredentialError(f"Could not read a password from Credential Manager: {exc}")
+        raise CredentialReadError(f"Could not read a password from Credential Manager: {exc}")
 
 
 def switch_sets(cfg):

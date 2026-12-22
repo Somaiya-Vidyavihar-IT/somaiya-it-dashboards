@@ -24,6 +24,7 @@ error_delta_threshold = 100               # receive errors per port between runs
 cpu_threshold = 80                        # percent, 1-minute average
 poe_threshold = 75                        # percent of PoE budget used
 uplink_threshold = 75                     # percent of link speed, outgoing rate only, on uplinks
+clock_threshold_seconds = 120             # a switch clock further off than this is highlighted
 uplink_fast_minutes = 10                  # uplink load poll interval for core and distribution switches
 uplink_slow_minutes = 30                  # uplink load poll interval for every other switch
 uplink_workers = 16                       # parallel SSH sessions for uplink polling
@@ -82,11 +83,14 @@ sheet_minutes = 15                        # re-read the sheet at most this often
 check = "ping"                            # "ping" (ICMP echo) or "tcp" (connect to tcp_ports)
 tcp_ports = [80, 554]                     # used when check = "tcp"
 check_timeout_ms = 1000
-check_tries = 2                           # down only after this many failed attempts in one round
+check_tries = 5                           # pings (or TCP tries) sent to every device in each round, all of them
+check_up_percent = 80                     # up when at least this % of them answer (4 of 5), else down
 check_workers = 64
 # Emails (sheet mode). One switch per entity (its Emails column: Off / Test / On; blank = Test) and the
 # recipients (Institute Name | Emails | IT SPOC | CC | Escalation, one address per cell) are in this tab of the same sheet.
 email_config_tab = "Email Config"
+shared_tabs = []                          # e.g. ["<SECURITY_TAB>"]: tabs that list cameras also listed in their own
+                                          # entity's tab; such a camera is monitored under both and both get its emails
 mail_from = "itsurveillance@somaiya.edu"
 mail_from_name = "Somaiya CCTV Monitoring"
 smtp_host = "smtp.gmail.com"              # or "smtp-relay.gmail.com" (Workspace relay) or a campus relay
@@ -155,3 +159,13 @@ ap_subnets = []                           # e.g. ["<PILOT_AP_SUBNET>/24"]
 start = "19:30"
 end = "06:00"
 zero_checks = 3
+
+# NTP for access switches (`netmon ntp-set`, run by hand): the check sends show commands and ping; --apply changes switches.
+[ntp]
+enabled = false                           # must be true before --apply or --check-pilot can change anything
+servers = []                              # the campus NTP servers, main first, e.g. ["<NTP_SERVER_1>", "<NTP_SERVER_2>"]
+wait_institutes = []                      # institutes to leave alone for now, spelled as in [[subnets]]
+
+# Live switch terminal: the people who may open it. Each must also be in server.network_team.
+[terminal]
+users = []                                # e.g. ["<NAME>@somaiya.edu"]

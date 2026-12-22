@@ -146,6 +146,17 @@ class Collect(unittest.TestCase):
         cctv.collect(self.cfg, swis, self.store, now=NOW)
         self.assertFalse(any("IPAM" in q for q in swis.queries), "IPAM is read at most hourly")
 
+    def test_password_problems_are_shown_without_the_class_name(self):
+        from netmon import creds
+        for exc in (creds.CredentialError("No solarwinds credentials. Set cctv.solarwinds_username"),
+                    creds.CredentialReadError("Could not read a password from Credential Manager: locked")):
+            with self.subTest(kind=exc.__class__.__name__):
+                def broken(_):
+                    raise exc
+                st = cctv.poll_once(self.cfg, self.store, query=broken)
+                self.assertEqual((st["state"], st["error"]), ("failed", str(exc)))
+                self.assertEqual(self.store.read("cctv-status.json")["error"], str(exc))
+
     def test_poll_once_reports_failures_without_raising(self):
         def broken(_):
             raise cctv.SwisError("SolarWinds rejected the username or password (401).")
@@ -276,7 +287,7 @@ class CctvApi(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIn("CCTV dashboard list", body["error"])
         self.assertEqual(self.req("GET", "/api/v1/cctv/me", "guard"),
-                         (200, {"email": "guard@somaiya.edu", "canRefresh": True, "canCheckRecordings": False, "apiVersion": 4}))
+                         (200, {"email": "guard@somaiya.edu", "canRefresh": True, "canCheckRecordings": False, "apiVersion": 5}))
         self.assertEqual(self.req("GET", "/api/v1/me", "guard")[0], 403, "a CCTV viewer gets no network data")
         self.assertEqual(self.req("GET", "/api/v1/snapshot", "guard")[0], 403)
         self.assertEqual(self.req("GET", "/api/v1/me", "net")[0], 200)

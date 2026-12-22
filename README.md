@@ -36,6 +36,8 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 
 `site/network-monitoring/index.html` (`#network-monitoring`) shows the campus switching estate: the Nexus 9K core, the Catalyst / SG / CBS / C1300 distribution and access switches, and the Aruba APs. It covers inventory, a core → distribution → access topology, up/down, lost or down uplinks, err-disabled ports and error bursts, PoE budget, CPU, and an AP inventory that joins WLC data with switch CDP/LLDP and PoE. Excel and Graphviz DOT exports come from the API. **Topology → Diagram (DOT)** draws the same DOT file in the browser (pan, zoom, zoom to an institute, full screen, select a switch for details). Switch details also list every command the collector sent to that switch in the last full run, what it is used for, and whether it was read, needed the fallback parser, was rejected by the switch or failed; the commands themselves are set per platform in `collector/netmon/devices.py` using Viz.js, a WebAssembly build of Graphviz kept in `site/vendor/viz/` and loaded only when the diagram is opened.
 
+**Switch terminal.** A named person can open a live command line to one switch from its details. It uses the login the dashboard already remembers for that switch. Only people in the `[terminal]` section of `collector/config.toml` (`users = ["<NAME>@somaiya.edu"]`) see the button; the list is empty by default, so nobody does. Sessions close after 5 minutes idle, at most 3 run at once, and what is typed or printed is never logged. Adding or removing a person needs a restart of `netmon-api`. The screen is drawn by xterm.js 6.0.0 (with its fit add-on 0.11.0) in `site/vendor/xterm/`, loaded only when a terminal is opened.
+
 - **Data source:** `collector/` (`netmon`), a read-only Python collector and HTTPS API on a campus Windows host. Full runs happen at 08:00 and 16:30 IST and on demand; a TCP/22 up/down check runs every 15 minutes. See [collector/README.md](collector/README.md).
 - **Access:** the page uses the shared hub Google session. The API checks the token with Google and allows only the IT Network Team list. Others see "Access denied" and no data. The API is reachable only on campus/VPN; no network data is stored on GitHub, Pages or Google.
 - **Configuration:** `netmonApiBase` in `site/config.js` (blank shows "Not configured").
@@ -174,6 +176,7 @@ site/
   network-monitoring/index.html   # Network Monitoring UI (data from the campus collector API)
   cctv-monitoring/index.html      # CCTV Monitoring UI (CCTV sheet or SolarWinds, via the campus collector API)
   vendor/viz/                     # Viz.js 3.31.0 (Graphviz in WebAssembly) for the topology diagram; see its README
+  vendor/xterm/                   # xterm.js 6.0.0 and fit add-on 0.11.0 for the switch terminal; see its README
 collector/                        # netmon: read-only network + CCTV collector and HTTPS API (campus host, not Pages)
 tests/
   check.cjs                       # Main checks, including KOHA fixtures
@@ -188,7 +191,7 @@ tests/
 .github/workflows/pages.yml       # Checks and Pages deployment
 ```
 
-Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-16-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
+Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-18-4`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
 
 ## Local development and checks
 

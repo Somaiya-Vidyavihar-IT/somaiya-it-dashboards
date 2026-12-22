@@ -27,22 +27,24 @@ const reach={checkedAt:'2026-11-05T03:00:00Z',results:{'10.0.0.1':{up:true,since
 function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false,disabled:false,title:'',open:false,dataset:{},
  classList:{set:new Set(),toggle(c,on){on===undefined?(this.set.has(c)?this.set.delete(c):this.set.add(c)):on?this.set.add(c):this.set.delete(c)},add(c){this.set.add(c)},remove(c){this.set.delete(c)},contains(c){return this.set.has(c)}},
  listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false},click(){this.clicked=true},remove(){}};}
-function harness(apiBase,routes){
+// extra (optional): window = more window properties (e.g. SomaiyaSession), head(node,window) = what happens to an element added to <head>.
+function harness(apiBase,routes,extra={}){
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
- const calls=[];let callback,grant=true;
- const oauth={initTokenClient(opts){assert.ok(opts.scope.includes('spreadsheets.readonly')&&opts.scope.includes('userinfo.email'));callback=opts.callback;return {requestAccessToken(){}}},hasGrantedAllScopes(){return grant}};
- const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',netmonApiBase:apiBase},google:{accounts:{oauth2:oauth}},addEventListener(){}};
+ const calls=[],tokenRequests=[],winListeners={},appended=[];let callback,grant=true,user='net@somaiya.edu';
+ const oauth={initTokenClient(opts){assert.ok(opts.scope.includes('spreadsheets.readonly')&&opts.scope.includes('userinfo.email'));callback=opts.callback;return {requestAccessToken(o){tokenRequests.push(o)}}},hasGrantedAllScopes(){return grant}};
+ const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',netmonApiBase:apiBase},google:{accounts:{oauth2:oauth}},addEventListener(e,fn){(winListeners[e]||=[]).push(fn)},...extra.window};
  const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization,body:opts.body,type:opts.headers?.['Content-Type']});
-  if(url.includes('userinfo'))return {ok:true,json:async()=>({email:'net@somaiya.edu'})};
+  if(url.includes('userinfo')){if(user instanceof Error)throw user;return {ok:true,json:async()=>({email:user})}}
   const route=routes(url.replace(apiBase,''),opts.method||'GET',opts.headers?.Authorization);
   if(route instanceof Error)throw route;
   return {ok:route.status<300,status:route.status,json:async()=>route.body,text:async()=>route.body,blob:async()=>({})};};
  const blobs=[],links=[];class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
  class FakeURL extends URL{static createObjectURL(){return 'blob:x'}static revokeObjectURL(){}}
  const ctx={console,window,google:window.google,Intl,Date,URL:FakeURL,Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
-  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){const a=makeEl('a');links.push(a);return a},body:{appendChild(){}}}};
+  document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){const a=makeEl('a');links.push(a);return a},body:{appendChild(){}},head:{appendChild(n){appended.push(n);extra.head?.(n,window)}}}};
  vm.createContext(ctx);vm.runInContext(script,ctx);
- return {ctx,el:id=>elements.get(id),calls,blobs,links,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},setGrant(v){grant=v}};
+ return {ctx,window,el:id=>elements.get(id),calls,blobs,links,tokenRequests,winListeners,appended,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},
+  answer:async(token)=>callback({access_token:token,expires_in:3600}),setGrant(v){grant=v},setUser(v){user=v}};
 }
 const progressDone={startedAt:'2026-11-05T02:20:00Z',finishedAt:'2026-11-05T02:30:00Z',phase:'done',items:[
  {ip:'10.0.0.1',kind:'switch',hostname:'core-01',state:'ok',error:null,seconds:4.2,source:'core seed',at:'2026-11-05T02:21:00Z'},
@@ -95,6 +97,30 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.ok(h.links.at(-1).download==='somaiya-wireless-aps-2026-11-05.csv'&&h.links.at(-1).clicked,'The file is offered with a dated name');
   vm.runInContext("document.getElementById('ap-state').value='';renderAps();downloadApsCsv();snap.aps[1].group='campus'",h.ctx);assert.equal(h.blobs.at(-1).split('\r\n').length,3,'No filter: every AP is exported');
   vm.runInContext("document.getElementById('ap-search').value='nothing-matches';downloadApsCsv();document.getElementById('ap-search').value='';document.getElementById('ap-state').value='down';renderAps()",h.ctx);assert.equal(h.blobs.length,n+2,'Nothing is downloaded when no AP matches');}
+ // Time & NTP: an older snapshot says so; with data, "could not read" is never "not configured" and device text is escaped.
+ {assert.ok(h.el('clk-rows').innerHTML.includes('Listed after the next full run'));
+  const clk=o=>({readAt:'2026-11-05T02:20:00Z',time:'2026-11-05T07:50:00',zone:'IST',utcOffsetMin:330,zoneAssumed:false,offsetSec:1,off:false,source:'NTP',ntp:'synced',servers:[{host:'10.0.0.53',status:'in use'}],detail:'',...o});
+  const base=structuredClone(snapshot),mk=(i,o)=>{base.devices[i].clock=clk(o)};base.summary.clock={limitSec:120,synced:1,notSynced:0,notConfigured:1,unknown:0,off:1};
+  mk(0,{});mk(1,{time:'2000-01-01T04:12:00',zone:'UTC',utcOffsetMin:0,offsetSec:-847058880,off:true,ntp:'not-configured',servers:[]});
+  base.devices.push({...base.devices[0],ip:'10.0.0.2',hostname:'core-02',clock:clk({offsetSec:-360,off:true,ntp:'unknown',servers:[{host:'=x<b>',status:''}],detail:'NTP command refused <i>'})});
+  base.devices.push({...base.devices[0],ip:'10.0.0.3',hostname:'core-03',clock:clk({zone:'GMT',ntp:'default-only',servers:[{host:'pool.ntp.org',status:'Down',default:true},{host:'time-pnp.cisco.com',status:'Down',default:true}]})});
+  base.devices.push({...base.devices[0],ip:'10.0.0.4',hostname:'core-04',clock:clk({servers:[{host:'10.0.0.53',status:'Up',default:false},{host:'pool.ntp.org',status:'Down',default:true}]})});
+  const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:base}:team(p,m));await t.connect();
+  assert.ok(t.el('clk-rows').innerHTML.includes('2 factory-default servers')&&t.el('clk-rows').innerHTML.includes('1 factory-default server<')&&t.el('clk-rows').innerHTML.includes('title="pool.ntp.org (Down), time-pnp.cisco.com (Down)"')&&!t.el('clk-rows').innerHTML.includes('>pool.ntp.org'),'Factory-default servers take one line');
+  assert.ok(t.el('clk-rows').innerHTML.includes('Default servers only')&&t.el('clk-rows').innerHTML.includes('shows IST time, labelled GMT'));
+  const rows=t.el('clk-rows').innerHTML;
+  assert.ok(rows.includes('under 5 s')&&rows.includes('27 years slow')&&rows.includes('6 min slow')&&rows.includes('time zone is not IST'),rows);
+  assert.ok(rows.includes('=x&lt;b&gt;')&&rows.includes('refused &lt;i&gt;')&&!rows.includes('<b>')&&!rows.includes('<i>'),'Server names and details are escaped');
+  assert.ok(t.el('clk-count').textContent.startsWith('7 of 7 switches')&&t.el('clk-count').textContent.includes('Not configured: 1')&&t.el('clk-count').textContent.includes('Could not read: 1')&&t.el('clk-count').textContent.includes('Switch not read: 2')&&t.el('clk-count').textContent.endsWith('Wrong time: 2'),t.el('clk-count').textContent);
+  assert.ok(t.el('clk-note').textContent.includes('more than 2 minutes off'));
+  const filter=(id,v)=>vm.runInContext(`for(const i of ['clk-search','clk-inst','clk-ntp','clk-time'])document.getElementById(i).value='';document.getElementById('${id}').value='${v}';renderClock()`,t.ctx);
+  for(const [id,v,n] of [['clk-ntp','not-configured',1],['clk-ntp','default-only',1],['clk-ntp','needs-ntp',2],['clk-ntp','unknown',1],['clk-ntp','not-read',2],['clk-time','off',2],['clk-time','zone',2],['clk-inst','Engineering',3],['clk-search','10.0.0.53',2],['clk-search','pool.ntp',2]]){filter(id,v);assert.ok(t.el('clk-count').textContent.startsWith(n+' of 7'),id+' '+v+': '+t.el('clk-count').textContent)}
+  filter('clk-ntp','unknown');vm.runInContext('downloadClockCsv()',t.ctx);const lines=t.blobs.at(-1).replace(/^\ufeff/,'').split('\r\n');
+  assert.equal(lines.length,2,'Only the filtered switches are exported');assert.ok(lines[1].includes(",-360,Wrong time,'=x<b>,Could not read,"),lines[1]);
+  assert.equal(t.links.at(-1).download,'somaiya-switch-time-ntp-2026-11-05.csv');
+  vm.runInContext("openDevice('10.0.1.1')",t.ctx);assert.ok(t.el('detail-body').innerHTML.includes('<b>NTP</b>')&&t.el('detail-body').innerHTML.includes('Not configured'));
+  vm.runInContext("setView('clock')",t.ctx);assert.equal(t.el('clock-view').classList.contains('hidden'),false);
+  assert.ok(t.el('sw-rows').innerHTML.includes('core-01')&&vm.runInContext("stateOf(snap.devices[0])",t.ctx)==='ok','Clock problems do not change the State');}
  vm.runInContext("openDevice('10.0.1.1')",h.ctx);assert.equal(h.el('details').open,true);assert.ok(h.el('detail-body').innerHTML.includes('Te1/1/4'));
  {const body=h.el('detail-body').innerHTML;assert.ok(body.includes('<code>show power inline</code>')&&body.includes('Rejected by the switch')&&body.includes('Sent at login'),'Commands sent to the switch are listed with their result');
   assert.ok(body.includes('% Invalid &lt;b&gt;input&lt;/b&gt;')&&!body.includes('<b>input'),'Command output text is escaped');assert.ok(body.includes('1 needs attention'));
@@ -449,8 +475,145 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   // Sorting key with an empty IP.
   assert.equal(vm.runInContext("ipKey({ip:''})",g.ctx),'','Empty IP sorts first');assert.equal(vm.runInContext("ipKey({ip:'10.2.3.4'})",g.ctx),'010.002.003.004');}
 
+ // Switch terminal: the Terminal button and the terminal box in the switch window. NetmonTerminal is a fake here,
+ // and the libraries "load" when the page adds them to <head>.
+ {const TOKEN='2026-12-18-4',REFUSED='The dashboard cannot log in to this switch. Use Reconnect first.',termMe={email:'net@somaiya.edu',canRun:true,canTerminal:true,apiVersion:5};
+  const settle=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r))};
+  // One session per screen; opening again closes the old one inside open(), as terminal.js does.
+  const fakeTerminal=()=>{const t={sessions:[],screens:new Map()};
+   t.lib={open(o){const prev=t.screens.get(o.screen);if(prev?.active)prev.close();
+    let st={phase:'connecting',user:'',ip:o.ip,message:'',warning:'',notice:''};
+    const s={opts:o,active:true,closes:0,closedWith:null,signed:0,fits:0,focused:0,
+     set(ch){st={...st,...ch};if(st.phase==='ended'){s.active=false;st.warning=''}o.onState({...st})},
+     close(){s.closes++;if(s.closedWith===null)s.closedWith=o.token();if(s.active)s.set({phase:'ended',message:'Disconnected.'})},
+     signedIn(){s.signed++},focus(){s.focused++},fit(){s.fits++}};
+    t.screens.set(o.screen,s);t.sessions.push(s);o.onState({...st});return s}};
+   return t};
+  // The shared hub session: subscribe gets every change, as in shared/session.js.
+  const fakeSession=()=>{const s={fn:null,subscribe(fn){s.fn=fn},set(v){s.fn?.({...v,reason:''})},clear(reason){s.fn?.({accessToken:'',expiresAt:0,email:'',reason})},lastAccount(){return 'net@somaiya.edu'},forget(){}};return s};
+  const make=async(meBody=termMe,routes=team)=>{const ft=fakeTerminal(),ss=fakeSession(),fail={on:false};
+   const h=harness(API,(p,m)=>p==='/api/v1/me'?{status:200,body:meBody}:routes(p,m),{window:{SomaiyaSession:ss},head(n,win){setImmediate(()=>{if(fail.on){n.onerror?.();return}const src=n.src||n.href||'';
+    if(src.includes('vendor/xterm/xterm.js'))win.Terminal=function Terminal(){};if(src.includes('vendor/xterm/addon-fit.js'))win.FitAddon={FitAddon:function FitAddon(){}};if(src.startsWith('terminal.js'))win.NetmonTerminal=ft.lib;n.onload?.()})}});
+   await h.connect();return {h,ft,ss,fail,run:c=>vm.runInContext(c,h.ctx)}};
+  const click=(h,id)=>h.el(id).listeners.click({target:h.el(id)});
+  // The box sits between the progress bar and the details, with the exact text under the screen and no "recorded" wording.
+  {const at=id=>html.indexOf(`id="${id}"`);
+   assert.ok(at('refresh-bar')>0&&at('refresh-bar')<at('term-box')&&at('term-box')<at('detail-body'),'The terminal box sits between the progress bar and the details');
+   for(const id of ['term-status','term-end','term-screen','term-note','term-stay','term-again','term-msg'])assert.ok(at(id)>at('term-box')&&at(id)<at('detail-body'),id+' is inside the terminal box');
+   assert.ok(at('open-terminal')>at('detail-title')&&at('open-terminal')<at('refresh-switch'),'Terminal sits in the window header, before Refresh switch');
+   assert.ok(/id="term-note"[^>]*>Closes after 5 minutes without typing\.</.test(html),'Text under the screen');
+   assert.ok(/id="open-terminal"[^>]*>Terminal</.test(html)&&/id="term-end"[^>]*>Disconnect</.test(html)&&/id="term-stay"[^>]*>Stay signed in</.test(html)&&/id="term-again"[^>]*>Reconnect</.test(html),'Button labels');
+   assert.ok(!/record/i.test(html.slice(at('term-box'),at('detail-body'))),'Nothing says commands are recorded');
+   assert.ok(!/\$\('term-[a-z]+'\)\.innerHTML/.test(script),'Terminal texts never go in as HTML');}
+  // The button: only for users the server allows (canTerminal) on an API that has the terminal (apiVersion 5).
+  for(const [meBody,why] of [[{email:'net@somaiya.edu',canRun:true,apiVersion:4},'an older API without canTerminal'],[{...termMe,apiVersion:4},'apiVersion below 5'],[{...termMe,canTerminal:false},'canTerminal false'],[{email:'net@somaiya.edu',canRun:true,apiVersion:5},'no canTerminal field']]){
+   const {h,run}=await make(meBody);run("openDevice('10.0.1.1')");assert.equal(h.el('open-terminal').hidden,true,'No Terminal button: '+why);}
+  {const {h,run}=await make();run("openDevice('10.0.1.1')");
+   assert.equal(h.el('open-terminal').hidden,false,'Terminal shown to a permitted user');assert.equal(h.el('open-terminal').disabled,false);assert.notEqual(h.el('open-terminal').title,REFUSED);
+   assert.equal(h.el('term-box').hidden,true,'No terminal box until Terminal is selected');
+   run("snap={...snap,devices:snap.devices.map(d=>d.ip==='10.0.1.3'?{...d,credentialSet:'set1'}:d)}");// SSH failed at the last read, with a set remembered from earlier
+   for(const ip of ['10.0.0.1','10.0.1.3']){run(`openDevice('${ip}')`);assert.equal(h.el('open-terminal').hidden,false);assert.equal(h.el('open-terminal').disabled,true,ip+': disabled (no saved login set, or not read OK)');assert.equal(h.el('open-terminal').title,REFUSED)}
+   await run('openTerminal()');await settle();assert.equal(h.appended.length,0,'A switch the dashboard cannot log in to opens nothing');}
+  // Open, show, type-side callbacks, refresh, Close, another switch, Disconnect, Reconnect, leaving the page.
+  {let cur=snapshot;const {h,ft,run}=await make(termMe,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:cur}:team(p,m));const el=h.el;
+   run("openDevice('10.0.1.1')");assert.equal(h.appended.length,0,'Nothing is loaded before the first Terminal click');
+   click(h,'open-terminal');assert.equal(el('term-box').hidden,false,'The box shows at once');assert.ok(el('details').classList.contains('term-on'),'The window is wider while the terminal shows');
+   assert.equal(el('term-status').textContent,'Loading the terminal…');
+   await settle();
+   assert.deepEqual(h.appended.map(n=>n.src||n.href),['../vendor/xterm/xterm.css?v='+TOKEN,'../vendor/xterm/xterm.js?v='+TOKEN,'../vendor/xterm/addon-fit.js?v='+TOKEN,'terminal.js?v='+TOKEN],'xterm.css, xterm.js, the fit add-on and terminal.js load on the first click, with the release token');
+   assert.equal(ft.sessions.length,1);const s=ft.sessions[0],o=s.opts;
+   assert.equal(o.ip,'10.0.1.1');assert.equal(o.base,API);assert.equal(o.screen,el('term-screen'));assert.equal(o.token(),'fixture-token');assert.ok(Math.abs(o.expiresAt()-(Date.now()+3600000))<5000,'expiresAt is the sign-in expiry');
+   assert.equal(o.libs.Terminal,h.window.Terminal);assert.equal(o.libs.FitAddon,h.window.FitAddon);assert.equal(s.focused,1,'The screen gets the focus');
+   assert.equal(el('term-status').textContent,'Connecting to 10.0.1.1…');assert.equal(el('term-end').hidden,false,'Disconnect while connecting');assert.equal(el('term-again').hidden,true);assert.equal(el('term-stay').hidden,true);
+   // Server and page texts go in as text only.
+   s.set({phase:'open',user:'user-<b>two</b>',ip:'10.0.1.6',message:'<img src=x onerror=alert(1)> expired',notice:''});
+   assert.ok(el('term-status').textContent.startsWith('Connected to 10.0.1.6 as user-<b>two</b> · 00:00:0'),el('term-status').textContent);
+   assert.ok(el('term-msg').textContent.includes('<img src=x onerror=alert(1)> expired'));assert.equal(el('term-msg').hidden,false);
+   s.set({message:'',notice:'Wait until connected.'});assert.equal(el('term-msg').textContent,'Wait until connected.','The notice is shown');
+   s.set({notice:''});assert.equal(el('term-msg').hidden,true,'No message line when there is nothing to say');
+   for(const id of ['term-status','term-msg','term-note','term-screen'])assert.equal(el(id).innerHTML,'',id+' never gets HTML');
+   s.set({warning:'idle'});assert.ok(el('term-msg').textContent.includes('1 minute'),'Idle warning');assert.equal(el('term-stay').hidden,true);
+   s.set({warning:'sign-in'});assert.equal(el('term-stay').hidden,false,'Stay signed in shows with the sign-in warning');assert.ok(el('term-msg').textContent.includes('Google sign-in'));
+   s.set({warning:''});assert.equal(el('term-stay').hidden,true);
+   // A paste of more than one line: the lines are shown, and only yes sends them.
+   let asked='';h.window.confirm=q=>{asked=q;return false};assert.equal(await o.confirmPaste(['show vlan','show int status']),false);assert.ok(asked.includes('show vlan\nshow int status'),asked);
+   h.window.confirm=()=>true;assert.equal(await o.confirmPaste(['a','b']),true);
+   // Terminal again while it runs: the focus, no second session.
+   click(h,'open-terminal');await settle();assert.equal(ft.sessions.length,1);assert.equal(s.focused,2);
+   // Resize fits the screen; Esc is blocked; a click outside does nothing; if the browser closes the window anyway, it comes back.
+   h.winListeners.resize.forEach(f=>f());assert.equal(s.fits,1,'Resize fits the terminal');
+   let prevented=false;el('details').listeners.cancel({preventDefault(){prevented=true}});assert.equal(prevented,true,'Esc does not close the window');
+   el('details').listeners.click({target:el('details')});assert.equal(el('details').open,true,'A click outside does nothing while the terminal runs');
+   el('details').open=false;el('details').listeners.close();assert.equal(el('details').open,true,'The window stays open while the terminal runs');assert.equal(s.active,true);
+   // The background refresh updates the details only: the window, the box and the session stay, even when the switch drops out.
+   cur={...snapshot,devices:snapshot.devices.map(d=>d.ip==='10.0.1.1'?{...d,model:'C9300-48P-NEW'}:d)};await run('loadAll(true)');
+   assert.ok(el('detail-body').innerHTML.includes('C9300-48P-NEW'),'The details are updated');assert.equal(el('details').open,true);assert.equal(el('term-box').hidden,false);assert.equal(s.active,true);assert.equal(s.closes,0);assert.equal(ft.sessions.length,1);
+   cur={...snapshot,devices:snapshot.devices.filter(d=>d.ip!=='10.0.1.1')};await run('loadAll(true)');
+   assert.equal(el('details').open,true,'The window stays open when the switch drops out of the data');assert.equal(s.active,true);assert.equal(el('term-box').hidden,false);assert.equal(s.closes,0);
+   cur=snapshot;await run('loadAll(true)');
+   // Close asks first; No keeps everything. Opening another switch from inside the window asks too.
+   let q='';h.window.confirm=x=>{q=x;return false};click(h,'close-details');
+   assert.equal(q,'Close the terminal on dsw-<img src=x onerror=alert(1)>?');assert.equal(el('details').open,true);assert.equal(s.active,true);
+   q='';run("openDevice('10.0.0.1')");assert.equal(q,'Close the terminal on dsw-<img src=x onerror=alert(1)>?','Another switch asks first');assert.equal(el('detail-title').textContent,'dsw-<img src=x onerror=alert(1)>','No: the window stays on this switch');assert.equal(s.active,true);
+   h.window.confirm=x=>{q=x;return true};run("openDevice('10.0.0.1')");
+   assert.equal(s.closes,1);assert.equal(s.active,false);assert.equal(el('detail-title').textContent,'core-01');assert.equal(el('term-box').hidden,true,'Another switch: the box goes');assert.ok(!el('details').classList.contains('term-on'),'and the window is narrow again');
+   // Disconnect ends the session; the text stays, with Reconnect. Reconnect opens a new session in the same screen; the libraries load once.
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s2=ft.sessions[1];assert.equal(h.appended.length,4,'The libraries load once');
+   s2.set({phase:'open',user:'user-two',ip:'10.0.1.1'});click(h,'term-end');
+   assert.equal(s2.closes,1);assert.equal(s2.active,false);assert.equal(el('term-box').hidden,false,'The text stays');assert.equal(el('term-msg').textContent,'Disconnected.');
+   assert.equal(el('term-again').hidden,false);assert.equal(el('term-again').disabled,false);assert.equal(el('term-end').hidden,true);
+   prevented=false;el('details').listeners.cancel({preventDefault(){prevented=true}});assert.equal(prevented,false,'Esc closes the window again once the session ended');
+   click(h,'term-again');await settle();const s3=ft.sessions[2];assert.ok(s3&&s3.opts.screen===el('term-screen'),'Reconnect: a new session in the same screen');assert.equal(h.appended.length,4);
+   s2.opts.onState({phase:'ended',user:'',ip:'10.0.1.1',message:'late text from the old session',warning:'',notice:''});assert.ok(!el('term-msg').textContent.includes('late text'),'The old session no longer writes to the box');
+   // Leaving the page closes the session.
+   h.winListeners.pagehide.forEach(f=>f({persisted:false}));assert.equal(s3.closes,1,'Leaving the page closes the session');
+   // Once it has ended: a click outside closes the window, and the box goes with it; Close does not ask.
+   el('details').listeners.click({target:el('details')});assert.equal(el('details').open,false);assert.equal(el('term-box').hidden,true);
+   run("openDevice('10.0.1.1')");q='';click(h,'close-details');assert.equal(q,'','No question without a session');assert.equal(el('details').open,false);}
+  // The same switch under a new key (it gains an id between snapshots): the refresh asks nothing, now or on later polls.
+  // A window the browser cannot show again ends the session; one shown again gives the focus back to the screen.
+  // Access refused (403) on a refresh: the terminal closes before the data is cleared.
+  {let cur=snapshot,deny=false;const {h,ft,run}=await make(termMe,(p,m)=>deny&&p==='/api/v1/status'?{status:403,body:{error:'This account is not on the IT Network Team list for the network dashboard.'}}:p==='/api/v1/snapshot'?{status:200,body:cur}:team(p,m));const el=h.el;
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];
+   let q='';h.window.confirm=x=>{q=x;return false};
+   cur={...snapshot,devices:snapshot.devices.map(d=>d.ip==='10.0.1.1'?{...d,id:'FOC0000DDDD'}:d)};await run('loadAll(true)');
+   assert.equal(q,'','A new id for the same switch asks nothing');assert.equal(s.active,true);assert.equal(s.closes,0);assert.equal(el('details').open,true);assert.equal(el('term-box').hidden,false);
+   cur={...cur};await run('loadAll(true)');assert.equal(q,'','Nor on the next poll');assert.equal(s.active,true);
+   assert.equal(el('term-again').disabled,false,'Reconnect still finds the switch');
+   el('details').open=false;const focused=s.focused;el('details').listeners.close();assert.equal(el('details').open,true);assert.equal(s.focused,focused+1,'The screen gets the focus back');
+   el('details').open=false;el('details').showModal=()=>{throw Error('InvalidStateError')};el('details').listeners.close();
+   assert.equal(s.closes,1,'A window that cannot be shown again ends the session');assert.equal(el('term-box').hidden,true);
+   delete el('details').showModal;el('details').showModal=function(){this.open=true};
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s2=ft.sessions[1];assert.equal(s2.active,true);
+   deny=true;await run('loadAll()');assert.equal(s2.closes,1,'403: the terminal closes');assert.equal(s2.closedWith,'fixture-token');assert.equal(el('term-box').hidden,true);assert.ok(el('data-note').textContent.includes('IT Network Team list'));}
+  // Closing the window while the libraries load opens nothing. A failed load says so and Reconnect tries again.
+  {const {h,ft,run}=await make();run("openDevice('10.0.1.1')");click(h,'open-terminal');click(h,'close-details');await settle();assert.equal(ft.sessions.length,0,'Closed while loading: no session');assert.equal(h.el('term-box').hidden,true);}
+  {const {h,ft,fail,run}=await make();run("openDevice('10.0.1.1')");fail.on=true;click(h,'open-terminal');await settle();
+   assert.ok(h.el('term-msg').textContent.includes('could not load'),h.el('term-msg').textContent);assert.equal(h.el('term-again').hidden,false);assert.equal(ft.sessions.length,0);
+   fail.on=false;const n=h.appended.length;click(h,'term-again');await settle();assert.ok(h.appended.length>n,'Loaded again after a failure');assert.equal(ft.sessions.length,1);}
+  // A renewed sign-in for the same account (another tab, or Stay signed in): new token, same window, data and session.
+  {const {h,ft,ss,run}=await make();const el=h.el;
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];s.set({phase:'open',user:'user-two',ip:'10.0.1.1'});
+   ss.fn({accessToken:'tab-two-token',expiresAt:Date.now()+3600000,email:'net@somaiya.edu'});
+   assert.equal(s.opts.token(),'tab-two-token','The terminal uses the renewed token');assert.equal(s.signed,1,'The session is told');assert.equal(s.active,true);assert.equal(el('details').open,true);
+   assert.ok(el('sw-rows').innerHTML.includes('core-01'),'The data stays');assert.equal(el('account-email').textContent,'net@somaiya.edu');
+   s.set({warning:'sign-in'});click(h,'term-stay');assert.deepEqual({...h.tokenRequests.at(-1)},{prompt:'',login_hint:'net@somaiya.edu'},'Stay signed in renews the remembered account');
+   await h.answer('renewed-token');await settle();
+   assert.equal(s.opts.token(),'renewed-token');assert.equal(s.signed,2);assert.equal(s.active,true);assert.equal(el('details').open,true);assert.ok(el('sw-rows').innerHTML.includes('core-01'));assert.equal(el('term-box').hidden,false);
+   // The identity check fails during a renewal: the old sign-in stays in use while it is valid.
+   h.setUser(new TypeError('Failed to fetch'));run('connectGoogle(false)');await h.answer('unconfirmed-token');await settle();
+   assert.equal(s.opts.token(),'renewed-token','The old token stays in use');assert.equal(el('account-email').textContent,'net@somaiya.edu');assert.equal(s.active,true);assert.equal(s.closes,0);assert.equal(el('details').open,true);
+   assert.ok(el('toast').textContent.includes('stays in use'),el('toast').textContent);
+   // A renewal that answers with another account closes the terminal first (with the old token), then changes account.
+   h.setUser('other@somaiya.edu');run('connectGoogle(false)');await h.answer('other-token');await settle();
+   assert.equal(s.closes,1);assert.equal(s.closedWith,'renewed-token','Closed before the token changed');assert.equal(el('details').open,false);assert.equal(el('term-box').hidden,true);assert.equal(el('account-email').textContent,'other@somaiya.edu');}
+  // Another account, a sign-out, an expiry or Disconnect: the terminal closes first, then the page does what it did before.
+  for(const [why,act] of [['another account in another tab',(ss)=>ss.fn({accessToken:'x-token',expiresAt:Date.now()+3600000,email:'other@somaiya.edu'})],['signed out in another tab',(ss)=>ss.fn({accessToken:'',expiresAt:0,email:'',reason:'Disconnected across all dashboards.'})],['expiry',(ss,run)=>run('expire()')],['Disconnect all',(ss,run)=>run('disconnectGoogle()')],['Disconnect all without the shared session',(ss,run,h)=>{delete h.window.SomaiyaSession;run('disconnectGoogle()')}]]){
+   const {h,ft,ss,run}=await make();run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];
+   act(ss,run,h);assert.equal(s.closes,1,why+': the terminal closes');assert.equal(s.closedWith,'fixture-token',why+': closed before the sign-in changed');assert.equal(h.el('term-box').hidden,true);assert.equal(h.el('details').open,false,why+': then the window closes');}}
+
  // Missing Google scopes.
  h=harness(API,team);h.setGrant(false);await h.connect();assert.ok(h.el('data-note').textContent.includes('grant'));assert.equal(h.el('account-email').textContent,'Not signed in');
 
- console.log('Passed Network Monitoring fixtures: team access, escaping, reachability, filters, details, commands run, Run now, run progress, campus scan and Cisco web UI list, uplink load, single-switch refresh, Down switches and Remove, DOT diagram, denial, off-campus, expiry, unconfigured API, scopes, disconnect.');
+ console.log('Passed Network Monitoring fixtures: team access, escaping, reachability, filters, details, commands run, Run now, run progress, campus scan and Cisco web UI list, uplink load, single-switch refresh, Down switches and Remove, DOT diagram, denial, off-campus, expiry, unconfigured API, scopes, disconnect, switch terminal window.');
 })().catch(e=>{console.error(e);process.exitCode=1});
