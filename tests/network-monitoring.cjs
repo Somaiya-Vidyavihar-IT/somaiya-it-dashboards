@@ -3,12 +3,15 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const root=path.join(__dirname,'..');const html=fs.readFileSync(path.join(root,'site/network-monitoring/index.html'),'utf8');
 const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];new Function(script);
+const campusJs=fs.readFileSync(path.join(root,'site/shared/campus.js'),'utf8');
 
 assert.ok(!/localStorage|sessionStorage|indexedDB|document\.cookie/.test(script),'Network page keeps tokens and data in memory only');
 assert.ok(script.includes("'Bearer '+accessToken"),'API calls carry the shared Google token');
 assert.ok(!/<button(?![^>]*type="button")/.test(html),'Buttons declare type="button"');
 
 const API='https://netmon.test:8443';
+// One campus with a network address: the page looks and works as it did before campuses.
+const ONE=[{code:'AAA',name:'North',network:API}];
 const snapshot={schema:1,generatedAt:'2026-11-05T02:30:00Z',trigger:'scheduled',triggeredBy:'',
  summary:{switches:4,collected:2,failed:1,noSsh:1,links:1,linksLost:0,uplinksDown:0,problemPorts:1,poeHigh:1,cpuHigh:0,neighborIssues:1,aps:2,apsUp:1,findings:2},
  institutes:[{name:'DC',switches:1,failed:0,aps:0,apsDown:0,problems:0},{name:'Engineering',switches:2,failed:1,aps:2,apsDown:1,problems:2}],
@@ -28,22 +31,25 @@ function makeEl(id){return {id,value:'',textContent:'',innerHTML:'',hidden:false
  classList:{set:new Set(),toggle(c,on){on===undefined?(this.set.has(c)?this.set.delete(c):this.set.add(c)):on?this.set.add(c):this.set.delete(c)},add(c){this.set.add(c)},remove(c){this.set.delete(c)},contains(c){return this.set.has(c)}},
  listeners:{},addEventListener(e,fn){this.listeners[e]=fn},style:{},clientWidth:800,clientHeight:500,replaceChildren(...k){this.children=k},appendChild(k){(this.children||=[]).push(k)},querySelectorAll(){return[]},setAttribute(){},removeAttribute(){},showModal(){this.open=true},close(){this.open=false},click(){this.clicked=true},remove(){}};}
 // extra (optional): window = more window properties (e.g. SomaiyaSession), head(node,window) = what happens to an element added to <head>.
-function harness(apiBase,routes,extra={}){
+// campuses: the config.js list. routes(path, method, authorization, server address) answers for every server; an address that is not in the list is an error.
+function harness(campuses,routes,extra={}){
+ const bases=[...new Set(campuses.map(c=>c.network).filter(Boolean))];
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],makeEl(m[1])]));
  const calls=[],tokenRequests=[],winListeners={},appended=[];let callback,grant=true,user='net@somaiya.edu';
  const oauth={initTokenClient(opts){assert.ok(opts.scope.includes('spreadsheets.readonly')&&opts.scope.includes('userinfo.email'));callback=opts.callback;return {requestAccessToken(o){tokenRequests.push(o)}}},hasGrantedAllScopes(){return grant}};
- const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',netmonApiBase:apiBase},google:{accounts:{oauth2:oauth}},addEventListener(e,fn){(winListeners[e]||=[]).push(fn)},...extra.window};
+ const window={location:{origin:'http://127.0.0.1:8765'},SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com',campuses},google:{accounts:{oauth2:oauth}},addEventListener(e,fn){(winListeners[e]||=[]).push(fn)},...extra.window};
  const fetch=async(url,opts={})=>{calls.push({url,method:opts.method||'GET',auth:opts.headers?.Authorization,body:opts.body,type:opts.headers?.['Content-Type']});
   if(url.includes('userinfo')){if(user instanceof Error)throw user;return {ok:true,json:async()=>({email:user})}}
-  const route=routes(url.replace(apiBase,''),opts.method||'GET',opts.headers?.Authorization);
+  const base=bases.find(b=>url.startsWith(b+'/'));assert.ok(base,'The token goes only to addresses in config.js: '+url);
+  const route=await routes(url.slice(base.length),opts.method||'GET',opts.headers?.Authorization,base);
   if(route instanceof Error)throw route;
   return {ok:route.status<300,status:route.status,json:async()=>route.body,text:async()=>route.body,blob:async()=>({})};};
  const blobs=[],links=[];class FakeBlob{constructor(parts){blobs.push(parts.join(''))}}
  class FakeURL extends URL{static createObjectURL(){return 'blob:x'}static revokeObjectURL(){}}
  const ctx={console,window,google:window.google,Intl,Date,URL:FakeURL,Blob:FakeBlob,AbortSignal,Object,Error,Set,Map,String,Number,Promise,setInterval(){},setTimeout(){},clearTimeout(){},fetch,
   document:{hidden:false,getElementById(id){assert.ok(elements.has(id),'Missing element '+id);return elements.get(id)},querySelectorAll(){return[]},addEventListener(){},createElement(){const a=makeEl('a');links.push(a);return a},body:{appendChild(){}},head:{appendChild(n){appended.push(n);extra.head?.(n,window)}}}};
- vm.createContext(ctx);vm.runInContext(script,ctx);
- return {ctx,window,el:id=>elements.get(id),calls,blobs,links,tokenRequests,winListeners,appended,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},
+ vm.createContext(ctx);vm.runInContext(campusJs,ctx);vm.runInContext(script,ctx);
+ return {ctx,choose(i){const s=elements.get('campus-select');s.value=String(i);s.listeners.change()},window,el:id=>elements.get(id),calls,blobs,links,tokenRequests,winListeners,appended,connect:async(token='fixture-token')=>{vm.runInContext('initializeGoogle();connectGoogle(false)',ctx);await callback({access_token:token,expires_in:3600});},
   answer:async(token)=>callback({access_token:token,expires_in:3600}),setGrant(v){grant=v},setUser(v){user=v}};
 }
 const progressDone={startedAt:'2026-11-05T02:20:00Z',finishedAt:'2026-11-05T02:30:00Z',phase:'done',items:[
@@ -55,7 +61,7 @@ const team=(p,m)=>p==='/api/v1/me'?{status:200,body:{email:'net@somaiya.edu',can
 
 (async()=>{
  // Team member: data loads, untrusted device text is escaped, Run now is offered.
- let h=harness(API,team);await h.connect();
+ let h=harness(ONE,team);await h.connect();
  assert.equal(h.el('account-email').textContent,'net@somaiya.edu');
  assert.ok(h.calls.filter(c=>c.url.startsWith(API)).every(c=>c.auth==='Bearer fixture-token'),'Every API call is authorised');
  assert.ok(h.el('sw-rows').innerHTML.includes('dsw-&lt;img src=x onerror=alert(1)&gt;'),'Hostnames are escaped');
@@ -105,7 +111,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   base.devices.push({...base.devices[0],ip:'10.0.0.2',hostname:'core-02',clock:clk({offsetSec:-360,off:true,ntp:'unknown',servers:[{host:'=x<b>',status:''}],detail:'NTP command refused <i>'})});
   base.devices.push({...base.devices[0],ip:'10.0.0.3',hostname:'core-03',clock:clk({zone:'GMT',ntp:'default-only',servers:[{host:'pool.ntp.org',status:'Down',default:true},{host:'time-pnp.cisco.com',status:'Down',default:true}]})});
   base.devices.push({...base.devices[0],ip:'10.0.0.4',hostname:'core-04',clock:clk({servers:[{host:'10.0.0.53',status:'Up',default:false},{host:'pool.ntp.org',status:'Down',default:true}]})});
-  const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:base}:team(p,m));await t.connect();
+  const t=harness(ONE,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:base}:team(p,m));await t.connect();
   assert.ok(t.el('clk-rows').innerHTML.includes('2 factory-default servers')&&t.el('clk-rows').innerHTML.includes('1 factory-default server<')&&t.el('clk-rows').innerHTML.includes('title="pool.ntp.org (Down), time-pnp.cisco.com (Down)"')&&!t.el('clk-rows').innerHTML.includes('>pool.ntp.org'),'Factory-default servers take one line');
   assert.ok(t.el('clk-rows').innerHTML.includes('Default servers only')&&t.el('clk-rows').innerHTML.includes('shows IST time, labelled GMT'));
   const rows=t.el('clk-rows').innerHTML;
@@ -135,11 +141,11 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  await vm.runInContext('runNow()',h.ctx);assert.ok(h.calls.some(c=>c.url===API+'/api/v1/run'&&c.method==='POST'),'Run now posts to the API');
  assert.equal(h.el('discovery-view').classList.contains('hidden'),false,'Run now opens the Discovery tab');
  // An older campus API (before single-switch refresh): no button, and the dialog says what to update.
- {const o=harness(API,(p,m)=>p==='/api/v1/me'?{status:200,body:{email:'net@somaiya.edu',canRun:true,apiVersion:1}}:team(p,m));await o.connect();
+ {const o=harness(ONE,(p,m)=>p==='/api/v1/me'?{status:200,body:{email:'net@somaiya.edu',canRun:true,apiVersion:1}}:team(p,m));await o.connect();
   vm.runInContext("openDevice('10.0.1.3')",o.ctx);assert.equal(o.el('refresh-switch').hidden,true,'No refresh button on an API without the endpoint');
   assert.ok(o.el('refresh-note').textContent.includes('needs the updated collector'));}
  // Per-switch progress of the last full run, and live while one runs.
- {const g=harness(API,team);await g.connect();
+ {const g=harness(ONE,team);await g.connect();
   assert.equal(g.el('run-line').hidden,true,'No run line when idle');assert.equal(g.el('view-progress').hidden,true);
   assert.ok(g.el('disc-status').textContent.startsWith('Last full run finished'),g.el('disc-status').textContent);
   assert.ok(g.el('progress-summary').textContent.startsWith('Last full run, switch by switch')&&g.el('progress-summary').textContent.includes('2 read · 1 SSH failed · 1 no SSH'));
@@ -147,7 +153,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.ok(rows.includes('&lt;b&gt;x&lt;/b&gt;')&&!rows.includes('<b>x'),'Errors are escaped');assert.ok(rows.indexOf('10.0.1.3')<rows.indexOf('core-01'),'Failures listed before successes');
   vm.runInContext("document.getElementById('progress-filter').value='no-ssh';renderProgress()",g.ctx);assert.ok(g.el('progress-rows').innerHTML.includes('HOSTEL_DIST_SW')&&!g.el('progress-rows').innerHTML.includes('core seed'),'Filter keeps only no-SSH rows');
   const startedAt='2026-11-05T03:00:00Z',liveProg={startedAt,finishedAt:null,phase:'ssh',items:[{ip:'10.0.0.1',kind:'switch',hostname:'core-01',state:'ok',seconds:3,source:'core seed',at:'2026-11-05T03:00:05Z'},{ip:'10.0.1.1',kind:'switch',hostname:'dsw-01',state:'running',source:'neighbour of core-01 Eth1/10',at:'2026-11-05T03:00:06Z'},{ip:'10.0.1.2',kind:'switch',hostname:'asw-02',state:'waiting',source:'neighbour of dsw-01 Gi1/0/1',at:'2026-11-05T03:00:06Z'}]};
-  const l=harness(API,(p,m)=>p==='/api/v1/status'?{status:200,body:{run:{state:'running',phase:'ssh',startedAt,lastSuccessAt:snapshot.generatedAt},running:true,reachabilityAt:reach.checkedAt}}:p==='/api/v1/progress'?{status:200,body:liveProg}:team(p,m));await l.connect();
+  const l=harness(ONE,(p,m)=>p==='/api/v1/status'?{status:200,body:{run:{state:'running',phase:'ssh',startedAt,lastSuccessAt:snapshot.generatedAt},running:true,reachabilityAt:reach.checkedAt}}:p==='/api/v1/progress'?{status:200,body:liveProg}:team(p,m));await l.connect();
   assert.ok(l.el('progress-summary').textContent.startsWith('Live, switch by switch (ssh): 1 read · 0 SSH failed · 0 no SSH · 1 logging in · 1 waiting'),l.el('progress-summary').textContent);
   assert.equal(l.el('run-line').hidden,false);assert.equal(l.el('view-progress').hidden,false,'Status box links to the Discovery tab while running');
   assert.ok(l.el('disc-status').textContent.startsWith('Discovery running: step 2 of 4, reading switches'));
@@ -157,32 +163,32 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.equal(l.calls.filter(c=>c.url.endsWith('/api/v1/progress')).length,before+1,'Progress is re-read on every poll while a run is going');
   await vm.runInContext('loadAll()',g.ctx);assert.equal(g.calls.filter(c=>c.url.endsWith('/api/v1/progress')).length,1,'and not polled when idle');}
  // Campus IP scan: counts and the "Cisco web UI only (no SSH)" list on Discovery; hidden for older snapshots.
- {const old=harness(API,team);await old.connect();assert.equal(old.el('scan-panel').hidden,true,'No scan section for a snapshot without scan counts');
+ {const old=harness(ONE,team);await old.connect();assert.equal(old.el('scan-panel').hidden,true,'No scan section for a snapshot without scan counts');
   const scanned={...snapshot,scan:{subnets:3,addresses:1530,sshOpen:40,webOpen:25,ciscoSsh:4,ciscoWebOnly:1,nonCiscoSkipped:22,collected:38},webOnly:[{ip:'10.0.2.9',institute:'Engineering',ports:[443,80],hint:'Cisco <script>x</script> | cisco-IOS'}]};
-  const s=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:scanned}:team(p,m));await s.connect();
+  const s=harness(ONE,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:scanned}:team(p,m));await s.connect();
   assert.equal(s.el('scan-panel').hidden,false);assert.equal(s.el('web-only-panel').hidden,false);
   const t=s.el('scan-counts').textContent;for(const x of ['1,530 addresses','40 answer SSH','25 ','4 new Cisco','1 Cisco web UI only','22 non-Cisco hosts skipped'])assert.ok(t.includes(x),x+' in '+t);
   const w=s.el('web-only-rows').innerHTML;assert.ok(w.includes('10.0.2.9')&&w.includes('Engineering')&&w.includes('443, 80'),'Web-only row: IP, institute, ports');
   assert.ok(w.includes('Cisco &lt;script&gt;x&lt;/script&gt; | cisco-IOS')&&!w.includes('<script>'),'Page title / server is escaped');
-  const none=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:{...scanned,webOnly:[]}}:team(p,m));await none.connect();
+  const none=harness(ONE,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:{...scanned,webOnly:[]}}:team(p,m));await none.connect();
   assert.equal(none.el('web-only-panel').hidden,false);assert.ok(none.el('web-only-rows').innerHTML.includes('No Cisco web UI without SSH'),'Empty list says so');
-  const noList=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:{...scanned,webOnly:undefined}}:team(p,m));await noList.connect();
+  const noList=harness(ONE,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:{...scanned,webOnly:undefined}}:team(p,m));await noList.connect();
   assert.equal(noList.el('scan-panel').hidden,false);assert.equal(noList.el('web-only-panel').hidden,true,'No list without the field');
-  const nullList=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:{...scanned,webOnly:null}}:team(p,m));await nullList.connect();
+  const nullList=harness(ONE,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:{...scanned,webOnly:null}}:team(p,m));await nullList.connect();
   assert.equal(nullList.el('web-only-panel').hidden,true,'webOnly null (no scan yet): no list and no "none found"');
   // While the scan runs: one phase line with counts, not one row per address.
   const startedAt='2026-11-05T03:00:00Z',running=phase=>({status:200,body:{run:{state:'running',phase,startedAt,lastSuccessAt:snapshot.generatedAt},running:true,reachabilityAt:reach.checkedAt}});
-  const sw=harness(API,(p,m)=>p==='/api/v1/status'?running('sweep'):p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:'sweep',sweepDone:4096,sweepTotal:12000,items:[]}}:team(p,m));await sw.connect();
+  const sw=harness(ONE,(p,m)=>p==='/api/v1/status'?running('sweep'):p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:'sweep',sweepDone:4096,sweepTotal:12000,items:[]}}:team(p,m));await sw.connect();
   assert.ok(sw.el('progress-summary').textContent.includes('4,096 of 12,000'),sw.el('progress-summary').textContent);assert.ok(sw.el('run-note').textContent.includes('4,096 of 12,000'),sw.el('run-note').textContent);
   assert.equal(sw.el('run-bar').hidden,false);assert.equal(sw.el('run-bar-fill').style.width,'34%','Share of the address checks done');assert.equal(sw.el('refresh-bar').hidden,true);
-  const bar=async(run)=>{const b=harness(API,(p,m)=>p==='/api/v1/status'?{status:200,body:{run:{state:'running',startedAt,lastSuccessAt:snapshot.generatedAt,...run},running:true,reachabilityAt:reach.checkedAt}}:p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:run.phase,items:[]}}:team(p,m));await b.connect();return b};
+  const bar=async(run)=>{const b=harness(ONE,(p,m)=>p==='/api/v1/status'?{status:200,body:{run:{state:'running',startedAt,lastSuccessAt:snapshot.generatedAt,...run},running:true,reachabilityAt:reach.checkedAt}}:p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:run.phase,items:[]}}:team(p,m));await b.connect();return b};
   let b=await bar({phase:'ssh',done:40,total:160});assert.equal(b.el('run-bar-fill').style.width,'25%');assert.ok(b.el('run-note').textContent.includes('step 2 of 4, reading switches · 40 of 160 switches'),b.el('run-note').textContent);
   b=await bar({phase:'report',done:160,total:160});assert.ok(b.el('run-bar').classList.contains('busy')&&b.el('run-note').textContent.includes('step 4 of 4, building the report')&&!b.el('run-note').textContent.includes('switches'),'No count for this step: a moving bar');
-  b=harness(API,team);await b.connect();assert.equal(b.el('run-bar').hidden,true,'No bar when idle');
+  b=harness(ONE,team);await b.connect();assert.equal(b.el('run-bar').hidden,true,'No bar when idle');
   assert.ok(sw.el('progress-rows').innerHTML.includes('once the scan finishes'));
-  const done=harness(API,(p,m)=>p==='/api/v1/status'?running('sweep'):p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:'sweep',sweepDone:12000,sweepTotal:12000,items:[]}}:team(p,m));await done.connect();
+  const done=harness(ONE,(p,m)=>p==='/api/v1/status'?running('sweep'):p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:'sweep',sweepDone:12000,sweepTotal:12000,items:[]}}:team(p,m));await done.connect();
   assert.ok(done.el('progress-summary').textContent.includes('checking which hosts are Cisco'));
-  const ssh=harness(API,(p,m)=>p==='/api/v1/status'?running('ssh'):p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:'ssh',sweepDone:12000,sweepTotal:12000,scan:scanned.scan,items:[{ip:'10.0.2.1',kind:'switch',hostname:'',state:'waiting',source:'IP scan (Cisco)',at:startedAt}]}}:team(p,m));await ssh.connect();
+  const ssh=harness(ONE,(p,m)=>p==='/api/v1/status'?running('ssh'):p==='/api/v1/progress'?{status:200,body:{startedAt,finishedAt:null,phase:'ssh',sweepDone:12000,sweepTotal:12000,scan:scanned.scan,items:[{ip:'10.0.2.1',kind:'switch',hostname:'',state:'waiting',source:'IP scan (Cisco)',at:startedAt}]}}:team(p,m));await ssh.connect();
   assert.ok(ssh.el('progress-summary').textContent.includes('Scan: 4 new Cisco with SSH · 1 Cisco web UI only · 22 non-Cisco skipped'),ssh.el('progress-summary').textContent);
   assert.ok(ssh.el('progress-rows').innerHTML.includes('IP scan (Cisco)'));}
  // Uplink load (10-minute task): own tab, Overview tile, rows in the switch dialog; an API without the endpoint (404) is "no data yet".
@@ -196,7 +202,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    row({ip:'10.0.0.1',hostname:'core-01',institute:'DC',role:'core',port:'Eth1/49',kind:'member',bundle:'Po10',neighbor:'dsw-01',bwMbps:10000,outBps:8000000000,outPct:80,interval:'30 seconds',alert:true}),
    row({ip:'10.0.1.1',hostname:'dsw-<img src=x onerror=alert(1)>',port:'Te1/1/3',bwMbps:null,state:'failed',detail:'SSH timed out <b>x</b>'}),
    row({ip:'10.0.0.1',hostname:'core-01',institute:'DC',role:'core',port:'Po10',kind:'bundle',bundle:'Po10',neighbor:'dsw-01',bwMbps:20000,outBps:16400000000,outPct:82,interval:'30 seconds',alert:true})]};
-  let upBody=up;const u=harness(API,(p,m)=>p==='/api/v1/uplinks'?{status:200,body:upBody}:team(p,m));await u.connect();
+  let upBody=up;const u=harness(ONE,(p,m)=>p==='/api/v1/uplinks'?{status:200,body:upBody}:team(p,m));await u.connect();
   const rows=u.el('up-rows').innerHTML,at=s=>rows.indexOf(s);
   assert.ok(at('>Po10<')<at('>Eth1/49<')&&at('>Eth1/49<')<at('>Te1/1/4<')&&at('>Te1/1/4<')<at('>Te1/1/3<')&&at('>Te1/1/3<')<at('>Gi49<'),'Sorted by outgoing load, highest first; unread rows last');
   assert.equal((rows.match(/<tr class="alert-row">/g)||[]).length,2,'Alert rows are highlighted');
@@ -222,7 +228,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   upBody=up;await vm.runInContext('loadAll(true)',u.ctx);assert.ok(u.el('up-rows').innerHTML.includes('Po10'));
   vm.runInContext('disconnectGoogle()',u.ctx);assert.ok(!u.el('up-rows').innerHTML.includes('Po10'),'Disconnect clears uplink data');}
  // A neighbour switch that does not answer SSH from the collector gets its own row.
- {const n=harness(API,team);await n.connect();
+ {const n=harness(ONE,team);await n.connect();
   assert.ok(n.el('sw-rows').innerHTML.includes('HOSTEL_DIST_SW')&&n.el('sw-rows').innerHTML.includes('No SSH from collector'),'No-SSH switches are listed');
   assert.ok(n.el('stats').innerHTML.includes('1 no SSH'));
   vm.runInContext("document.getElementById('sw-state').value='no-ssh';renderSwitches()",n.ctx);assert.ok(n.el('sw-count').textContent.startsWith('1 of 4'));
@@ -231,7 +237,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   assert.equal(n.el('refresh-switch').textContent,'Reconnect');assert.ok(n.el('refresh-switch').title.startsWith('Check SSH'));}
  // Hourly WLC read: a newer wlc.readAt reloads the snapshot once (generatedAt stays); the page says when the WLCs were read.
  {const at='2026-11-05T05:20:00Z',ws={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false,wlc:{}};
-  let current=snapshot;const w=harness(API,(p,m)=>p==='/api/v1/status'?{status:200,body:{...ws}}:p==='/api/v1/snapshot'?{status:200,body:current}:team(p,m));await w.connect();
+  let current=snapshot;const w=harness(ONE,(p,m)=>p==='/api/v1/status'?{status:200,body:{...ws}}:p==='/api/v1/snapshot'?{status:200,body:current}:team(p,m));await w.connect();
   const snaps=()=>w.calls.filter(c=>c.url===API+'/api/v1/snapshot').length,before=snaps();
   await vm.runInContext('loadAll()',w.ctx);assert.equal(snaps(),before,'No hourly WLC read yet: no reload');
   ws.wlc={readAt:at,trigger:'hourly',wlcs:[{host:'10.0.0.5',ok:false,aps:2,error:'SSH timed out'}]};current={...snapshot,wlcReadAt:at};
@@ -252,7 +258,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  {const rs={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false};
   const at='2026-11-05T04:00:00Z',refreshed={...snapshot,refreshedAt:at,devices:snapshot.devices.map(d=>d.ip==='10.0.1.3'?{...d,hostname:'asw-03',status:'ok',error:null,flags:[],refreshedAt:at,refreshedBy:'net@somaiya.edu'}:d)};
   let current=snapshot,refreshReply={status:202,body:{started:true}};
-  const r=harness(API,(p,m)=>p==='/api/v1/status'?{status:200,body:{...rs}}:p==='/api/v1/snapshot'?{status:200,body:current}:p==='/api/v1/refresh'&&m==='POST'?refreshReply:team(p,m));await r.connect();
+  const r=harness(ONE,(p,m)=>p==='/api/v1/status'?{status:200,body:{...rs}}:p==='/api/v1/snapshot'?{status:200,body:current}:p==='/api/v1/refresh'&&m==='POST'?refreshReply:team(p,m));await r.connect();
   vm.runInContext("openDevice('10.0.0.1')",r.ctx);assert.equal(r.el('refresh-switch').hidden,false,'Team members can refresh a switch');assert.equal(r.el('refresh-switch').textContent,'Refresh switch');
   vm.runInContext("openDevice('10.0.1.3')",r.ctx);assert.equal(r.el('refresh-switch').textContent,'Reconnect','An SSH-failed switch offers Reconnect');assert.equal(r.el('refresh-switch').disabled,false);
   refreshReply={status:409,body:{error:'10.0.0.1 is being refreshed. Try again when it finishes (usually under a minute).'}};
@@ -277,7 +283,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   const st={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:reach.checkedAt,refresh:{},refreshing:false};
   let current=withDown,forgetReply={status:202,body:{started:true,ip:'10.0.1.7'}};
   const routes=v=>(p,m)=>p==='/api/v1/me'?{status:200,body:{email:'net@somaiya.edu',canRun:true,apiVersion:v}}:p==='/api/v1/status'?{status:200,body:{...st}}:p==='/api/v1/snapshot'?{status:200,body:current}:p==='/api/v1/forget'&&m==='POST'?forgetReply:team(p,m);
-  const d=harness(API,routes(4));await d.connect();
+  const d=harness(ONE,routes(4));await d.connect();
   assert.ok(d.el('sw-rows').innerHTML.includes('asw-07')&&d.el('sw-rows').innerHTML.includes('<span class="badge bad">Down</span>'),'Down switches are listed with a Down badge');
   assert.ok(d.el('stats').innerHTML.includes('1 down'),'Overview counts Down switches');
   vm.runInContext("document.getElementById('sw-state').value='down';renderSwitches()",d.ctx);assert.ok(d.el('sw-count').textContent.startsWith('1 of 5'),'Filter Down');assert.ok(d.el('sw-rows').innerHTML.includes('asw-07'));
@@ -299,10 +305,10 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   st.refreshing=false;st.refresh={action:'forget',state:'done',ip:'10.0.1.7',by:'net@somaiya.edu',ok:true,hostname:'asw-07',finishedAt:'2026-11-05T05:00:01Z',snapshotRefreshedAt:at};current={...snapshot,refreshedAt:at};
   await vm.runInContext('loadAll()',d.ctx);assert.equal(d.el('toast').textContent,'asw-07 removed from the dashboard.');assert.equal(d.el('details').open,false,'The dialog of a removed switch closes');
   assert.ok(!d.el('sw-rows').innerHTML.includes('asw-07'));
-  current=withDown;const o=harness(API,routes(3));await o.connect();vm.runInContext("openDevice('10.0.1.7')",o.ctx);assert.equal(o.el('remove-switch').hidden,true,'No Remove on an API without the endpoint');
+  current=withDown;const o=harness(ONE,routes(3));await o.connect();vm.runInContext("openDevice('10.0.1.7')",o.ctx);assert.equal(o.el('remove-switch').hidden,true,'No Remove on an API without the endpoint');
   // Between full runs: 2 missed up/down checks on a listed switch show Down too.
   const reach2={checkedAt:'2026-11-05T03:15:00Z',results:{...reach.results,'10.0.0.1':{up:false,since:'2026-11-05T02:45:00Z',latencyMs:null,misses:2}}};
-  const l=harness(API,(p,m)=>p==='/api/v1/reachability'?{status:200,body:reach2}:p==='/api/v1/status'?{status:200,body:{...st,reachabilityAt:reach2.checkedAt}}:routes(4)(p,m));await l.connect();
+  const l=harness(ONE,(p,m)=>p==='/api/v1/reachability'?{status:200,body:reach2}:p==='/api/v1/status'?{status:200,body:{...st,reachabilityAt:reach2.checkedAt}}:routes(4)(p,m));await l.connect();
   vm.runInContext("document.getElementById('sw-state').value='down';renderSwitches()",l.ctx);assert.ok(l.el('sw-count').textContent.startsWith('2 of 5'),l.el('sw-count').textContent);assert.ok(l.el('sw-rows').innerHTML.includes('core-01'),'A live row with 2 misses shows Down');
   vm.runInContext("document.getElementById('sw-state').value='unreachable';renderSwitches()",l.ctx);assert.ok(l.el('sw-count').textContent.startsWith('1 of 5'),'One miss is still Unreachable');
   vm.runInContext("openDevice('10.0.0.1')",l.ctx);assert.ok(l.el('detail-body').innerHTML.includes('<b>Down since</b><span>05 Nov 2026, 08:15 IST</span>'));assert.equal(l.el('remove-switch').hidden,true,'A switch read on the last run cannot be removed');
@@ -310,7 +316,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   // R6: a Down or Not answering row whose live check answers again says so instead of Down.
   const naDev={...downDev,ip:'10.0.1.8',hostname:'asw-08',status:'unreachable',flags:['unreachable'],error:'Did not answer SSH (tcp/22) from the collector on this run',downSince:'2026-11-05T02:20:00Z'};
   current={...withDown,summary:{...withDown.summary,switches:6,unreachable:1},devices:[...withDown.devices,naDev]};
-  const live=extra=>{const rc={checkedAt:'2026-11-05T03:30:00Z',results:{...reach.results,...extra}};return harness(API,(p,m)=>p==='/api/v1/reachability'?{status:200,body:rc}:p==='/api/v1/status'?{status:200,body:{...st,reachabilityAt:rc.checkedAt}}:routes(4)(p,m))};
+  const live=extra=>{const rc={checkedAt:'2026-11-05T03:30:00Z',results:{...reach.results,...extra}};return harness(ONE,(p,m)=>p==='/api/v1/reachability'?{status:200,body:rc}:p==='/api/v1/status'?{status:200,body:{...st,reachabilityAt:rc.checkedAt}}:routes(4)(p,m))};
   const rowOf=(h,name)=>h.el('sw-rows').innerHTML.split('<tr>').find(r=>r.includes('>'+name+'<'))||'';
   const na=live({});await na.connect();
   assert.ok(na.el('sw-rows').innerHTML.includes('<span class="badge bad">Not answering</span>'),'An unreachable row shows Not answering');
@@ -331,7 +337,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   const failDev={...downDev,ip:'10.0.1.9',hostname:'asw-09',status:'failed',flags:['ssh-failed'],error:'SSH authentication failed with all 2 credential sets',removable:true,downSince:undefined,lastUplinks:undefined,lastSeenOk:undefined};
   const seedDev={...failDev,ip:'10.0.0.9',hostname:'core-09',removable:undefined};
   current={...snapshot,summary:{...snapshot.summary,switches:6,failed:2},devices:[...snapshot.devices,failDev,seedDev]};
-  const f=harness(API,routes(4));await f.connect();
+  const f=harness(ONE,routes(4));await f.connect();
   vm.runInContext("openDevice('10.0.0.9')",f.ctx);assert.equal(f.el('remove-switch').hidden,true,'A core seed whose login fails cannot be removed');
   f.ctx.window.confirm=()=>true;await vm.runInContext('removeSwitch()',f.ctx);assert.ok(!f.calls.some(c=>c.url===API+'/api/v1/forget'),'removeSwitch does nothing for it either');
   vm.runInContext("openDevice('10.0.1.9')",f.ctx);assert.equal(f.el('remove-switch').hidden,false,'SSH failed row of a known switch offers Remove');assert.equal(f.el('remove-switch').disabled,false);
@@ -340,7 +346,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   await vm.runInContext('removeSwitch()',f.ctx);
   assert.ok(q.includes('asw-09 (10.0.1.9)')&&q.includes('SSH login fails')&&q.includes('stop logging in to this address')&&q.includes('neighbour')&&q.includes('Cisco host'),q);
   assert.equal(f.calls.filter(c=>c.url===API+'/api/v1/forget').pop().body,'{"ip":"10.0.1.9"}');
-  const f3=harness(API,routes(3));await f3.connect();vm.runInContext("openDevice('10.0.1.9')",f3.ctx);assert.equal(f3.el('remove-switch').hidden,true,'Not on an API without the endpoint');}
+  const f3=harness(ONE,routes(3));await f3.connect();vm.runInContext("openDevice('10.0.1.9')",f3.ctx);assert.equal(f3.el('remove-switch').hidden,true,'Not on an API without the endpoint');}
  // Topology diagram: built in the page from the snapshot, laid out by Viz.js (stubbed here); active SVG content is removed.
  // No institute: the institute map. An institute: its switches, outside neighbours dashed, uplink ports inside the boxes.
  {const removed=[],script={remove(){removed.push('script')}},title={textContent:'10.0.0.1'};
@@ -387,20 +393,20 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
  assert.ok(h.el('dot-canvas').innerHTML.includes('No discovery data'),'Disconnect clears the diagram');
 
  // Signed in but not on the IT Network Team list: nothing is shown.
- h=harness(API,(p)=>p==='/api/v1/me'?{status:403,body:{error:'This account is not on the IT Network Team list for the network dashboard.'}}:team(p));await h.connect();
+ h=harness(ONE,(p)=>p==='/api/v1/me'?{status:403,body:{error:'This account is not on the IT Network Team list for the network dashboard.'}}:team(p));await h.connect();
  assert.ok(h.el('data-note').textContent.includes('IT Network Team list'));assert.equal(h.el('data-label').textContent,'Campus network API · Access denied');
  assert.equal(h.el('run-now').hidden,true);assert.ok(!h.calls.some(c=>c.url.endsWith('/api/v1/snapshot')),'Snapshot never requested when denied');assert.ok(h.el('sw-rows').innerHTML.includes('No data'));
 
  // Off campus: the API cannot be reached.
- h=harness(API,()=>new TypeError('Failed to fetch'));await h.connect();assert.ok(h.el('data-note').textContent.includes('only on the campus network'));
+ h=harness(ONE,()=>new TypeError('Failed to fetch'));await h.connect();assert.ok(h.el('data-note').textContent.includes('only on the campus network'));
  assert.equal(h.el('cert-help').hidden,false,'Self-signed certificate help shown when the API cannot be reached');assert.equal(h.el('cert-link').href,API+'/api/v1/health');
 
  // Google token rejected by the API: treated as expiry.
- h=harness(API,()=>({status:401,body:{error:'Google authorization is invalid or expired. Connect with Google again.'}}));await h.connect();
+ h=harness(ONE,()=>({status:401,body:{error:'Google authorization is invalid or expired. Connect with Google again.'}}));await h.connect();
  assert.equal(h.el('account-email').textContent,'Not signed in');assert.ok(h.el('data-note').textContent.includes('expired'));
 
  // API address not configured yet.
- h=harness('',team);await h.connect();assert.ok(h.el('data-note').textContent.includes('netmonApiBase'));assert.equal(h.el('data-label').textContent,'Campus network API · Not configured');
+ h=harness([],team);await h.connect();assert.ok(h.el('data-note').textContent.includes('campuses in config.js'));assert.equal(h.el('data-label').textContent,'Campus network API · Not configured');
 
  // Topology tree: one row per switch under a parent, all its links in that row; a lost link to an old parent joins the current row.
  {const base=snapshot.devices[0],dev=(ip,hostname,role)=>({...base,ip,hostname,role,institute:'Engineering'});
@@ -409,7 +415,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    links:[ln('10.0.0.1','Eth1/12','10.0.1.1','Te1/1/3','lost'),ln('10.0.0.1','Eth1/10','10.0.1.1','Te1/1/4','up'),
     ln('10.0.1.1','Gi1/0/11','10.0.1.2','Gi24','lost'),ln('10.0.1.1','Gi1/0/11','10.0.1.2','Gi7','up'),
     ln('10.0.0.1','Eth1/20','10.0.1.4','Gi25','lost'),ln('10.0.1.1','Gi1/0/5','10.0.1.4','Gi26','up')]};
-  const t=harness(API,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:snapTree}:team(p,m));await t.connect();const topo=t.el('topo').innerHTML,count=s=>topo.split(s).length-1;
+  const t=harness(ONE,(p,m)=>p==='/api/v1/snapshot'?{status:200,body:snapTree}:team(p,m));await t.connect();const topo=t.el('topo').innerHTML,count=s=>topo.split(s).length-1;
   assert.equal(count('data-ip="10.0.1.1"'),1,'dsw-01 has two links to the core but one row');
   assert.equal(count('data-ip="10.0.1.2"'),1,'asw-02 has a lost and a current link on the same parent port but one row');
   assert.equal(count('data-ip="10.0.1.4"'),1,'asw-04 moved from core-01 to dsw-01: one row, under dsw-01');
@@ -426,7 +432,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   const stt={run:{state:'idle',lastSuccessAt:snapshot.generatedAt},running:false,reachabilityAt:rt.checkedAt,refresh:{},refreshing:false};
   const reload=async()=>{rt.checkedAt='2026-11-05T03:0'+(++bump)+':00Z';stt.reachabilityAt=rt.checkedAt;await vm.runInContext('loadAll(true)',g.ctx)};
   const rr=(p,m)=>p==='/api/v1/me'?{status:200,body:{email:'net@somaiya.edu',canRun:true,apiVersion:4}}:p==='/api/v1/status'?{status:200,body:{...stt}}:p==='/api/v1/snapshot'?{status:200,body:cur}:p==='/api/v1/reachability'?{status:200,body:rt}:p==='/api/v1/forget'&&m==='POST'?{status:202,body:{started:true}}:team(p,m);
-  const g=harness(API,rr);await g.connect();const rows=g.el('sw-rows').innerHTML;
+  const g=harness(ONE,rr);await g.connect();const rows=g.el('sw-rows').innerHTML;
   assert.ok(rows.includes('10.20.0.5 +1')&&rows.includes('title="Also on 10.30.0.5"'),'Main IP with +N and the others in the title');
   assert.ok(rows.includes('data-id="FOC0000AAAA"')&&rows.includes('data-id="FOC0000CCCC"')&&rows.includes('data-ip="10.0.7.7"'),'Rows carry data-id, old rows fall back to ip');
   vm.runInContext("document.getElementById('sw-search').value='10.30.0.5';renderSwitches()",g.ctx);assert.ok(g.el('sw-count').textContent.startsWith('1 of 3')&&g.el('sw-rows').innerHTML.includes('stack-01'),'Search by the other IP');
@@ -475,6 +481,46 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   // Sorting key with an empty IP.
   assert.equal(vm.runInContext("ipKey({ip:''})",g.ctx),'','Empty IP sorts first');assert.equal(vm.runInContext("ipKey({ip:'10.2.3.4'})",g.ctx),'010.002.003.004');}
 
+ // ---------- several network servers (invented: AAA North, BBB South) ----------
+ const NORTH='https://north.test:8443',SOUTH='https://south.test:8443',TWO=[{code:'AAA',name:'North',network:NORTH},{code:'BBB',name:'South',network:SOUTH}];
+ const southSnap={...snapshot,institutes:snapshot.institutes.map(i=>({...i})),devices:snapshot.devices.map((d,i)=>({...d,hostname:i?'south-sw-'+i:'south-core'}))};
+ const campusRoutes=(p,m,a,b)=>b===SOUTH&&p==='/api/v1/snapshot'?{status:200,body:southSnap}:team(p,m);
+ const until=async()=>{for(let i=0;i<8;i++)await new Promise(ok=>setImmediate(ok))};
+ // One server: no selector, and it is the one that is called. A blank address is not offered; campuses on one server are one choice.
+ for(const campuses of [ONE,[TWO[0],{code:'BBB',name:'South',network:''}],[TWO[0],{...TWO[1],network:NORTH}]]){
+  const x=harness(campuses,team);await x.connect();assert.equal(x.el('campus-pick').hidden,true);assert.ok(x.calls.find(c=>c.url.includes('/api/v1/')).url.startsWith(campuses[0].network+'/api/v1/me'));}
+ {const x=harness([{...TWO[0],network:''},TWO[1]],campusRoutes);await x.connect();assert.ok(x.calls.filter(c=>c.url.includes('/api/v1/')).every(c=>c.url.startsWith(SOUTH)),'The first campus with an address is the start');
+  const three=harness([...TWO,{code:'CCC',name:'East <b>',network:SOUTH}],campusRoutes);await three.connect();assert.ok(three.el('campus-select').innerHTML.includes('>South + East &lt;b&gt;<'),'A server is listed by its campuses, escaped');}
+ // Two servers: one at a time.
+ {const x=harness(TWO,campusRoutes);await x.connect();assert.equal(x.el('campus-pick').hidden,false);assert.ok(/North.*South/.test(x.el('campus-select').innerHTML)&&!x.el('campus-select').innerHTML.includes('All'));
+  assert.ok(x.calls.filter(c=>c.url.includes('/api/v1/')).every(c=>c.url.startsWith(NORTH)),'The first campus first');assert.ok(x.el('sw-rows').innerHTML.includes('core-01'));
+  vm.runInContext("openDevice('10.0.1.1')",x.ctx);for(const id of ['sw-inst','topo-inst','port-inst','nb-inst','clk-inst','ap-inst','up-inst'])x.el(id).value='Engineering';
+  const before=x.calls.length;x.choose(1);
+  assert.ok(!x.el('sw-rows').innerHTML.includes('core-01'),'The first campus is gone at once');assert.equal(x.el('details').open,false);for(const id of ['sw-inst','topo-inst','port-inst','nb-inst','clk-inst','ap-inst','up-inst'])assert.equal(x.el(id).value,'',id+' reset');
+  await until();assert.ok(x.calls.length>before&&x.calls.slice(before).every(c=>c.url.startsWith(SOUTH)),'Every later call goes to the second server');
+  assert.ok(x.el('sw-rows').innerHTML.includes('south-core')&&!x.el('sw-rows').innerHTML.includes('>core-01<'));assert.equal(x.el('api-base').textContent,SOUTH);
+  await vm.runInContext('runNow()',x.ctx);assert.deepEqual(x.calls.filter(c=>c.method==='POST').map(c=>c.url),[SOUTH+'/api/v1/run']);}
+ {const evil='<img src=x>',x=harness(TWO,(p,m,a,b)=>p==='/api/v1/snapshot'?{status:200,body:{...snapshot,institutes:[{...snapshot.institutes[0],switches:evil,aps:evil}]}}:team(p,m));await x.connect();assert.ok(!x.el('inst-rows').innerHTML.includes('<img'),'Counts from a server are escaped too');}
+ // Switching while a load runs: the late answer (or late failure) of the first server changes nothing.
+ for(const late of ['answer','error','expired']){
+  let hold=null;const x=harness(TWO,async(p,m,a,b)=>{if(b===NORTH&&p==='/api/v1/snapshot'&&hold){await hold.wait;if(late==='error')return new TypeError('Failed to fetch');if(late==='expired')return {status:401,body:{error:'expired'}}}return campusRoutes(p,m,a,b)});await x.connect();
+  hold={};hold.wait=new Promise(ok=>hold.go=ok);const first=vm.runInContext('loadAll(true)',x.ctx);await until();assert.equal(x.el('refresh').disabled,true);
+  x.choose(1);await until();assert.ok(x.el('sw-rows').innerHTML.includes('south-core'));assert.equal(x.el('refresh').disabled,false,'The new load is finished');
+  const calls=x.calls.length;hold.go();await first;await until();
+  assert.ok(x.el('sw-rows').innerHTML.includes('south-core'),late+': the second campus stays');assert.equal(x.el('refresh').disabled,false);assert.equal(x.calls.length,calls,late+': the old load asks nothing more');
+  assert.ok(!x.el('data-note').classList.contains('error-note'),late+': no error on the wrong campus');assert.equal(x.el('account-email').textContent,'net@somaiya.edu');}
+ // A switch refresh, a removal or a run that answers after the campus changed: nothing of it shows on the new campus.
+ for(const [path,start] of [['refresh','refreshSwitch()'],['forget','removeSwitch()'],['run','runNow()']])for(const fail of [false,true]){
+  let go;const wait=new Promise(ok=>go=ok);const x=harness(TWO,async(p,m,a,b)=>{if(m==='POST'){await wait;return fail?{status:500,body:{error:'north failed'}}:{status:202,body:{started:true}}}return campusRoutes(p,m,a,b)},{window:{confirm:()=>true}});await x.connect();
+  vm.runInContext("me.apiVersion=6;openDevice('10.0.0.1');removable=()=>true",x.ctx);const job=vm.runInContext(start,x.ctx);await until();assert.ok(x.calls.some(c=>c.method==='POST'&&c.url===NORTH+'/api/v1/'+path));
+  x.choose(1);await until();assert.equal(vm.runInContext('refreshPending||removePending',x.ctx),false,path+': not pending on the new campus');
+  const calls=x.calls.length,before=x.el('toast').textContent;go();await job;await until();assert.equal(x.el('toast').textContent,before,path+': no message on the wrong campus');assert.equal(x.calls.length,calls);assert.equal(vm.runInContext('view',x.ctx),'overview');}
+ // The first server answers late while the second is still loading: it does not end that load.
+ {const gate=()=>{const g={};g.wait=new Promise(ok=>g.go=ok);return g},n=gate(),s=gate();let on=false;
+  const x=harness(TWO,async(p,m,a,b)=>{if(on&&p==='/api/v1/snapshot')await (b===NORTH?n:s).wait;return campusRoutes(p,m,a,b)});await x.connect();on=true;
+  const first=vm.runInContext('loadAll(true)',x.ctx);await until();x.choose(1);await until();n.go();await first;await until();
+  assert.equal(x.el('refresh').disabled,true,'Still loading the second campus');assert.ok(!x.el('sw-rows').innerHTML.includes('core-01'));s.go();await until();assert.equal(x.el('refresh').disabled,false);assert.ok(x.el('sw-rows').innerHTML.includes('south-core'));}
+
  // Switch terminal: the Terminal button and the terminal box in the switch window. NetmonTerminal is a fake here,
  // and the libraries "load" when the page adds them to <head>.
  {const TOKEN='2026-12-18-4',REFUSED='The dashboard cannot log in to this switch. Use Reconnect first.',termMe={email:'net@somaiya.edu',canRun:true,canTerminal:true,apiVersion:5};
@@ -491,8 +537,8 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    return t};
   // The shared hub session: subscribe gets every change, as in shared/session.js.
   const fakeSession=()=>{const s={fn:null,subscribe(fn){s.fn=fn},set(v){s.fn?.({...v,reason:''})},clear(reason){s.fn?.({accessToken:'',expiresAt:0,email:'',reason})},lastAccount(){return 'net@somaiya.edu'},forget(){}};return s};
-  const make=async(meBody=termMe,routes=team)=>{const ft=fakeTerminal(),ss=fakeSession(),fail={on:false};
-   const h=harness(API,(p,m)=>p==='/api/v1/me'?{status:200,body:meBody}:routes(p,m),{window:{SomaiyaSession:ss},head(n,win){setImmediate(()=>{if(fail.on){n.onerror?.();return}const src=n.src||n.href||'';
+  const make=async(meBody=termMe,routes=team,campuses=ONE)=>{const ft=fakeTerminal(),ss=fakeSession(),fail={on:false};
+   const h=harness(campuses,(p,m,a,b)=>p==='/api/v1/me'?{status:200,body:meBody}:routes(p,m,a,b),{window:{SomaiyaSession:ss},head(n,win){setImmediate(()=>{if(fail.on){n.onerror?.();return}const src=n.src||n.href||'';
     if(src.includes('vendor/xterm/xterm.js'))win.Terminal=function Terminal(){};if(src.includes('vendor/xterm/addon-fit.js'))win.FitAddon={FitAddon:function FitAddon(){}};if(src.startsWith('terminal.js'))win.NetmonTerminal=ft.lib;n.onload?.()})}});
    await h.connect();return {h,ft,ss,fail,run:c=>vm.runInContext(c,h.ctx)}};
   const click=(h,id)=>h.el(id).listeners.click({target:h.el(id)});
@@ -607,13 +653,20 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    // A renewal that answers with another account closes the terminal first (with the old token), then changes account.
    h.setUser('other@somaiya.edu');run('connectGoogle(false)');await h.answer('other-token');await settle();
    assert.equal(s.closes,1);assert.equal(s.closedWith,'renewed-token','Closed before the token changed');assert.equal(el('details').open,false);assert.equal(el('term-box').hidden,true);assert.equal(el('account-email').textContent,'other@somaiya.edu');}
+  // Another campus while a terminal runs: asked first. No keeps the server and the terminal; Yes closes it on its own server, then changes.
+  {const {h,ft,run}=await make(termMe,campusRoutes,TWO);const el=h.el;let asked='',yes=false;h.window.confirm=t=>{asked=t;return yes};
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];assert.equal(s.opts.base,NORTH,'The terminal opens on the server on screen');s.set({phase:'open',user:'u',ip:'10.0.1.1'});
+   const calls=h.calls.length;h.choose(1);await settle();
+   assert.ok(asked.startsWith('Close the terminal on '),asked);assert.equal(s.active,true);assert.equal(s.closes,0);assert.equal(el('campus-select').value,'0','The choice goes back');assert.equal(el('details').open,true);assert.equal(h.calls.length,calls);assert.ok(el('sw-rows').innerHTML.includes('core-01'));
+   yes=true;h.choose(1);await settle();assert.equal(s.closes,1);assert.equal(s.closedWith,'fixture-token');assert.equal(el('details').open,false);assert.equal(el('term-box').hidden,true);assert.ok(el('sw-rows').innerHTML.includes('south-core'));
+   run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();assert.equal(ft.sessions[1].opts.base,SOUTH);}
   // Another account, a sign-out, an expiry or Disconnect: the terminal closes first, then the page does what it did before.
   for(const [why,act] of [['another account in another tab',(ss)=>ss.fn({accessToken:'x-token',expiresAt:Date.now()+3600000,email:'other@somaiya.edu'})],['signed out in another tab',(ss)=>ss.fn({accessToken:'',expiresAt:0,email:'',reason:'Disconnected across all dashboards.'})],['expiry',(ss,run)=>run('expire()')],['Disconnect all',(ss,run)=>run('disconnectGoogle()')],['Disconnect all without the shared session',(ss,run,h)=>{delete h.window.SomaiyaSession;run('disconnectGoogle()')}]]){
    const {h,ft,ss,run}=await make();run("openDevice('10.0.1.1')");click(h,'open-terminal');await settle();const s=ft.sessions[0];
    act(ss,run,h);assert.equal(s.closes,1,why+': the terminal closes');assert.equal(s.closedWith,'fixture-token',why+': closed before the sign-in changed');assert.equal(h.el('term-box').hidden,true);assert.equal(h.el('details').open,false,why+': then the window closes');}}
 
  // Missing Google scopes.
- h=harness(API,team);h.setGrant(false);await h.connect();assert.ok(h.el('data-note').textContent.includes('grant'));assert.equal(h.el('account-email').textContent,'Not signed in');
+ h=harness(ONE,team);h.setGrant(false);await h.connect();assert.ok(h.el('data-note').textContent.includes('grant'));assert.equal(h.el('account-email').textContent,'Not signed in');
 
- console.log('Passed Network Monitoring fixtures: team access, escaping, reachability, filters, details, commands run, Run now, run progress, campus scan and Cisco web UI list, uplink load, single-switch refresh, Down switches and Remove, DOT diagram, denial, off-campus, expiry, unconfigured API, scopes, disconnect, switch terminal window.');
+ console.log('Passed Network Monitoring fixtures: team access, escaping, reachability, filters, details, commands run, Run now, run progress, campus scan and Cisco web UI list, uplink load, single-switch refresh, Down switches and Remove, DOT diagram, denial, off-campus, expiry, unconfigured API, scopes, disconnect, switch terminal window, several campuses.');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,7 +1,11 @@
 // Public configuration. OAuth Client ID is safe to publish; client secrets are not.
 window.SOMAIYA_CONFIG = Object.freeze({
   googleClientId: "999197974175-pha6jti05qfs6hfr1qird7pklqgqe05s.apps.googleusercontent.com",
-  // Campus-only network collector API (Network Monitoring), e.g. "https://netmon.<campus-domain>:8443".
-  // Reachable only on the campus network; access is checked by the API against the IT Network Team list.
-  netmonApiBase: "https://netmon.somaiya.edu:8443"
+  // Campus monitoring servers (CCTV Monitoring and Network Monitoring), one entry per campus, in the order shown.
+  // Two campuses may name the same server; it is read once. A blank address is not offered on that page.
+  // Reachable only on the campus network or VPN; each server checks access against its own lists. Names only: this file is public.
+  campuses: Object.freeze([
+    Object.freeze({code: "SVV", name: "Vidyavihar", cctv: "https://netmon.somaiya.edu:8443", network: "https://netmon.somaiya.edu:8443"}),
+    Object.freeze({code: "SAV", name: "Ayurvihar", cctv: "https://netmon.somaiya.edu:8443", network: ""}) // until the SAV server is live
+  ])
 });
