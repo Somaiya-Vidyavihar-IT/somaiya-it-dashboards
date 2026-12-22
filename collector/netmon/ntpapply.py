@@ -15,9 +15,9 @@ Steps (design 2026-12-17-netmon-ntp-tool.md section 5; procedure v1.5 sections 3
     change: Skipped. A switch already in the journal (an earlier run) is Skipped before any login. `shown` (the lines
     the person approved) differs from the plan made now: Skipped "Plan changed since it was shown".
  2. Aging off, and save (SG / CBS / C1300 with aging on only): `passwords aging 0`; read back 0; the running
-    configuration differs from step 1 only by that; save, answer the question; the saved configuration shows
-    `passwords aging 0`. Any failure: `passwords aging <before>` back, not saved again, Skipped. No clock line was sent.
-    Except: the save was answered but the saved copy does not show the line: aging is NOT put back (the saved copy
+    configuration differs from step 1 only by that; save, answer the question; the saved configuration has
+    aging off (saved_aging_off). Any failure: `passwords aging <before>` back, not saved again, Skipped. No clock line was sent.
+    Except: the save was answered but the saved copy does not show it: aging is NOT put back (the saved copy
     may have it off), "Needs a person", session held, journal kept. The same when the save answer was sent and, after a
     lost session, the check finds a change: "Aging off may already be saved".
  3. NTP: the plan's lines in configuration mode; read back: our servers, the time zone and (1.x) the SNTP client
@@ -583,7 +583,7 @@ class _Switch:
             return self.aging_back(f"Password aging line refused: {refused[0]}")
         if ntpread.aging(self.read("show passwords configuration")) != 0:
             return self.aging_back("Password aging still on after the command")
-        status, info = self.save(lambda startup: ntpcmd.AGING_OFF in [line.strip() for line in startup.splitlines()], aging_only=True)
+        status, info = self.save(self.saved_aging_off, aging_only=True)
         if status == "unexpected":
             return self.aging_back(f"{_lines(info)} in the running configuration before the aging save")
         if status == "may be saved":
@@ -597,6 +597,15 @@ class _Switch:
                                        "not touched.", hold=True)
         self.aging_done = True
         return None
+
+    def saved_aging_off(self, startup):
+        """The saved copy has aging off: it shows our line or, where off is the default and the switch shows no line for it
+        (CBS350 3.2 and later, C1300), it is step 1's saved copy without the old aging line and with nothing else changed."""
+        lines, before = _compare_lines(startup), _compare_lines(self.start_startup)
+        if ntpcmd.AGING_OFF in lines:
+            return True
+        without = [line for line in before if not ntpcmd.AGING_OLD_RE.fullmatch(line)]
+        return without != before and lines == without
 
     def aging_back(self, why):
         """Before any clock line: aging as it was, in the running configuration only. Skipped."""

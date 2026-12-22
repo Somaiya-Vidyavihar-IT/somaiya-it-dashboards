@@ -281,6 +281,52 @@ class Aging(Base):
         self.assertFalse([c for c in fake.received if c.startswith("passwords")])
         self.assertEqual(len(fake.saves), 1)
 
+    def aging_on_where_off_is_hidden(self, kind="CBS350 3.5", days=90, **attrs):
+        """CBS350 3.2 and later and C1300: aging off is the default there, so the configuration shows no aging line for it."""
+        fake = self.switch(kind, aging=days, **attrs)
+        fake.startup = fake.saved_lines()
+        self.assertIn(f"passwords aging {days}", fake.startup)
+        return fake
+
+    def test_aging_off_is_saved_where_the_switch_shows_no_line_for_it(self):
+        for kind in ("CBS350 3.2", "CBS350 3.4", "CBS350 3.5", "C1300 4.1"):
+            with self.subTest(kind):
+                self.forget()
+                fake = self.aging_on_where_off_is_hidden(kind)
+                out = self.apply(fake)
+                self.assertEqual((out.result, out.detail), ("Done", ""))
+                self.assertEqual((fake.aging, len(fake.saves)), (0, 2))
+                self.assertFalse([line for line in fake.startup if line.startswith("passwords")])
+                self.assertEqual(self.journal(), {})
+
+    def test_an_aging_line_still_in_the_saved_configuration_needs_a_person(self):
+        fake = self.aging_on_where_off_is_hidden(fail_saves={1})
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Needs a person")
+        self.assertIn("Aging off may not be saved", out.detail)
+        self.assertEqual(self.journal()["10.0.0.1"]["step"], "aging")
+
+    def test_a_saved_configuration_without_the_aging_line_must_be_whole(self):
+        """No aging line proves the save only when nothing else is missing or new: not in an empty or a cut answer."""
+        for name, change in (("empty", lambda lines: []), ("cut", lambda lines: lines[:-4]), ("a new line", lambda lines: lines + ["vlan 99"])):
+            with self.subTest(name):
+                self.forget()
+
+                def hook(sw, cmd, change=change):
+                    if cmd == "show startup-config" and len(sw.saves) == 1:
+                        sw.startup = change(sw.startup)
+                out = self.apply(self.aging_on_where_off_is_hidden(hooks=[hook]))
+                self.assertEqual(out.result, "Needs a person")
+                self.assertIn("Aging off may not be saved", out.detail)
+
+    def test_no_aging_line_before_or_after_the_save_needs_a_person(self):
+        """1.3 and 2.x hide 180 days, not off: a saved configuration without the line still has aging on."""
+        fake = self.switch("SG350 2.5", fail_saves={1})
+        self.assertFalse([line for line in fake.startup if line.startswith("passwords")])
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Needs a person")
+        self.assertIn("Aging off may not be saved", out.detail)
+
     def check_put_back(self, fake, out, detail_part, saves=0):
         p = the_plan(fake)
         self.assertEqual(out.result, "Skipped")
