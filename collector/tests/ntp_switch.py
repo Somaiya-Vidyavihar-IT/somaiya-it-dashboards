@@ -3,7 +3,7 @@ samples of 17 Dec 2026 (one switch of each of the 14 types).
 
 FakeSwitch is the switch's state, shared by all its sessions: running and startup configuration, password aging, the
 clock and NTP. Its time lines use the model of tests/test_ntpcmd.py (1.x shows SNTP only when on; 2.x-4.x hides the
-defaults and the factory servers). FakeSwitch.connect(...) stands in for devices._connect and gives a FakeConn: a
+defaults and the factory servers, and shows a removed one as `no sntp server <name>`). FakeSwitch.connect(...) stands in for devices._connect and gives a FakeConn: a
 logged-in session with find_prompt, send_command (prompt matching, like netmiko) and send_command_timing.
 serve(...) puts the same switch behind a real SSH server, for the tests that use netmiko itself.
 """
@@ -25,7 +25,6 @@ OLD = "10.1.1.1"
 OTHER = "10.7.7.7"
 START = datetime(2026, 12, 17, 6, 0, 0, tzinfo=timezone.utc)
 ARCHIVE = "show archive config differences nvram:startup-config system:running-config"
-FACTORY = ["pool.ntp.org", "time-pnp.cisco.com", "time-a.timefreq.bldrdoc.gov", "time-b.timefreq.bldrdoc.gov", "time-c.timefreq.bldrdoc.gov"]
 SG_QUESTION = "Overwrite file [startup-config].... (Y/N)[N] ?"
 IOS_QUESTION = "Destination filename [startup-config]? "
 CERT = ["crypto pki certificate chain TP-self-signed-1", " certificate self-signed 01", "  3082022B 30820194 A0030201",
@@ -225,7 +224,7 @@ class FakeSwitch:
         synced = self.poll()
         ref = OTHER if self.wrong_server else (self.ours() or [""])[0]
         label = self.zone()[0]
-        hosts = self.hosts() + (FACTORY if self.family == "sg2" and self.model.factory else [])
+        hosts = self.hosts() + self.model.factory
         head = f"\nClock is synchronized, stratum 3, reference is {ref}, unicast\n" if synced else "\nClock is unsynchronized\n"
         if self.kind == "SG300 1.2":  # older table layout: the day and year wrap onto the next line
             out = head + ("\nUnicast servers:\n\n    Server       Status      Last Response     Offset   Delay   \n"

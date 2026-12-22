@@ -13,7 +13,8 @@ import paramiko
 
 from netmon import config, ntpapply, ntpcmd, ntpread, ntpset
 from netmon.store import Store
-from tests.ntp_switch import A, ARCHIVE, B, OTHER, SERVERS, TYPES, FakeSwitch, serve
+from tests.ntp_switch import A, ARCHIVE, B, OLD, OTHER, SERVERS, TYPES, FakeSwitch, serve
+from tests.test_ntpcmd import GONE
 
 REFUSED = "% Unrecognized command"
 READS = ntpset.SHOWS | {f"ping {A}", f"ping {B}"}
@@ -163,6 +164,27 @@ class GoodRun(Base):
         self.assertEqual((out.result, out.servers_before), ("Done", ["10.1.1.1"]))
         out = self.apply(self.switch("SG350 2.5"))
         self.assertIn("pool.ntp.org", out.servers_before)
+
+    def test_removed_factory_servers_are_saved_with_our_lines(self):
+        fake = self.switch("CBS350 3.5")
+        self.assertEqual(self.apply(fake).result, "Done")
+        self.assertEqual([l for l in fake.startup if l.startswith("no sntp server ")], sorted(GONE))
+
+    def test_factory_servers_removed_before_the_run(self):
+        fake = self.switch("CBS350 3.5")
+        fake.model.run(["no sntp server"])
+        fake.startup = fake.saved_lines()
+        out = self.apply(fake)
+        self.assertEqual((out.result, out.detail), ("Done", ""))
+
+    def test_factory_servers_removed_before_the_run_stay_removed_after_an_undo(self):
+        fake = self.switch("CBS350 3.5", never_sync=True)
+        fake.model.run(["no sntp server", f"sntp server {OLD} poll"])
+        fake.startup = fake.saved_lines()
+        before = fake.time_lines()
+        out = self.apply(fake)
+        self.assertEqual(out.result, "Undone", out.detail)
+        self.assertEqual(fake.time_lines(), before)
 
     def test_catalyst_noise_is_not_a_change(self):
         fake = self.switch("C9200L 17.9")
@@ -844,10 +866,11 @@ class BeforeSave(Base):
 class Compare(unittest.TestCase):
     """_Switch.unexpected: only the exact lines we sent may appear; only the old server lines we sent `no` for may go."""
 
-    def count(self, start, now, plan_set, old_hosts=("10.1.1.1",)):
+    def count(self, start, now, plan_set, old_hosts=("10.1.1.1",), servers_before=()):
         sw = object.__new__(ntpapply._Switch)
         sw.servers, sw.old_hosts, sw.aging_done = list(SERVERS), list(old_hosts), False
         sw.plan = ntpcmd.Plan(aging=[], set=list(plan_set), undo=[], save=["write memory"])
+        sw.out = ntpapply.Outcome(ntpapply.SKIPPED, servers_before=list(servers_before))
         sw.start_running = "\n".join(start)
         return sw.unexpected("\n".join(now))
 
@@ -881,6 +904,19 @@ class Compare(unittest.TestCase):
         start = ["hostname x", "sntp server 10.1.1.1 poll", "end"]
         now = ["hostname x", f"sntp server {A} poll", f"sntp server {B} poll", "clock timezone IST +5 minutes 30", "end"]
         self.assertEqual(self.count(start, now, self.SG_SET), 0)
+
+    def test_the_lines_a_switch_shows_for_its_removed_factory_servers(self):
+        start = ["hostname x", "end"]
+        ours = [f"sntp server {A} poll", f"sntp server {B} poll", "clock timezone IST +5 minutes 30"]
+        now = ["hostname x", *ours, "no sntp server pool.ntp.org", "no sntp server time-pnp.cisco.com", "end"]
+        both = ("pool.ntp.org", "time-pnp.cisco.com")
+        self.assertEqual(self.count(start, now, self.SG_SET, servers_before=both), 0)
+        self.assertEqual(self.count(start, now, self.SG_SET, servers_before=both[:1]), 1)  # the switch did not list it at the start
+        self.assertEqual(self.count(start, now, [l for l in self.SG_SET if l != "no sntp server"], servers_before=both), 2)  # we did not remove them
+        now = ["hostname x", *ours, "no sntp server pool.ntp.org extra", " no sntp server pool.ntp.org", "end"]
+        self.assertEqual(self.count(start, now, self.SG_SET, servers_before=both), 2)
+        now = ["hostname x", *ours, "no sntp server 10.1.1.1", "end"]  # an old server with its own line: not a hidden one
+        self.assertEqual(self.count(start, now, self.SG_SET, servers_before=("10.1.1.1",)), 1)
 
     def test_our_server_line_from_before_may_not_go(self):
         start = ["hostname x", f"ntp server {A}", "end"]

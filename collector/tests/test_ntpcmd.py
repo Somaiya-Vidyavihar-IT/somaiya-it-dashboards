@@ -7,6 +7,8 @@ A, B = "10.9.0.25", "10.9.0.26"
 SERVERS = [A, B]
 OLD = "10.1.1.1"
 ZONE_IST = "clock timezone IST +5 minutes 30"
+FACTORY = ["pool.ntp.org", "time-pnp.cisco.com", "time-a.timefreq.bldrdoc.gov", "time-b.timefreq.bldrdoc.gov", "time-c.timefreq.bldrdoc.gov"]
+GONE = [f"no sntp server {h}" for h in FACTORY]  # what 2.x-4.x shows once its factory servers are removed (real CBS350, 18 Dec 2026)
 
 SG1_SET = ["clock source sntp", "sntp unicast client enable", "sntp unicast client poll",
            f"sntp server {A} poll", f"sntp server {B} poll", ZONE_IST]
@@ -78,17 +80,21 @@ SAMPLES = [
 
 class Switch:
     """Test-only model of the time part of a switch. 1.x: SNTP is off unless a line says so. 2.x-4.x: clock source sntp and
-    unicast client enable/poll are on and not shown, and the factory servers are hidden entries that only `sntp server default` brings back."""
+    unicast client enable/poll are on and not shown, and the factory servers are hidden entries that only `sntp server default` brings back.
+    A factory server that was removed is shown as `no sntp server <name>`."""
 
     def __init__(self, family, lines):
         self.family = family
         on = family == "sg2"
         self.servers, self.zone, self.dhcp, self.other = [], None, False, []
-        self.src_sntp, self.browser, self.enable, self.poll, self.factory = on, False, on, on, on
+        self.src_sntp, self.browser, self.enable, self.poll = on, False, on, on
+        self.factory = list(FACTORY) if on else []  # the ones still there
         for line in lines:
             if line.startswith("passwords aging"):
                 continue
-            if " server " in line:
+            if on and line in GONE:
+                self.factory.remove(line.split()[3])
+            elif " server " in line:
                 self.servers.append(line)
             elif line == "clock source sntp":
                 self.src_sntp = True
@@ -118,11 +124,13 @@ class Switch:
             elif w[:2] in (["sntp", "server"], ["ntp", "server"]):
                 if len(w) == 2:
                     assert neg
-                    self.servers, self.factory = [], False
+                    self.servers, self.factory = [], []
                 elif w[2] == "default" and not neg and len(w) == 3:
                     assert self.family == "sg2"
-                    self.factory = True
+                    self.factory = list(FACTORY)
                 else:
+                    if neg and w[2] in self.factory:
+                        self.factory.remove(w[2])
                     self.servers = [s for s in self.servers if s not in self.host_lines(w[2])]
                     self.servers += [] if neg else [body]
             elif body in ("sntp unicast client enable", "sntp unicast client poll"):
@@ -139,9 +147,10 @@ class Switch:
         return self
 
     def shown(self):
-        """The time lines of the running configuration, and whether the hidden factory servers are there."""
+        """The time lines of the running configuration, and the hidden factory servers that are there."""
         out = list(self.servers) + list(self.other) + ([self.zone] if self.zone else []) + (["clock dhcp timezone"] if self.dhcp else [])
         out += ["clock source browser"] if self.browser else []
+        out += [f"no sntp server {h}" for h in FACTORY if h not in self.factory] if self.family == "sg2" else []
         for flag, line in ((self.src_sntp, "clock source sntp"), (self.enable, "sntp unicast client enable"), (self.poll, "sntp unicast client poll")):
             if self.family == "sg2" and not flag:
                 out.append("no " + line)  # a hidden default switched off shows up
@@ -199,6 +208,14 @@ class ExactListsTest(unittest.TestCase):
                 with self.subTest(name):
                     self.assertEqual(p.undo[:2], ["no sntp server", "sntp server default"])
                     self.assertFalse([x for x in p.undo if "unicast" in x or "clock source" in x])
+
+    def test_2x_to_4x_factory_servers_already_removed_stay_removed_after_an_undo(self):
+        for gone in (GONE, GONE[:2]):
+            with self.subTest(len(gone)):
+                p, before, mid, after = round_trip("cisco_s300", "3.5.4.05", gone + [f"sntp server {OLD} poll"])
+                self.assertEqual(p.set, SG2_SET)
+                self.assertEqual(p.undo[:2], ["no sntp server", "sntp server default"])
+                self.assertEqual(after.shown(), before.shown())
 
     def test_undo_never_puts_clock_source_browser_back(self):
         for name, platform, version, old, *_ in CASES:
@@ -307,7 +324,9 @@ class StopTest(unittest.TestCase):
                                         ("cisco_s300", "1.4.8.6", "sntp server 10.1.1.1 poll key 1"), ("cisco_s300", "1.4.8.6", "clock dhcp timezone"),
                                         ("cisco_s300", "2.5.9.16", "sntp broadcast client enable"), ("cisco_s300", "2.5.9.16", "no sntp unicast client enable"),
                                         ("cisco_s300", "2.5.9.16", "ntp server 10.1.1.1"), ("cisco_s300", "2.5.9.16", "passwords aging"),
-                                        ("cisco_s300", "2.5.9.16", "clock timezone IST 5 30 reload")]:
+                                        ("cisco_s300", "2.5.9.16", "clock timezone IST 5 30 reload"),
+                                        ("cisco_s300", "1.4.8.6", "no sntp server pool.ntp.org"), ("cisco_ios", "17.9.4", "no ntp server pool.ntp.org"),
+                                        ("cisco_s300", "2.5.9.16", "no sntp server a..b"), ("cisco_s300", "2.5.9.16", "no sntp server pool.ntp.org x")]:
             with self.subTest(line):
                 with self.assertRaises(ValueError):
                     ntpcmd.plan(platform, version, [line], SERVERS)

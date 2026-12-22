@@ -17,6 +17,7 @@ IOS_VERSION_RE = re.compile(r"\d[0-9A-Za-z.()]{2,31}")  # 15.2(7)E4, 17.9.4
 
 HOST = r"(?P<host>[A-Za-z0-9.-]{1,253})"
 SNTP_SERVER_RE = re.compile(rf"sntp server {HOST}(?: poll)?")
+SNTP_GONE_RE = re.compile(rf"no sntp server {HOST}")  # 2.x-4.x shows this for each factory server that was removed
 NTP_SERVER_RE = re.compile(rf"ntp server {HOST}(?: (?:prefer|burst|iburst|version [1-4]|minpoll \d{{1,2}}|maxpoll \d{{1,2}}))*")
 ZONE_LABEL = r'(?:"[ A-Za-z0-9_-]{1,16}"|[A-Za-z0-9_-]{1,16})'
 SG_ZONE_RE = re.compile(rf"clock timezone {ZONE_LABEL} [+-]?\d{{1,2}}(?: (?:minutes )?\d{{1,2}})?")
@@ -83,6 +84,7 @@ class _Old:
 
     def __init__(self, family, lines):
         self.servers, self.zone, self.source, self.dhcp_zone = [], None, None, False
+        self.gone = []  # factory servers already removed (2.x-4.x)
         self.enable = self.poll = False
         self.seen = set()
         if not isinstance(lines, (list, tuple)):
@@ -116,6 +118,10 @@ class _Old:
             if IOS_KEPT_RE.fullmatch(line):
                 return
         else:
+            m = SNTP_GONE_RE.fullmatch(line) if family == "sg2" else None
+            if m and _host_ok(m.group("host")):
+                self.gone.append(m.group("host"))
+                return
             if SG_ZONE_RE.fullmatch(line):
                 self.zone = self._once(self.zone, line)
                 return
@@ -176,8 +182,9 @@ def plan(platform, version, lines, servers):
         set_ = (["clock source sntp", "no sntp server"] + sntp_servers
                 + ["sntp unicast client enable", "sntp unicast client poll", "no clock dhcp timezone", SG_ZONE])
         # 2.x-4.x: clock source sntp and unicast client enable/poll are ON by default and not shown, so undo never sends their `no` form.
-        # The factory servers are hidden entries: `sntp server default` always puts them back, then the old explicit servers.
-        undo = ["no sntp server", "sntp server default"] + old.server_lines() + zone_undo + (["clock dhcp timezone"] if old.dhcp_zone else [])
+        # The factory servers are hidden entries: `sntp server default` always puts them back, then the ones that were already
+        # removed go again, then the old explicit servers.
+        undo = ["no sntp server", "sntp server default"] + [f"no sntp server {h}" for h in old.gone] + old.server_lines() + zone_undo + (["clock dhcp timezone"] if old.dhcp_zone else [])
     return Plan([AGING_OFF], set_, undo, [SAVE_SG])
 
 

@@ -87,6 +87,7 @@ EXPIRED = "Password expired"
 AUTH_WORDS = {"authenticate", "authentication-key", "trusted-key"}
 SG1_SHOWN = ("clock source sntp", "sntp unicast client enable", "sntp unicast client poll")
 SERVER_RE = re.compile(r"(?:sntp|ntp) server (\S+)(?: .*)?")
+GONE_RE = re.compile(r"no sntp server (\S+)")  # 2.x-4.x shows this for each factory server that was removed
 ZONE_RE = re.compile(r'clock timezone ("[^"]*"|\S+) ([+-]?)(\d{1,2})(?: (?:minutes )?(\d{1,2}))?')
 CERT_RE = re.compile(r"crypto pki certificate chain\b", re.I)
 NOISE_RE = re.compile(r"Building configuration\.\.\.|Current configuration : \d+ bytes|ntp clock-period \d+", re.I)
@@ -230,6 +231,7 @@ class _Switch:
         self.in_config = self.changed = self.aging_done = self.wrote = False
         self.new_logins, self.step, self.notes = 0, "read", []
         self.plan, self.old_hosts, self.start_running, self.start_startup, self.shown = None, [], "", "", shown
+        self.gone_before = []  # factory servers already removed at step 1
         self.out = Outcome(SKIPPED)
 
     # ----- records -----
@@ -405,7 +407,7 @@ class _Switch:
                 self.new_login()
 
     def allowed(self, line):
-        return ntpcmd.allowed(line, self.servers, self.old_hosts)
+        return ntpcmd.allowed(line, self.servers, self.old_hosts + self.gone_before)
 
     def ends_with_prompt(self, text):
         return bool(re.search(self.prompt_re + r"\s*$", text or ""))
@@ -523,6 +525,7 @@ class _Switch:
                 self.log("note", self.notes[-1])
         self.start_running, self.start_startup = running, f["startup"]
         self.old_hosts = [h for h in (_server_host(line) for line in lines) if h]
+        self.gone_before = [m.group(1) for m in map(GONE_RE.fullmatch, lines) if m]
         return None
 
     # ----- the steps -----
@@ -738,6 +741,9 @@ class _Switch:
             return False
         if line in self.plan.set:  # exactly a line we sent
             return True
+        gone = GONE_RE.fullmatch(line)  # our `no sntp server`, as the switch shows it: one line per hidden factory server
+        if gone:
+            return "no sntp server" in self.plan.set and gone.group(1) in self.out.servers_before and gone.group(1) not in self.old_hosts
         ours = [_zone(l) for l in self.plan.set if _zone(l)]  # the switch may show our time zone in its own form
         return _zone(line) is not None and _zone(line) in ours
 
