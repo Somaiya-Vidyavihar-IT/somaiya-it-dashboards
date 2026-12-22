@@ -15,7 +15,8 @@ Somaiya IT Dashboards is a read-only GitHub Pages hub for the support team. Goog
 - `site/shared/session.js` and `session-worker.js`: portal-owned and shared in-memory authorization, tab exchange, and recovery.
 - `site/config.js`: public Google OAuth client ID and `campuses`, the list of campus servers (`{code, name, cctv, network}`; names only, no IPs). CRLF line endings.
 - `site/shared/campus.js`: `servers(config, kind)` (one entry per different address) and `combine(parts, code)` (joins CCTV snapshots into one of the same shape). Pure functions: no requests, no storage.
-- `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API, not Google Sheets.
+- `site/shared/copy.js`: `read(id, token, have)` and `old(copiedAt)` for the off-campus copy (a private Google Sheet written by `netmon publish`). Stores nothing.
+- `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API; only when that cannot be reached, from the off-campus copy.
 - `site/cctv-monitoring/index.html`: CCTV Monitoring UI. Same campus API (`/api/v1/cctv/*`); device list from the CCTV Google Sheet (collector pings each device) or SolarWinds; separate access list.
 - `site/vendor/viz/`: unmodified Viz.js (Graphviz in WebAssembly), the first approved browser dependency. Required to lay out the topology DOT file; loaded only by the Topology diagram. Update it only from the npm tarball with a checked integrity hash (see its README).
 - `site/vendor/xterm/`: unmodified xterm.js 6.0.0 and its fit add-on 0.11.0, the second approved browser dependency. Draws the switch terminal screen; loaded only when a terminal is opened; it makes no requests of its own. Update it only from the npm tarballs with checked integrity hashes (see its README).
@@ -27,7 +28,7 @@ Preserve the existing structure for focused changes. Do not introduce a framewor
 ### Network Monitoring
 
 - The page shares the hub's Google session and requests the same scopes. It calls the chosen campus's `network` address from `config.js` with `Authorization: Bearer <token>`, one server at a time: an answer that arrives after the campus was changed is dropped. The API verifies the token with Google (hub client ID, verified email, allowed domain) and allows only emails on its IT Network Team list. It holds no data until the API answers.
-- The API is campus-only (internal DNS, host or network firewall) and answers CORS only for the hub origin. Treat 401 from the API as expiry, 403 as access denied (clear data, keep the session) and network errors as "campus only".
+- The API is campus-only (internal DNS, host or network firewall) and answers CORS only for the hub origin. Treat 401 from the API as expiry, 403 as access denied (clear data, keep the session) and network errors as "not reachable": then the off-campus copy is read, if `config.js` names one (see Off-campus copy).
 - Snapshot contract (`schema: 1`): `summary`, `institutes`, `devices` (ip, hostname, institute, role core/distribution/access/unknown, platform, model, serial, mac (the switch's own MAC), version, uptime, status ok/failed, cpu, poe, ports, errDelta, flags, neighbors, commands: every line sent in the last run with purpose, result ok/fallback/rejected/failed/setup, detail, lines, seconds; `clock` only on switches read with the clock commands: readAt, time (as shown by the switch), zone, utcOffsetMin, zoneAssumed, offsetSec (switch minus collector), off, source, ntp synced/not-synced/default-only/not-configured/unknown, servers [{host, status, default}] (`default` = an internet server the switch was shipped with; `default-only` = nothing else and not synced), detail; `unknown` must never be shown as not configured), `summary.clock` (limitSec, synced, notSynced, defaultOnly, notConfigured, unknown, off; absent on older snapshots), `links` (a/aPort/b/bPort, via, status up/down/lost/unknown, uplink, downstream), `problemPorts`, `aps` (Aruba WLC data joined with switch CDP/LLDP and PoE; `seenBy`; `controller`/`standby` from the WLC's Switch IP / Standby IP; `downSince` + `downSinceAtLeast` for APs not up, from `state/ap-down.json`), `findings`, `wlcReadAt` (when the AP data was read: the hourly WLC read or the full run). Reachability comes separately from `/api/v1/reachability`.
 - All device text (LLDP/CDP names, descriptions) is untrusted. Escape it in HTML, keep it out of Excel formulas (`reports.safe_cell`) and quote it in DOT.
 - The collector is read-only: only `show` commands, asserted at import. Never add configuration commands. The two exceptions are the switch terminal and `netmon ntp-set --apply` (both below).
@@ -47,6 +48,16 @@ Preserve the existing structure for focused changes. Do not introduce a framewor
 ### Progress bars (both campus pages)
 
 - `setBar(id, {done,total})` shows a percentage; without a total the bar only moves (an unknown length is never shown as a made-up percentage); `null` hides it. Network: full run per step (`run-status.json` phase/done/total, `run-progress.json` sweepDone/sweepTotal). CCTV: `/api/v1/cctv/status` `poll.progress` `{step sheet|ping|finishing, done, total}` (only while a round runs, written at most once a second) and `recordingCheck` `{running, startedAt, by, progress {step nvrs|publishing, done, total}, error}` (null when the recording check is off).
+
+### Off-campus copy
+
+`netmon publish` (`netmon/publish.py`, timer every 5 minutes, Ubuntu only) writes a view-only copy of the API's files to two private Google Sheets, one for Network and one for CCTV because their viewer lists differ. The pages read it with the viewer's own Google token (`site/shared/copy.js`). A future change must keep these rules:
+
+- The campus server is asked first on every load. The copy is read only when the server cannot be reached: never after a 403, and never while a switch terminal is in use. Live data stays through one lost load; the second in a row switches to the copy.
+- The copy is view-only. No run, check, refresh, removal, download from the server or terminal is offered from it. The page says it is a copy and how old it is, and warns after 30 minutes.
+- Sheet sharing is the access list off campus. If Google refuses the sheet while a copy is on screen, its data is cleared. Sheet IDs in `config.js` (`networkCopy`, `cctvCopy`) are public; blank means no copy.
+- `publish` logs in to no switch or NVR and never writes to the CCTV source sheet (`config.validate_publish` refuses its ID). Only `publish.py` asks Google for the write scope.
+- Format: tab `Copy`; `A1` = `{"v":1,"copiedAt","files":{name:{column,cells,digest}}}`; each file is gzip, then base64, in cells of 45,000 characters down its own column (network: `latest` B, `reachability` C, `uplinks` D; CCTV: `cctv` B), at most 200 cells. A changed column is written in full (blank after the last part) with `A1` in one request, and read with `A1` in one request. Change writer and reader together and raise `v`.
 
 ### Several campuses
 

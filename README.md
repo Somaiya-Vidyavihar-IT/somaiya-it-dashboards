@@ -39,7 +39,7 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 **Switch terminal.** A named person can open a live command line to one switch from its details. It uses the login the dashboard already remembers for that switch. Only people in the `[terminal]` section of `collector/config.toml` (`users = ["<NAME>@somaiya.edu"]`) see the button; the list is empty by default, so nobody does. Sessions close after 5 minutes idle, at most 3 run at once, and what is typed or printed is never logged. Adding or removing a person needs a restart of `netmon-api`. The screen is drawn by xterm.js 6.0.0 (with its fit add-on 0.11.0) in `site/vendor/xterm/`, loaded only when a terminal is opened.
 
 - **Data source:** `collector/` (`netmon`), a read-only Python collector and HTTPS API on a campus server (Ubuntu or Windows). Each campus can have its own server. Full runs happen at 08:00 and 16:30 IST and on demand; a TCP/22 up/down check runs every 15 minutes. See [collector/README.md](collector/README.md).
-- **Access:** the page uses the shared hub Google session. The API checks the token with Google and allows only the IT Network Team list. Others see "Access denied" and no data. The API is reachable only on campus/VPN; no network data is stored on GitHub, Pages or Google.
+- **Access:** the page uses the shared hub Google session. The API checks the token with Google and allows only the IT Network Team list. Others see "Access denied" and no data. The API is reachable only on campus/VPN. Elsewhere the page shows a view-only copy from a private Google Sheet, if one is set up (see `AGENTS.md`, Off-campus copy); that sheet's sharing decides who can read it. No network data is stored on GitHub or Pages.
 - **Configuration:** the `network` address of each campus in `campuses` in `site/config.js` (see [Campuses](#campuses)). With no address the page shows "Not configured". With two or more servers a **Campus** choice appears; the page shows one server at a time, because a run, a refresh, a terminal and the topology all belong to one server.
 - **Run discovery now:** available to the IT Network Team; one run at a time, and each request is audited on the collector host.
 
@@ -48,7 +48,7 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 `site/cctv-monitoring/index.html` (`#cctv-monitoring`) shows the campus cameras and NVRs: cameras and NVRs up or down, an NVR inventory, cameras by institute with filters, everything down for more than two days (longest first), and live addresses in the SolarWinds IPAM CCTV subnets that SolarWinds does not poll. NVR and camera lists download as CSV (current filters, formula-safe).
 
 - **Data source:** either the **CCTV Google Sheet** (the master list; the campus collector reads the finished tabs with a read-only service account and pings every NVR and camera itself, `collector/netmon/cctv_sheet.py`), or **SolarWinds** (read with a read-only account, SWQL `SELECT` only, `collector/netmon/cctv.py`). The source is set on the collector; see [collector/README.md](collector/README.md#cctv-dashboard). In sheet mode a **Sheet problems** tab lists rows that are not monitored (bad or duplicate IPs, unknown types) with tab and row.
-- **Access:** its own list (`cctv.viewers` on the collector), separate from the IT Network Team list: being on one gives no access to the other dashboard. Same shared hub Google session, same kind of campus-only API (the `cctv` addresses in `campuses`, see [Campuses](#campuses)).
+- **Access:** its own list (`cctv.viewers` on the collector), separate from the IT Network Team list: being on one gives no access to the other dashboard. Same shared hub Google session, same kind of campus-only API (the `cctv` addresses in `campuses`, see [Campuses](#campuses)), and its own off-campus copy sheet.
 - **Recording check (optional, off by default):** the collector can also log in to each NVR read-only and show whether every camera recorded (Recording column, Recording tab, NVR retention, disks and clock). See [collector/README.md](collector/README.md#recording-check-recording_check-netmoncctv_recordingpy-sheet-mode).
 - **Check now:** available to everyone on the CCTV list; one round at a time, audited on the collector host. With several servers, choose a campus first.
 - **Several campuses:** the page reads every server and shows them together or one campus at a time. If a server does not answer, the others still show, and the page names the campus that is not loaded and marks the totals as partial. The Connection tab lists each server with its campuses and release, and warns when releases differ, when two servers check the same campus, or when a server does not check a campus it is listed for.
@@ -186,6 +186,7 @@ site/
     session.js                    # Shared session client and recovery
     session-worker.js             # Shared session ownership
     campus.js                     # Campus server list; joins the CCTV data of several servers
+    copy.js                       # Reads the off-campus copy from a private Google Sheet
   production-support/index.html   # Production UI and logic
   koha-support/index.html         # KOHA UI, logic, and mapper
   uat-observations/index.html     # UAT Observations UI, logic, and mapper
@@ -208,7 +209,7 @@ tests/
 .github/workflows/pages.yml       # Checks and Pages deployment
 ```
 
-Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-22-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
+Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-22-2`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
 
 ## Local development and checks
 

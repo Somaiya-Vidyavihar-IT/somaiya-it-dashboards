@@ -427,7 +427,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   isCopy(x,false,'denied later');assert.ok(!x.el('cam-rows').innerHTML.includes('Lab'),'The copy is cleared');}
  // not shared: a clear message, not an endless "Checking".
  {const sheets={[COPY_N]:403},w={[NORTH]:{codes:['AAA'],fail:LOST()}};let x=await away(HOME,w,sheets);
-  assert.equal(text(x,'data-note'),NO_ACCESS);isCopy(x,false,'not shared');assert.equal(text(x,'data-label'),'Campus CCTV API · Not loaded');assert.equal(text(x,'access-note'),'Not reachable');assert.equal(x.el('cert-help').hidden,false);assert.equal(text(x,'account-email'),'guard@somaiya.edu');
+  assert.equal(text(x,'data-note'),NO_ACCESS);isCopy(x,false,'not shared');assert.equal(text(x,'data-label'),'Campus CCTV API · Not reachable');assert.equal(text(x,'access-note'),'Not reachable');assert.equal(x.el('cert-help').hidden,false);assert.equal(text(x,'account-email'),'guard@somaiya.edu');
   // Sharing taken away while the copy is open: it is cleared. A short Google fault keeps it.
   sheets[COPY_N]=sheetCopy(camp(['AAA']));x=await away(HOME,w,sheets);sheets[COPY_N]=LOST();await load(x);isCopy(x,true,'Google unreachable');assert.ok(text(x,'data-note').includes('could not be reached'));
   sheets[COPY_N]=404;await load(x);isCopy(x,false,'not shared any more');assert.ok(!x.el('cam-rows').innerHTML.includes('Lab'));assert.equal(text(x,'data-note'),NO_ACCESS);}

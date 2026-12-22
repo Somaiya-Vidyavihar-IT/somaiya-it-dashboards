@@ -1,6 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const root=path.join(__dirname,'..');let now=1000,timer;
-const context={Date:{now:()=>now},Set,Number,setTimeout(fn){timer=fn;return 1},clearTimeout(){timer=null}};
+// onconnect: a shared worker's scope has it, and Node 26 refuses to assign a name that does not exist.
+const context={onconnect:null,Date:{now:()=>now},Set,Number,setTimeout(fn){timer=fn;return 1},clearTimeout(){timer=null}};
 vm.createContext(context);vm.runInContext(fs.readFileSync(path.join(root,'site/shared/session-worker.js'),'utf8'),context);
 const port=()=>({messages:[],postMessage(v){this.messages.push(structuredClone(v));},start(){},close(){}});
 const a=port(),b=port();context.onconnect({ports:[a]});context.onconnect({ports:[b]});
