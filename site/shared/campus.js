@@ -8,12 +8,15 @@ const uniq=values=>[...new Set(values)];
 const lower=v=>String(v??'').toLowerCase(),byName=(a,b)=>lower(a)<lower(b)?-1:lower(a)>lower(b)?1:0;
 
 // kind: 'cctv' or 'network'. One entry per different address, in list order; a blank address is not offered.
+// copy: the sheet with that server's off-campus copy, when one of its campuses names it (see copy.js).
 function servers(config,kind){
  const out=new Map();
  for(const c of list(config?.campuses)){
   const api=String(c?.[kind]||'').trim().replace(/\/+$/,'');if(!api)continue;
   if(!out.has(api))out.set(api,{api,campuses:[]});
-  out.get(api).campuses.push({code:c.code,name:c.name||c.code});
+  const server=out.get(api),copy=String(c[kind+'Copy']||'').trim();
+  server.campuses.push({code:c.code,name:c.name||c.code});
+  if(copy&&!server.copy)server.copy=copy;
  }
  return [...out.values()];
 }

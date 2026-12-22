@@ -4,8 +4,10 @@ window.SOMAIYA_CONFIG = Object.freeze({
   // Campus monitoring servers (CCTV Monitoring and Network Monitoring), one entry per campus, in the order shown.
   // Two campuses may name the same server; it is read once. A blank address is not offered on that page.
   // Reachable only on the campus network or VPN; each server checks access against its own lists. Names only: this file is public.
+  // networkCopy and cctvCopy: IDs of the Google Sheets with the view-only off-campus copy; blank means no copy.
+  // The IDs are public. Google sharing on each sheet protects the data.
   campuses: Object.freeze([
-    Object.freeze({code: "SVV", name: "Vidyavihar", cctv: "https://netmon.somaiya.edu:8443", network: "https://netmon.somaiya.edu:8443"}),
-    Object.freeze({code: "SAV", name: "Ayurvihar", cctv: "https://netmon.somaiya.edu:8443", network: ""}) // until the SAV server is live
+    Object.freeze({code: "SVV", name: "Vidyavihar", cctv: "https://netmon.somaiya.edu:8443", network: "https://netmon.somaiya.edu:8443", networkCopy: "", cctvCopy: ""}),
+    Object.freeze({code: "SAV", name: "Ayurvihar", cctv: "https://netmon.somaiya.edu:8443", network: "", networkCopy: "", cctvCopy: ""}) // until the SAV server is live
   ])
 });
