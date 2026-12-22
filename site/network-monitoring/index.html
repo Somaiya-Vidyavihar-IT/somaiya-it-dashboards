@@ -37,7 +37,7 @@ let authState={configured:false,authenticated:false,email:''};
 let apiUnreachable=false,me=null,denied='',apiError='',snap=null,reach=null,status=null,loading=false,lastSync='',view='overview',tick=0,progress=null,detailKey='',detailSnap=null,detailUp=null,refreshPending=false,removePending=false,uplinks=null,uplinksAt=0;
 // Off-campus copy (shared/copy.js): while it is on screen, copy = {copiedAt, digests} and me and status are null. failedLoads: loads in a row that did not reach the server.
 let copy=null,failedLoads=0;
-const copyId=()=>SERVERS.find(s=>s.api===API)?.copy,COPY_OFF='Works on campus or VPN';
+const copyId=()=>SERVERS.find(s=>s.api===API)?.copy,COPY_OFF='Works on campus or VPN',LOST_MS=60000;// live data stays this long without the server
 // Switch terminal: the session, its last state, the switch it is for, and a generation that drops callbacks of a session or load the page has left.
 let term=null,termState=null,termKey='',termName='',termGen=0,termOpenedAt=0,termLibs=null;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -78,10 +78,10 @@ async function loadAll(force){
  if(Date.now()>=tokenExpiresAt){expire();return}
  loading=true;const seq=++loadSeq,generation=authGeneration,late=()=>seq!==loadSeq||generation!==authGeneration;renderSync();
  // With a copy to fall back on, the first request waits 8 seconds: off campus the address may resolve and never answer.
- let wait=copyId()?8000:20000;
+ let wait=copyId()?8000:20000,left=null;// left: the copy that was on screen when the server answered
  const get=async(path,none)=>{try{const r=await api(path,'GET',undefined,wait);wait=20000;
   const body=await r.json().catch(e=>{throw e.name==='SyntaxError'?e:Object.assign(Error(e.message),{cut:true})});// cut: the connection was lost during the answer
-  if(late())throw Error('late');if(copy)leaveCopy();return body}catch(e){if(!late()&&e.status===404&&none!==undefined)return none;throw e}};
+  if(late())throw Error('late');if(copy){left={copy,snap,reach,uplinks};leaveCopy()}return body}catch(e){if(!late()&&e.status===404&&none!==undefined)return none;throw e}};
  try{
   if(!me)me=await get('/api/v1/me');
   const st=await get('/api/v1/status');
@@ -100,13 +100,15 @@ async function loadAll(force){
   const rf=st.refresh||{},rk=rf.ip||rf.id;if(wasRefreshing&&!st.refreshing&&rk)toast(rf.action==='forget'?(rf.state==='failed'?`Removing ${rf.hostname||rk} failed: ${rf.error||'see the collector logs'}`:`${rf.hostname||rk} removed from the dashboard.`):rf.state==='failed'?`Refresh of ${rk} failed: ${rf.error||'see the collector logs'}`:rf.ok?`${rf.hostname||rk} refreshed.`:`${rk}: login still fails (${rf.error||'unknown error'}).`);
  }catch(e){
   if(late())return;
+  // The server did not answer everything: the copy comes back, so the page is not empty.
+  if(left&&![401,403].includes(e.status)){({copy,snap,reach,uplinks}=left);me=status=progress=null}
   if(e.status===401)expire(e.message);else if(e.status===403){denied=e.message;hideTerminal();clearData()}else{
    const lost=!!(e.network||e.cut);failedLoads=lost?failedLoads+1:0;apiUnreachable=!!e.network;
-   // One lost load keeps live data on screen; a terminal in use is never replaced by the copy.
-   const error=lost&&copyId()&&(!snap||copy||failedLoads>1)&&!termBusy()?await loadCopy(late,e):e;
+   // A short drop keeps live data on screen (during a run the page loads every 5 seconds); a terminal in use is never replaced by the copy.
+   const error=lost&&copyId()&&(!snap||copy||failedLoads>1&&!(Date.now()-Date.parse(lastSync)<LOST_MS))&&!termBusy()?await loadCopy(late,e):e;
    if(late())return;
    if(error?.copy&&error.status===401)expire(error.message);
-   else if(copy&&[403,404].includes(error?.status)&&error.copy){apiError=error.message;clearData()}// no longer shared with this account
+   else if(copy&&[403,404].includes(error?.status)&&error.copy){apiError=error.message;clearData();closeDetails()}// no longer shared with this account
    else{apiError=error?error.message+(snap?' Showing the last loaded data.':''):'';if(!error||!snap)render()}}
  }finally{if(!late()){loading=false;renderSync()}}
 }
@@ -238,8 +240,9 @@ function renderSync(){
  // The copy is view-only, and the page cannot know who may use the buttons: shown, but off.
  $('run-now').hidden=!copy&&!me?.canRun;$('run-now').disabled=!!copy||running||loading;$('run-now').title=copy?COPY_OFF:'';
  for(const id of ['dl-xlsx','dl-dot']){$(id).disabled=!!copy;$(id).title=copy?COPY_OFF:''}
- const oldCopy=!!copy&&window.SomaiyaCopy.old(copy.copiedAt),copyNote=$('copy-note');copyNote.hidden=!copy;copyNote.classList.toggle('error-note',oldCopy);
- copyNote.textContent=copy?`${oldCopy?'Old copy. ':''}Off campus: copy from ${fmt(copy.copiedAt)}. Run now, Refresh switch, Remove and the terminal work on campus or VPN.`:'';
+ // netmon publish renews the time of the copy also when the checks on the server have stopped, so the time of the data counts too.
+ const oldText=!copy?'':window.SomaiyaCopy.old(copy.copiedAt)?'Old copy. ':reach?.checkedAt&&window.SomaiyaCopy.old(reach.checkedAt)?`Old data: last up/down check ${fmt(reach.checkedAt)}. `:'',copyNote=$('copy-note');copyNote.hidden=!copy;copyNote.classList.toggle('error-note',!!oldText);
+ copyNote.textContent=copy?`${oldText}Off campus: copy from ${fmt(copy.copiedAt)}. Run now, Refresh switch, Remove and the terminal work on campus or VPN.`:'';
  const neither=apiUnreachable&&!!copyId()&&!me;// no server and no copy: not "Checking"
  $('data-label').textContent='Campus network API · '+(!API?'Not configured':denied?'Access denied':!connected?'Not connected':copy?'Off-campus copy':loading?'Loading…':me?'Connected':neither?'Not reachable':'Checking access');
  const note=$('data-note');note.classList.toggle('error-note',!!(denied||apiError));

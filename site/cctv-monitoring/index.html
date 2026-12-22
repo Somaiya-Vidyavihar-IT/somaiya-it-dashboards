@@ -69,6 +69,7 @@ function campusNote(){
 
 // ---------- campus API ----------
 const NOT_CONFIGURED='The campus API address is not configured (campuses in config.js).';
+const LOST_MS=60000;// live data stays this long without the server
 const noAnswer=e=>Object.assign(Error(e.name==='TimeoutError'?'The campus API timed out.':'The campus API is unreachable. It is available only on the campus network or VPN.'),{status:0,network:true});
 async function api(server,path,method='GET',timeout=20000){
  let r;
@@ -110,8 +111,8 @@ async function loadServer(s,force){
   if(e.status===401){expire(e.message);return}
   s.lost=e.network?s.lost+1:0;
   if(e.status===403)Object.assign(s,blank(),{denied:e.message});
-  // One lost load keeps live data on the screen: a short network drop on campus is not "off campus".
-  else if(e.network&&s.copy&&(!s.snap||s.copied||s.lost>1)){if(!await loadCopy(s,late))return}
+  // A short network drop on campus is not "off campus": live data stays (during a check the page loads every 2.5 seconds).
+  else if(e.network&&s.copy&&(!s.snap||s.copied||s.lost>1&&!(Date.now()-Date.parse(s.lastSync)<LOST_MS))){if(!await loadCopy(s,late))return}
   else{s.denied='';s.error=e.message;s.unreachable=!!e.network}
   s.run=null;combine();render();
  }finally{if(s.run===run)s.run=null;renderSync()}
@@ -208,11 +209,13 @@ const notLoaded=s=>!!s.error&&(MULTI||!!s.copy&&!s.me);
 const connectedOk=s=>!!s.me&&!s.denied&&!s.error;
 const serverState=s=>!authState.authenticated?['Not connected','']:s.denied?['Access denied','bad']:s.copied?['Off-campus copy','warn']:s.unreachable?['Not reachable','bad']:s.error?['Error','bad']:s.me?['Connected','ok']:['Checking…',''];
 // Which servers on the screen show their copy; the oldest one gives the time and the warning.
+// netmon publish renews the time of the copy also when the checks on the server have stopped, so the time of the data counts too.
 function renderCopyNote(){
  const list=chosen().filter(s=>s.copied),note=$('copy-note');note.hidden=!list.length;if(!list.length){note.textContent='';return}
- const age=s=>Date.parse(s.copied.copiedAt)||0,{copiedAt}=list.reduce((a,b)=>age(b)<age(a)?b:a).copied,old=window.SomaiyaCopy.old(copiedAt);
- note.textContent=`${SERVERS.length>1?list.map(serverName).join(', ')+': ':''}${old?'Old copy. ':''}Off campus: copy from ${fmt(copiedAt)}. Check now and Check recordings now work on campus or VPN.`;
- note.classList.toggle('error-note',old);
+ const age=s=>Date.parse(s.copied.copiedAt)||0,{copiedAt}=list.reduce((a,b)=>age(b)<age(a)?b:a).copied,checked=list.map(s=>s.snap?.generatedAt).filter(Boolean).sort((a,b)=>Date.parse(a)-Date.parse(b))[0];
+ const old=window.SomaiyaCopy.old(copiedAt)?'Old copy. ':checked&&window.SomaiyaCopy.old(checked)?`Old data: last check ${fmt(checked)}. `:'';
+ note.textContent=`${SERVERS.length>1?list.map(serverName).join(', ')+': ':''}${old}Off campus: copy from ${fmt(copiedAt)}. Check now and Check recordings now work on campus or VPN.`;
+ note.classList.toggle('error-note',!!old);
 }
 function renderServers(){
  const loaded=SERVERS.filter(s=>s.me),warn=[],releases=loaded.map(s=>[serverName(s),s.me.release||'unknown']);

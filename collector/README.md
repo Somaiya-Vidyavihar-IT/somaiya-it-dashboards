@@ -62,7 +62,7 @@ Nothing here writes to devices. Every command is asserted at import time to star
 | `network_sheet_id` | `latest.json`, `reachability.json`, `uplinks.json` |
 | `cctv_sheet_id` | `cctv.json` |
 
-- **What leaves the campus:** these files complete, with names, IPs, serials, MACs and faults, and in `cctv.json` also the email recipients. No passwords are in them. The cells are compressed, not encrypted: only the sheet's sharing protects them.
+- **What leaves the campus:** these files complete, with names, IPs, serials, MACs and faults. `latest.json` also names the read-only account that logs in to each switch and says where its password has expired; `cctv.json` also has the email recipients. No passwords are in them. The cells are compressed, not encrypted: only the sheet's sharing protects them.
 - **Setup:** two new spreadsheets with one tab named `Copy`, link sharing off. Share both with the account in `cctv.service_account_file` as Editor and each with its dashboard's viewers as Viewer. Put the two IDs under `[publish]`, run `sudo netmon check-config` and `sudo netmon publish`, then enable `netmon-publish.timer`. A blank ID is off. The CCTV source sheet is refused, and the account stays Viewer there.
 - **Each round** sends the files that changed plus the time of the copy, in one request per sheet. After an error (exit code 1, reason in `logs/netmon-publish.log`) the next round sends the same files again. Exit code 2: another publish was running.
 - **`sudo netmon publish --all`** sends every file again. Use it after someone changed or cleared the cells by hand: netmon remembers what it sent (`data/state/publish.json`) and does not read the sheet.

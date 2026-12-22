@@ -380,7 +380,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  const COPY_N='made-up-north-copy',COPY_S='made-up-south-copy',GOOGLE='https://sheets.googleapis.com/',LOST=()=>new TypeError('Failed to fetch');
  const HOME=[{code:'AAA',name:'North',cctv:NORTH,cctvCopy:COPY_N}],BOTH=[HOME[0],{code:'BBB',name:'South',cctv:SOUTH,cctvCopy:COPY_S}];
  const NO_ACCESS='This account cannot open the off-campus copy. Ask the IT team for access, or use the campus network or VPN.',ELSEWHERE='Works on campus or VPN';
- const ago=min=>new Date(Date.now()-min*60000).toISOString(),load=x=>vm.runInContext('loadAll()',x.ctx),reads=x=>x.calls.filter(c=>c.url.startsWith(GOOGLE)).length;
+ const ago=min=>new Date(Date.now()-min*60000).toISOString(),load=x=>vm.runInContext('loadAll()',x.ctx),minute=x=>vm.runInContext('for(const s of SERVERS)s.lastSync=new Date(Date.now()-61000).toISOString()',x.ctx),fresh=(codes,min=3)=>({...camp(codes),generatedAt:ago(min)}),reads=x=>x.calls.filter(c=>c.url.startsWith(GOOGLE)).length;
  const away=async(campuses,w,sheets)=>{const x=harness(campuses,world(w),sheets);await x.connect();return x};
  const isCopy=(x,yes,why)=>assert.equal(x.el('copy-note').hidden,!yes,why+': '+text(x,'copy-note'));
 
@@ -409,9 +409,10 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   w[NORTH].fail=LOST();await load(x);isCopy(x,false,'one failed load');assert.equal(reads(x),0);assert.ok(text(x,'data-note').endsWith('Showing the last loaded data.'),text(x,'data-note'));assert.equal(x.el('poll-now').title,'');
   w[NORTH].fail=null;await load(x);w[NORTH].fail=LOST();await load(x);isCopy(x,false,'not in a row');assert.equal(reads(x),0);
   w[NORTH].fail={status:500,body:{error:'Disk full'}};await load(x);w[NORTH].fail=LOST();await load(x);isCopy(x,false,'an error answer in between: the server was reached');
-  await load(x);isCopy(x,true,'second in a row');assert.ok(!text(x,'data-note').includes('last loaded'));}
+  await load(x);await load(x);isCopy(x,false,'many failures within a minute: a check is followed every 2.5 seconds');assert.equal(reads(x),0);
+  minute(x);await load(x);isCopy(x,true,'failures for a minute');assert.ok(!text(x,'data-note').includes('last loaded'));}
  // Live data stays when the copy cannot be read.
- {const w={[NORTH]:{codes:['AAA']}},x=await away(HOME,w,{[COPY_N]:403});w[NORTH].fail=LOST();await load(x);await load(x);
+ {const w={[NORTH]:{codes:['AAA']}},x=await away(HOME,w,{[COPY_N]:403});w[NORTH].fail=LOST();await load(x);minute(x);await load(x);
   isCopy(x,false,'no copy');assert.ok(x.el('cam-rows').innerHTML.includes('Lab Lobby'));assert.equal(text(x,'data-note'),NO_ACCESS+' Showing the last loaded data.');}
  // back on campus: live again, all of it from the server.
  {const w={[NORTH]:{codes:['AAA'],fail:LOST()}},x=await away(HOME,w,{[COPY_N]:sheetCopy(camp(['AAA']))});isCopy(x,true,'off campus');
@@ -435,9 +436,11 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
  {const x=await away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:{A1:JSON.stringify({v:1,copiedAt:ago(1),files:{}}),B:[]}});assert.equal(text(x,'data-note'),'The off-campus copy is not ready yet.');isCopy(x,false,'nothing in it');
   const y=await away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:401});assert.equal(text(y,'account-email'),'Not signed in');assert.ok(text(y,'data-note').includes('expired'));}
  // old copy.
- {const at=async min=>away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:sheetCopy(camp(['AAA']),ago(min))});let x=await at(31);
+ {const at=async(min,data=3)=>away(HOME,{[NORTH]:{codes:['AAA'],fail:LOST()}},{[COPY_N]:sheetCopy(fresh(['AAA'],data),ago(min))});let x=await at(31);
   assert.ok(text(x,'copy-note').startsWith('Old copy. Off campus: copy from'),text(x,'copy-note'));assert.ok(x.el('copy-note').classList.contains('error-note'));
-  x=await at(29);assert.ok(text(x,'copy-note').startsWith('Off campus: '));assert.ok(!x.el('copy-note').classList.contains('error-note'));}
+  x=await at(29);assert.ok(text(x,'copy-note').startsWith('Off campus: '));assert.ok(!x.el('copy-note').classList.contains('error-note'));
+  // A new copy of old data: the checks on the server have stopped.
+  x=await at(1,31);assert.match(text(x,'copy-note'),/^Old data: last check \d\d \w+ \d{4}, \d\d:\d\d IST\. Off campus: copy from/);assert.ok(x.el('copy-note').classList.contains('error-note'));}
  // two servers: North live, South from its copy; both are in the totals. Then another campus.
  {const w=pair({},{fail:LOST()}),sheets={[COPY_S]:sheetCopy(camp(['BBB']),ago(31))},x=await away(BOTH,w,sheets);
   assert.ok(tile(x,'CAMERAS UP').includes('<strong>3 / 4<'),tile(x,'CAMERAS UP'));assert.ok(tile(x,'NVRS UP').includes('<strong>2 / 2<'));assert.equal(x.el('campus-note').hidden,true,text(x,'campus-note'));
@@ -448,7 +451,7 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   // another campus: nothing of the copy stays.
   x.choose('AAA');isCopy(x,false,'North');assert.ok(!x.el('cam-rows').innerHTML.includes('Hall'));assert.equal(x.el('poll-now').disabled,false);assert.equal(x.el('poll-now').title,'');
   // Both from copies: the oldest decides.
-  x.choose('');w[NORTH].fail=LOST();sheets[COPY_N]=sheetCopy(camp(['AAA']),ago(2));await load(x);await load(x);
+  x.choose('');w[NORTH].fail=LOST();sheets[COPY_N]=sheetCopy(camp(['AAA']),ago(2));await load(x);minute(x);await load(x);
   assert.ok(text(x,'copy-note').startsWith('North, South: Old copy. Off campus: copy from '+vm.runInContext(`fmt(${JSON.stringify(JSON.parse(sheets[COPY_S].A1).copiedAt)})`,x.ctx)),text(x,'copy-note'));
   assert.equal(text(x,'data-label'),'Campus CCTV API · Off-campus copy');assert.equal(x.el('poll-now').title,ELSEWHERE,'Choosing a campus would not help');}
  // south has neither: named, and never zero.

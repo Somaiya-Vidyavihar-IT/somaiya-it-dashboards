@@ -678,10 +678,10 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
 
  // ---------- off-campus copy: a private Google Sheet, read only when the campus server cannot be reached ----------
  {const WITH=[{...ONE[0],networkCopy:'made-up-copy-id'}],ago=min=>new Date(Date.now()-min*60000).toISOString(),lost=()=>new TypeError('Failed to fetch');
-  const upCopy={checkedAt:'2026-11-05T03:20:00Z',limits:{},ports:[],switches:[]},copySnap={...snapshot,devices:snapshot.devices.map((d,i)=>i?d:{...d,hostname:'copy-core'})},files={latest:copySnap,reachability:reach,uplinks:upCopy};
+  const upCopy={checkedAt:'2026-11-05T03:20:00Z',limits:{},ports:[],switches:[]},copySnap={...snapshot,devices:snapshot.devices.map((d,i)=>i?d:{...d,hostname:'copy-core'})},files={latest:copySnap,reachability:{...reach,checkedAt:ago(3)},uplinks:upCopy};
   // on: the campus server answers; sheet: what Google gives.
   const make=async(o={},campuses=WITH,routes=team)=>{const s={on:false,sheet:packed(files),...o};s.h=harness(campuses,(p,m,a,b)=>s.on?routes(p,m,a,b):lost(),{sheet:id=>typeof s.sheet==='function'?s.sheet(id):s.sheet});
-   s.el=s.h.el;s.run=c=>vm.runInContext(c,s.h.ctx);s.load=()=>s.run('loadAll()');s.sheets=()=>s.h.calls.filter(c=>c.url.includes('sheets.googleapis.com'));s.api=()=>s.h.calls.filter(c=>c.url.includes('/api/v1/'));await s.h.connect();return s};
+   s.el=s.h.el;s.run=c=>vm.runInContext(c,s.h.ctx);s.load=()=>s.run('loadAll()');s.minute=()=>s.run('lastSync=new Date(Date.now()-61000).toISOString()');s.sheets=()=>s.h.calls.filter(c=>c.url.includes('sheets.googleapis.com'));s.api=()=>s.h.calls.filter(c=>c.url.includes('/api/v1/'));await s.h.connect();return s};
   const inCopy=(s,why)=>{assert.equal(s.el('copy-note').hidden,false,why);assert.ok(s.el('data-label').textContent.endsWith('Off-campus copy'),why+': '+s.el('data-label').textContent)};
   const isLive=(s,why)=>{assert.equal(s.el('copy-note').hidden,true,why);assert.ok(!s.el('data-label').textContent.includes('copy'),why)};
   assert.ok(/<p id="copy-note" class="notice" role="status" hidden><\/p>/.test(html)&&html.indexOf('id="copy-note"')>html.indexOf('id="data-note"'),'The note sits under the status line');
@@ -707,7 +707,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    // Google fails later: the copy stays, with the reason.
    s.sheet=lost();await s.load();inCopy(s,'Google lost');assert.ok(el('sw-rows').innerHTML.includes('newer-core'));assert.equal(el('data-note').textContent,'The off-campus copy could not be reached. Check the internet connection. Showing the last loaded data.');
    // No longer shared: the data goes, as with a 403 from the server.
-   s.sheet={status:403};await s.load();assert.ok(!el('sw-rows').innerHTML.includes('newer-core'));assert.equal(el('copy-note').hidden,true);assert.ok(el('data-note').textContent.startsWith('This account cannot open the off-campus copy.'));assert.equal(el('refresh').disabled,false);}
+   el('details').open=true;s.sheet={status:403};await s.load();assert.equal(el('details').open,false,'An open switch window is closed too');assert.ok(!el('sw-rows').innerHTML.includes('newer-core'));assert.equal(el('copy-note').hidden,true);assert.ok(el('data-note').textContent.startsWith('This account cannot open the off-campus copy.'));assert.equal(el('refresh').disabled,false);}
   // A copy without a full run yet says so, and never "Checking".
   {const s=await make({sheet:packed({reachability:reach})});inCopy(s,'no latest');assert.ok(s.el('data-note').textContent.startsWith('No discovery data yet.'));}
 
@@ -721,16 +721,17 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   // short drop: live data stays after one failed load; the second in a row shows the copy.
   {const s=await make({on:true}),el=s.el;s.on=false;await s.load();isLive(s,'one failure');assert.equal(s.sheets().length,0);assert.ok(el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(el('data-note').textContent.endsWith('Showing the last loaded data.'));
    s.on=true;await s.load();s.on=false;await s.load();isLive(s,'one failure again, after a good load');assert.equal(s.sheets().length,0);
-   await s.load();inCopy(s,'two failures in a row');assert.ok(el('sw-rows').innerHTML.includes('copy-core'));assert.equal(s.run('me'),null);assert.equal(s.run('status'),null);
+   await s.load();await s.load();isLive(s,'many failures within a minute: a run is followed every 5 seconds');assert.equal(s.sheets().length,0);
+   s.minute();await s.load();inCopy(s,'failures for a minute');assert.ok(el('sw-rows').innerHTML.includes('copy-core'));assert.equal(s.run('me'),null);assert.equal(s.run('status'),null);
    // A server that answers with an error was reached: not a drop.
    let bad=false;const e=await make({on:true},WITH,(p,m)=>bad?{status:500,body:{error:'made-up error'}}:team(p,m));e.on=false;await e.load();e.on=bad=true;await e.load();e.on=false;await e.load();isLive(e,'an error between two drops');assert.equal(e.sheets().length,0);
    // Live data stays when the copy cannot be read either.
-   const c=await make({on:true,sheet:{status:403}});c.on=false;await c.load();await c.load();isLive(c,'no copy to show');assert.ok(c.el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(c.el('data-note').textContent.startsWith('This account cannot open')&&c.el('data-note').textContent.endsWith('Showing the last loaded data.'));}
+   const c=await make({on:true,sheet:{status:403}});c.on=false;await c.load();c.minute();await c.load();isLive(c,'no copy to show');assert.ok(c.el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(c.el('data-note').textContent.startsWith('This account cannot open')&&c.el('data-note').textContent.endsWith('Showing the last loaded data.'));}
   // The connection drops in the middle of an answer: the same as no answer.
   {const s=await make({on:true},WITH,(p,m)=>p==='/api/v1/snapshot'?{status:200,broken:new TypeError('terminated')}:team(p,m));inCopy(s,'answer cut off');assert.equal(s.run('me'),null);}
 
   // terminal open: never replaced by a copy, also while it is still loading or was opened during the read.
-  {const s=await make({on:true});s.run("term={active:true,close(){this.active=false}}");s.on=false;await s.load();await s.load();await s.load();isLive(s,'terminal open');assert.equal(s.sheets().length,0);
+  {const s=await make({on:true});s.run("term={active:true,close(){this.active=false}}");s.on=false;s.minute();await s.load();await s.load();await s.load();isLive(s,'terminal open');assert.equal(s.sheets().length,0);
    s.run("term=null;termState={phase:'loading',ip:'10.0.1.1',message:'',warning:'',notice:''}");await s.load();isLive(s,'terminal loading');assert.equal(s.sheets().length,0);
    s.run('termState=null');s.sheet=()=>{s.run("term={active:true,close(){this.active=false}}");return packed(files)};await s.load();isLive(s,'terminal opened meanwhile');assert.ok(s.el('sw-rows').innerHTML.includes('>core-01<'));assert.ok(s.el('data-note').textContent.endsWith('Showing the last loaded data.'));
    // An ended session: its text stays readable, but Reconnect has no server to go to.
@@ -740,8 +741,11 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
   {const s=await make(),el=s.el;inCopy(s,'before');s.on=true;s.h.calls.length=0;await s.load();isLive(s,'back');
    for(const p of ['me','status','snapshot','reachability','uplinks'])assert.ok(s.api().some(c=>c.url.endsWith('/api/v1/'+p)),p+' is read again');assert.equal(s.sheets().length,0);
    assert.ok(el('sw-rows').innerHTML.includes('>core-01<')&&!el('sw-rows').innerHTML.includes('copy-core'));assert.equal(el('run-now').disabled,false);assert.equal(el('run-now').title,'');assert.equal(el('cert-help').hidden,true);assert.ok(el('data-label').textContent.endsWith('Connected'));}
-  // The server answers, then fails: nothing of the copy is left looking live.
-  {const s=await make({},WITH,(p,m)=>p==='/api/v1/snapshot'?{status:500,body:{error:'made-up error'}}:team(p,m));s.on=true;await s.load();isLive(s,'half back');assert.ok(!s.el('sw-rows').innerHTML.includes('copy-core'));assert.equal(s.el('data-note').textContent,'made-up error');}
+  // The server answers, then fails: the copy stays, named as a copy, and nothing can be started. Then live.
+  {const s=await make({},WITH,(p,m)=>p==='/api/v1/snapshot'?{status:500,body:{error:'made-up error'}}:team(p,m));s.on=true;await s.load();inCopy(s,'half back');assert.ok(s.el('sw-rows').innerHTML.includes('copy-core'));assert.equal(s.run('me'),null);assert.equal(s.run('status'),null);assert.equal(s.el('run-now').disabled,true);
+   assert.equal(s.el('data-note').textContent,'made-up error Showing the last loaded data.');s.on=false;s.h.calls.length=0;await s.load();inCopy(s,'gone again');assert.equal(s.sheets().length,1,'The copy on screen is not read again');}
+  {let cut=true;const s=await make({},WITH,(p,m)=>cut&&p==='/api/v1/reachability'?lost():team(p,m));s.on=true;await s.load();inCopy(s,'lost half way');assert.ok(s.el('sw-rows').innerHTML.includes('copy-core')&&!s.el('sw-rows').innerHTML.includes('>core-01<'));
+   cut=false;await s.load();isLive(s,'back');assert.ok(!s.el('sw-rows').innerHTML.includes('copy-core'));}
 
   // denied: the server's no is final, at the start and in copy mode.
   {const no=()=>({status:403,body:{error:'Not on the list.'}}),s=await make({on:true},WITH,no);assert.equal(s.sheets().length,0);assert.equal(s.el('data-note').textContent,'Not on the list.');isLive(s,'denied');assert.equal(s.el('run-now').hidden,true);
@@ -754,7 +758,9 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
 
   // old copy: a warning after 30 minutes.
   {const s=await make({sheet:packed(files,ago(31))});inCopy(s,'old');assert.ok(s.el('copy-note').textContent.startsWith('Old copy. Off campus: copy from'));assert.ok(s.el('copy-note').classList.contains('error-note'));
-   s.sheet=packed(files,ago(29));await s.load();assert.ok(s.el('copy-note').textContent.startsWith('Off campus:'));assert.equal(s.el('copy-note').classList.contains('error-note'),false);}
+   s.sheet=packed(files,ago(29));await s.load();assert.ok(s.el('copy-note').textContent.startsWith('Off campus:'));assert.equal(s.el('copy-note').classList.contains('error-note'),false);
+   // A new copy of old data: the up/down check on the server has stopped.
+   s.sheet=packed({...files,reachability:{...reach,checkedAt:ago(31)}},ago(1));await s.load();inCopy(s,'old data');assert.match(s.el('copy-note').textContent,/^Old data: last up\/down check \d\d \w+ \d{4}, \d\d:\d\d IST\. Off campus: copy from/);assert.ok(s.el('copy-note').classList.contains('error-note'));}
 
   // another campus: nothing of the old copy stays, and a late answer of the old sheet changes nothing.
   {const two=[{...TWO[0],networkCopy:'north-copy'},{...TWO[1],networkCopy:'south-copy'}],southFiles=packed({latest:southSnap});
@@ -762,7 +768,7 @@ assert.ok(h.el('find-list').innerHTML.includes('ap-hall-09'));
    assert.equal(s.el('copy-note').hidden,true);assert.ok(!s.el('sw-rows').innerHTML.includes('copy-core'));await until();for(let i=0;i<50&&s.el('copy-note').hidden;i++)await new Promise(ok=>setTimeout(ok,5));
    inCopy(s,'south');assert.ok(s.el('sw-rows').innerHTML.includes('south-core'));assert.ok(s.sheets().every(c=>c.url.includes('/south-copy/')));assert.equal(s.run('reach'),null,'Not the reachability of the first campus');
    const alone=await make({},[two[0],TWO[1]]);inCopy(alone,'north has a copy');alone.on=true;alone.h.choose(1);await until();isLive(alone,'south is live');
-   let go;const wait=new Promise(ok=>go=ok);const late=await make({on:true,sheet:async()=>{await wait;return packed(files)}},two,campusRoutes);late.on=false;await late.load();const old=late.load();await until();late.on=true;late.h.choose(1);await until();go();await old;isLive(late,'late copy');assert.equal(late.run('copy'),null);assert.equal(late.run('snap.devices[0].hostname'),'south-core');assert.ok(late.el('sw-rows').innerHTML.includes('south-core'));}
+   let go;const wait=new Promise(ok=>go=ok);const late=await make({on:true,sheet:async()=>{await wait;return packed(files)}},two,campusRoutes);late.on=false;await late.load();late.minute();const old=late.load();await until();late.on=true;late.h.choose(1);await until();go();await old;isLive(late,'late copy');assert.equal(late.run('copy'),null);assert.equal(late.run('snap.devices[0].hostname'),'south-core');assert.ok(late.el('sw-rows').innerHTML.includes('south-core'));}
 
   // no copy ID: as before.
   {const s=await make({},ONE);isLive(s,'no copy ID');assert.equal(s.sheets().length,0);assert.equal(s.el('data-note').textContent,'The campus network API is unreachable. It is available only on the campus network or VPN.');await s.load();await s.load();assert.equal(s.sheets().length,0);}
