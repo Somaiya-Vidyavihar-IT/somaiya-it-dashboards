@@ -580,6 +580,64 @@ class Round(RoundBase):
         self.assertEqual([c[2] for c in self.calls if c[0] == "find" and c[3] > 1], [1, 2, 3])
         self.assertEqual(self.calls[-1], ("logout", NVR_A))
 
+    def searched(self):
+        got = [c[2] for c in self.calls if c[0] == "find" and c[3] > 1]
+        self.calls.clear()
+        return got
+
+    def slow_nvr(self):
+        """Five channels of 400 s each: three fit in the 15 minutes."""
+        self.five_channels()
+
+        def tick(channel, limit):
+            self.t[0] += 400
+        self.nvrs[NVR_A].on_find = tick
+
+    def test_slow_nvr_goes_on_with_the_channels_that_waited_longest(self):
+        """Seen live (2026-12-23): 17 s per channel on 108 channels; every round started at channel 1 again, so the
+        last channels were not checked for 14 hours."""
+        self.slow_nvr()
+        self.run_round(ist(7, 1, 0))
+        self.assertEqual(self.searched(), [1, 2, 3])
+        n = self.run_round(ist(7, 2, 0))["nvrs"][NVR_A]
+        self.assertEqual(self.searched(), [4, 5, 1])
+        self.assertEqual([(c["channel"], c["stale"]) for c in n["channels"]],     # still listed in the NVR's order
+                         [(1, False), (2, True), (3, True), (4, False), (5, False)])
+        self.assertIn("after 3 of 5 channels", n["error"])
+        self.run_round(ist(7, 3, 0))
+        self.assertEqual(self.searched(), [2, 3, 4])
+
+    def test_first_round_after_the_update_uses_the_last_check_times(self):
+        self.slow_nvr()
+        self.run_round(ist(7, 1, 0))
+        self.searched()
+        old = self.store.read(cctv_recording.RESULT_FILE)
+        for c in old["nvrs"][NVR_A]["channels"]:
+            c.pop("triedAt", None)                      # as written by the older code
+        self.store.write(old, cctv_recording.RESULT_FILE)
+        self.run_round(ist(7, 2, 0))
+        self.assertEqual(self.searched(), [4, 5, 1])
+
+    def test_new_camera_on_a_channel_goes_first(self):
+        self.five_channels()
+        self.run_round(ist(7, 1, 0))
+        self.searched()
+        self.nvrs[NVR_A].channels[3] = (4, "192.0.2.99")
+        self.run_round(ist(7, 2, 0))
+        self.assertEqual(self.searched(), [4, 1, 2, 3, 5])
+
+    def test_failing_channels_do_not_keep_the_others_waiting(self):
+        """A failed search counts as tried: three broken channels must not go first and end every round."""
+        self.five_channels()
+        self.nvrs[NVR_A].on_find = lambda channel, limit: self.t.__setitem__(0, self.t[0] + 1)
+        self.nvrs[NVR_A].files.update({n: NvrTimeout("t") for n in (1, 2, 3)})
+        n = self.run_round(ist(7, 1, 0))["nvrs"][NVR_A]
+        self.assertEqual(self.searched(), [1, 2, 3])
+        self.assertEqual([c["verdict"] for c in n["channels"]], ["not-checked"] * 5)
+        n = self.run_round(ist(7, 2, 0))["nvrs"][NVR_A]
+        self.assertEqual(self.searched(), [4, 5, 1, 2, 3])
+        self.assertEqual([c["verdict"] for c in n["channels"]], ["not-checked"] * 3 + ["ok"] * 2)
+
     def test_error_after_login_keeps_previous_channels_stale(self):
         self.run_round(ist(7, 12, 0))
         self.calls.clear()

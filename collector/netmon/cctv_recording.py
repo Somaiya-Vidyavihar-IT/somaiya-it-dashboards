@@ -159,7 +159,8 @@ def _stale_channel(listed, prev):
     return {"channel": listed["channel"], "ip": listed.get("ip"), "name": listed.get("name") or p.get("name") or "",
             "verdict": p.get("verdict") or "not-checked", "coveragePct": p.get("coveragePct"),
             "longestGapMin": p.get("longestGapMin"), "lastFileEnd": p.get("lastFileEnd"),
-            "retentionDays": p.get("retentionDays"), "checkedAt": p.get("checkedAt"), "stale": True}
+            "retentionDays": p.get("retentionDays"), "checkedAt": p.get("checkedAt"),
+            "triedAt": p.get("triedAt") or p.get("checkedAt"), "stale": True}
 
 
 class _Gate:
@@ -376,17 +377,26 @@ class _Round:
                 run["stop"] = "the 15-minute time budget ran out after %d of %d channels" % (done, len(listed))
             return run["stop"] is None
 
-        for i, c in enumerate(listed):          # 1. the recording searches of every channel
-            old = _stale_channel(c, prev_ch.get(c["channel"]))       # previous result of this camera, if any
-            res = self._search(run, c, lambda: self._judge(client, c, out["tab"])) if may_search(i) else None
-            if res is None:
+        before = {c["channel"]: _stale_channel(c, prev_ch.get(c["channel"])) for c in listed}    # previous results
+        # 1. the recording searches of every channel, the longest untried first: a slow NVR whose channels do not all
+        # fit in the time budget goes on where it stopped. A failed search counts as tried, so it cannot hold up the rest.
+        for i, c in enumerate(sorted(listed, key=lambda c: before[c["channel"]]["triedAt"] or "")):
+            old = before[c["channel"]]
+            if not may_search(i):
                 out["channels"].append(old)
                 continue
+            res = self._search(run, c, lambda: self._judge(client, c, out["tab"]))
+            if res is None:
+                out["channels"].append(dict(old, triedAt=self.stamp()))
+                continue
+            at = self.stamp()
             out["channels"].append({"channel": c["channel"], "ip": c["ip"], "name": c.get("name") or "",
                                     "verdict": res["verdict"], "coveragePct": res["coveragePct"],
                                     "longestGapMin": res["longestGapMin"], "lastFileEnd": res["lastFileEnd"],
                                     "live": self._live(res["lastFileEnd"], c, out),
-                                    "retentionDays": old["retentionDays"], "checkedAt": self.stamp(), "stale": False})
+                                    "retentionDays": old["retentionDays"], "checkedAt": at, "triedAt": at, "stale": False})
+        place = {c["channel"]: i for i, c in enumerate(listed)}
+        out["channels"].sort(key=lambda c: place[c["channel"]])        # listed in the NVR's own order
         if due:                                 # 2. retention, with what is left of the budget
             if run["stop"] is None:
                 self._retention_pass(client, out, listed, started)
