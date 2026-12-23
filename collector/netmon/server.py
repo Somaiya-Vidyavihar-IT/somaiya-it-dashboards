@@ -73,8 +73,9 @@ def google_tokeninfo(token):
 class Verifier:
     CACHE_SECONDS = 300
 
-    def __init__(self, client_id, domains, team, fetch=google_tokeninfo, clock=time.time):
-        self.client_id, self.domains, self.team = client_id, set(domains), set(team)
+    def __init__(self, client_ids, domains, team, fetch=google_tokeninfo, clock=time.time):
+        self.client_ids = {client_ids} if isinstance(client_ids, str) else set(client_ids)
+        self.domains, self.team = set(domains), set(team)
         self.fetch, self.clock = fetch, clock
         self.cache, self.lock = {}, threading.Lock()
 
@@ -102,7 +103,7 @@ class Verifier:
                 return 503, None, "Google sign-in could not be checked from the campus server. Try again shortly."
             if not info:
                 return 401, None, "Google authorization is invalid or expired. Connect with Google again."
-            if self.client_id not in (info.get("aud"), info.get("azp")):
+            if self.client_ids.isdisjoint((info.get("aud"), info.get("azp"))):
                 return 401, None, "This Google authorization was not issued to the Somaiya dashboard hub."
             email = str(info.get("email", "")).lower()
             if not email or str(info.get("email_verified", "")).lower() != "true":

@@ -59,7 +59,13 @@ host = "0.0.0.0"
 port = 8443
 cert_file = 'C:\netmon\tls\cert.pem'      # wildcard certificate chain (PEM)
 key_file = 'C:\netmon\tls\key.pem'        # private key (PEM), readable only by the service account
-google_client_id = "999197974175-pha6jti05qfs6hfr1qird7pklqgqe05s.apps.googleusercontent.com"
+# The hub's OAuth client ID (site/config.js), or a list while the hub moves to another client. During a move, install
+# the list on every campus server before the hub changes, and take the old ID out once the hub has used the new one.
+# A list needs a netmon version that accepts one: update the code first. An older version refuses every sign-in.
+google_client_id = [
+  "999197974175-pha6jti05qfs6hfr1qird7pklqgqe05s.apps.googleusercontent.com",   # KJS Master Tracker (current)
+  "646941247442-sbsrqotniv55htr9v51n5fj4592m9ko6.apps.googleusercontent.com",   # somaiya-dashboards (next)
+]
 allowed_origins = ["https://somaiya-vidyavihar-it.github.io"]
 allowed_domains = ["somaiya.edu"]
 network_team = ["<NETWORK_TEAM_EMAIL>@somaiya.edu"]

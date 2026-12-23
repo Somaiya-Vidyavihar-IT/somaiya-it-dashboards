@@ -143,7 +143,7 @@ The repository and Pages shell are public. Private data is read directly from Go
 
 ### Google Cloud configuration
 
-The existing project is **KJS Master Tracker** (`kjs-master-tracker`). For a replacement client or another origin:
+The hub signs in through **KJS Master Tracker** (`kjs-master-tracker`) and is moving to **somaiya-dashboards** (`somaiya-dashboards`). Order of the move: every campus server first accepts both client IDs (`server.google_client_id` in its `config.toml`), then `site/config.js` changes, then the servers drop the old ID. Changing the hub first breaks Network and CCTV Monitoring. For a replacement client or another origin:
 
 1. Enable **Google Sheets API**.
 2. Configure approved organization branding/contact information and the **Internal** audience for intended Workspace staff.

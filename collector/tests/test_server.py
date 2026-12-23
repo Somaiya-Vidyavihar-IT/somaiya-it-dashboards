@@ -58,6 +58,41 @@ class VerifierRules(unittest.TestCase):
         self.assertEqual(v.check("")[0], 401)
         self.assertEqual(calls, [], "empty token never reaches Google")
 
+    def test_while_the_hub_changes_client_either_listed_id_passes_and_no_other(self):
+        def status(ids, **claims):
+            return Verifier(ids, ["somaiya.edu"], ["net@somaiya.edu"], fetch=lambda t: {**info(), **claims}).check("tok")[0]
+        both = [CLIENT, "new.apps.googleusercontent.com"]
+        for aud in both:
+            self.assertEqual(status(both, aud=aud, azp=aud), 200, aud)
+        other = "other.apps.googleusercontent.com"
+        self.assertEqual(status(both, aud=other, azp=other), 401)
+        self.assertEqual(status([CLIENT], aud=both[1], azp=both[1]), 401, "once removed, the old ID stops working")
+        self.assertEqual(status(both, aud=None, azp=None), 401)
+        self.assertEqual(status(both, aud="apps.googleusercontent.com", azp=""), 401, "part of an ID is not an ID")
+        self.assertEqual(status(CLIENT, aud="apps.googleusercontent.com", azp=""), 401)
+
+
+class ClientIds(unittest.TestCase):
+    BASE = {"collector": {"seeds": ["192.0.2.1"], "management_ranges": ["192.0.2.0/24"], "switch_username": "u"},
+            "subnets": [{"cidr": "192.0.2.0/24", "institute": "Test"}]}
+
+    def ids(self, value):
+        return config.validate({**self.BASE, "server": {"google_client_id": value}})["server"]["google_client_id"]
+
+    def test_one_id_or_a_list_of_ids(self):
+        self.assertEqual(self.ids(CLIENT), [CLIENT])
+        self.assertEqual(self.ids([f" {CLIENT} ", "new.apps.googleusercontent.com"]), [CLIENT, "new.apps.googleusercontent.com"])
+
+    def test_none_set_is_empty_so_the_server_does_not_start(self):
+        self.assertEqual(self.ids(""), [])
+        self.assertEqual(self.ids([]), [])
+
+    def test_anything_that_is_not_a_google_client_id_is_refused(self):
+        for bad in (5, {"a": CLIENT}, [CLIENT, ""], [CLIENT, 5], "fixture", [CLIENT, "https://new.apps.googleusercontent.com"],
+                    f"{CLIENT}, new.apps.googleusercontent.com"):
+            with self.assertRaisesRegex(config.ConfigError, "google_client_id", msg=bad):
+                self.ids(bad)
+
 
 class ApiEndToEnd(unittest.TestCase):
     def setUp(self):
