@@ -232,5 +232,19 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   // An API without the button's route: not offered.
   x=await at({recordingCheck:undefined},{canCheckRecordings:undefined});assert.equal(x.el('rec-now').hidden,true);assert.equal(x.el('rec-bar').hidden,true);}
 
+ // Cameras on an NVR's own ports: status from the NVR, and the same address in two entities is two cameras.
+ {const pc=(tab,status,text,channel)=>({id:'10.1.1.65@'+tab,key:'10.1.1.65@'+tab,behindNvr:true,kind:'camera',matchedBy:'sheet',name:tab+' port camera',ip:'10.1.1.65',institute:tab,tab,row:3,status,statusText:text,downSince:null,downHours:null,escalated:false,sharedWith:[],nvr:null,nvrChannel:channel,recording:{verdict:channel?'ok':'not-checked'}});
+  const n={up:1,warning:0,down:0,unmonitored:0,unknown:1,escalated:0,total:2};
+  const portSnap={schema:1,source:'sheet',generatedAt:'2026-11-10T06:00:00Z',summary:{cameras:n,nvrs:{...n,up:0,unknown:0,total:0},escalated:0,sheetProblems:0},institutes:[],sheetProblems:[],notInSolarWinds:[],rules:{source:'sheet',sheetTabs:['Hall','Lab'],check:'ping',checkTries:5,checkUpPercent:80,checkRepliesNeeded:4,nvrPortRanges:['10.1.1.0/24']},
+   devices:[pc('Hall','up','recording now on NVR 192.0.2.10 channel 4',4),pc('Lab','unknown','not found <b>on</b> any NVR',null)],
+   recording:{enabled:true,stale:false,notOnNvr:[{tab:'Lab',ip:'10.1.1.65',name:'Lab port camera',row:3}],notInSheet:[],recordedTwice:[],problems:[]}};
+  const p=harness(API,{});vm.runInContext('snap='+JSON.stringify(portSnap)+';me={};render()',p.ctx);
+  const [hall,lab]=['Hall port camera','Lab port camera'].map(name=>p.el('cam-rows').innerHTML.split('<tr>').find(r=>r.includes(name)));
+  assert.ok(hall.includes('recording now on NVR 192.0.2.10 channel 4')&&!hall.includes('Not on NVR'),'the other entity\'s missing camera does not mark this one');
+  assert.ok(lab.includes('Unknown')&&lab.includes('Not on NVR')&&lab.includes('not found &lt;b&gt;on&lt;/b&gt; any NVR'),lab);
+  assert.ok(p.el('stats').innerHTML.includes('1 unknown'));
+  assert.ok(p.el('rules').innerHTML.includes('10.1.1.0/24'));
+  p.el('cam-state').value='unknown';vm.runInContext('renderCameras()',p.ctx);assert.equal(p.el('cam-count').textContent,'1 of 2 cameras');}
+
  console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now.');
 })().catch(e=>{console.error(e);process.exitCode=1});

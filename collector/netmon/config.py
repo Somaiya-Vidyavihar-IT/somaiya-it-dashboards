@@ -268,6 +268,9 @@ def validate_cctv(raw):
     # common entrances, lobbies and roads). Such a camera is monitored under both tabs and both get its emails;
     # any other repeated IP stays a sheet problem.
     cc.setdefault("shared_tabs", [])
+    # Addresses that exist only inside an NVR, on its own camera (PoE) ports; Dahua's factory range. Many NVRs use the
+    # same ones and this server cannot ping them: these cameras get their status from their entity's NVR.
+    cc.setdefault("nvr_port_ranges", ["10.1.1.0/24"])
     cc.setdefault("mail_from", "itsurveillance@somaiya.edu")
     cc.setdefault("mail_from_name", "Somaiya CCTV Monitoring")
     cc.setdefault("smtp_host", "smtp.gmail.com")
@@ -336,6 +339,12 @@ def validate_cctv(raw):
         if not isinstance(shared, list) or not all(isinstance(t, str) and t.strip() for t in shared):
             raise ConfigError('cctv.shared_tabs must be a list of tab names, e.g. ["Security"]')
         cc["shared_tabs"] = [t.strip() for t in shared]
+        try:
+            if not isinstance(cc["nvr_port_ranges"], list):
+                raise ValueError("not a list")
+            cc["nvr_port_nets"] = [ipaddress.IPv4Network(str(n).strip()) for n in cc["nvr_port_ranges"]]
+        except ValueError:
+            raise ConfigError('cctv.nvr_port_ranges must be a list of networks, e.g. ["10.1.1.0/24"]') from None
         if cc["enabled"] and not cc["sheet_tabs"] and not cc["email_config_tab"]:
             raise ConfigError("cctv.sheet_tabs is empty and there is no email_config_tab: list the tabs to monitor, "
                               "or add a Monitor column to the Email Config tab")

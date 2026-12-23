@@ -91,6 +91,8 @@ check_workers = 64
 email_config_tab = "Email Config"
 shared_tabs = []                          # e.g. ["<SECURITY_TAB>"]: tabs that list cameras also listed in their own
                                           # entity's tab; such a camera is monitored under both and both get its emails
+nvr_port_ranges = ["10.1.1.0/24"]         # addresses that exist only inside an NVR, on its own camera (PoE) ports: never pinged,
+                                          # status from the entity's NVR at each recording check
 mail_from = "itsurveillance@somaiya.edu"
 mail_from_name = "Somaiya CCTV Monitoring"
 smtp_host = "smtp.gmail.com"              # or "smtp-relay.gmail.com" (Workspace relay) or a campus relay

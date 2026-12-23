@@ -458,6 +458,8 @@ def process(cfg, store, snap, now=None, send=None):
     esc_hours = cc["escalate_hours"]
     again_hours = cc["escalate_again_days"] * 24
     for d in devs:
+        if d["status"] == "unknown":    # its NVR could not say: not down, and not back up either
+            continue
         down = d["status"] == "down"
         prev = st["devices"].get(_key(d))
         if prev is None:
@@ -518,10 +520,10 @@ def process(cfg, store, snap, now=None, send=None):
                     ("table", None, [(d, "DOWN", _since(d, "")) for d in cams], "Down Since")]):
                 # Remembered only once mailed, so an outage never announced (entity Off) gets no "back up" mail.
                 st["mass"][site] = {"since": _iso(now), "ips": [d["ip"] for d in cams]}
-    by_ip = {d["ip"]: d for d in devs}
     for site in [s for s in st["mass"] if s not in by_site]:  # site no longer monitored: no "back up" mail
         del st["mass"][site]
     for site, mass in list(st["mass"].items()):
+        by_ip = {d["ip"]: d for d in by_site[site]}     # per entity: NVR port addresses repeat between entities
         still = [ip for ip in mass["ips"] if by_ip.get(ip, {}).get("status") == "down"]
         if len(still) <= len(mass["ips"]) * 0.2:
             since = _utc(mass["since"])

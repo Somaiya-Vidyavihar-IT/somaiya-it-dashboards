@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from . import creds
 from .cctv_mail import IST
 from .cctv_hik import HikClient, NvrNotHikvision
+from .cctv_sheet import behind_nvr, device_id
 from .cctv_nvr import NvrClient, NvrError, NvrLoginRefused, NvrNotDahua, NvrTimeout, NvrUnreachable
 
 log = logging.getLogger("netmon.cctv.recording")
@@ -195,8 +196,12 @@ class _Round:
         self.state = store.read(*STATE_FILE, default={}) or {}
         self.cam_tab = {}                   # a shared camera's own (first) tab decides its recording hours
         for d in self.devices:
-            if d.get("kind") == "camera":
+            if d.get("kind") == "camera" and not d.get("behindNvr"):
                 self.cam_tab.setdefault(d["ip"], d.get("tab"))
+        self.tab_nvrs = {}                  # tab -> IPs of the NVRs listed in it
+        for d in self.devices:
+            if d.get("kind") == "nvr":
+                self.tab_nvrs.setdefault(d.get("tab"), set()).add(d["ip"])
         username, password = creds.get(cfg, "nvr")
         try:
             hik_user, hik_password = creds.get(cfg, "hikvision")
@@ -380,6 +385,7 @@ class _Round:
             out["channels"].append({"channel": c["channel"], "ip": c["ip"], "name": c.get("name") or "",
                                     "verdict": res["verdict"], "coveragePct": res["coveragePct"],
                                     "longestGapMin": res["longestGapMin"], "lastFileEnd": res["lastFileEnd"],
+                                    "live": self._live(res["lastFileEnd"], c, out),
                                     "retentionDays": old["retentionDays"], "checkedAt": self.stamp(), "stale": False})
         if due:                                 # 2. retention, with what is left of the budget
             if run["stop"] is None:
@@ -452,8 +458,23 @@ class _Round:
             run["stop"] = "%d recording searches in a row %s (last: channel %s)" % (run["timeouts"], what, c["channel"])
         return None
 
+    def _hours(self, c, nvr_tab):
+        return self.hours.get(self.cam_tab.get(c["ip"], nvr_tab))
+
+    def _live(self, last_end, c, out):
+        """Is this channel recording now? None when it need not be (outside the recording hours). "Now" is the NVR's
+        own clock, which may be slow; a camera recording now has a file that ends about now."""
+        windows = hour_windows(self.now, self.cc["recording_window_hours"], self._hours(c, out["tab"]))
+        if not windows or windows[-1][1] < self.now:
+            return None
+        if not last_end:
+            return False
+        nvr_now = min(self.now, self.now + timedelta(minutes=out["clockOffsetMin"] or 0))
+        age = nvr_now - datetime.fromisoformat(last_end.replace("Z", "+00:00"))
+        return age <= timedelta(minutes=self.cc["recording_gap_minutes"])
+
     def _judge(self, client, c, nvr_tab):
-        hours = self.hours.get(self.cam_tab.get(c["ip"], nvr_tab))
+        hours = self._hours(c, nvr_tab)
         windows = hour_windows(self.now, self.cc["recording_window_hours"], hours)
         files = client.find_files(c["channel"], windows[0][0], self.now, FILE_LIMIT) if windows else []
         if len(files) >= FILE_LIMIT:
@@ -470,7 +491,37 @@ class _Round:
         return round(min(age, days), 1), age >= days - 1 / 24.0    # oldest file at the search start: "30+ d"
 
     # ------------------------------------------------------------ join and state
-    def cameras(self, places):
+    def places_of(self, d, places):
+        """[(nvr, channel)] of a sheet camera; for one on an NVR's own port only its entity's NVRs count."""
+        here = places.get(d["ip"]) or []
+        if not d.get("behindNvr"):
+            return here
+        return [p for p in here if p[0]["ip"] in self.tab_nvrs.get(d.get("tab"), ())]
+
+    def port_status(self, d, here, checked):
+        """{"status", "text"} of a camera on an NVR's own port. Down only when its NVR lists it and is not recording it."""
+        nvrs = sorted({n["ip"] for n, _ in here})
+        fresh = [(n, ch) for n, ch in here if not ch.get("stale")]
+        status = "unknown"
+        if len(nvrs) > 1:
+            text = "address used on more than one NVR of this entity (%s)" % ", ".join(nvrs)
+        elif here and not fresh:
+            text = "could not be checked on NVR %s this round" % nvrs[0]
+        elif not here:
+            missed = sorted(ip for ip in self.tab_nvrs.get(d.get("tab"), ()) if checked[ip]["status"] != "ok")
+            text = "NVR %s could not be checked" % ", ".join(missed) if missed else "not found on any NVR of this entity"
+        else:
+            live = [ch.get("live") for _, ch in fresh]
+            where = "NVR %s channel %s" % (nvrs[0], fresh[0][1]["channel"])
+            if any(live):
+                status, text = "up", "recording now on %s" % where
+            elif None in live:
+                text = "outside its recording hours on %s" % where
+            else:
+                status, text = "down", "on %s, but not recording now" % where
+        return {"status": status, "text": text}
+
+    def cameras(self, places, checked):
         cams = {}
         prev_cams = self.prev.get("cameras") or {}
         old = self.state.get("cameras") or {}
@@ -479,11 +530,11 @@ class _Round:
         for d in self.devices:
             if d.get("kind") != "camera":
                 continue
-            ip = d["ip"]
+            ip = device_id(d)
             if ip in cams:                  # a shared camera's second listing: judged once, by its own (first) tab
                 continue
             st = dict(old.get(ip) or {})
-            here = places.get(ip) or []
+            here = self.places_of(d, places)
             fresh = [p for p in here if not p[1].get("stale")]
             stale = bool(here) and not fresh
             if here:
@@ -506,6 +557,8 @@ class _Round:
             if d.get("status") == "down":   # ping-down: reported only as down; the fault count restarts once it is up
                 st.update(since=None, faultDays=0, lastFaultDay=None)
             cam.update(since=st.get("since"), faultDays=int(st.get("faultDays") or 0), stale=stale)
+            if d.get("behindNvr"):
+                cam["port"] = self.port_status(d, here, checked)
             cams[ip] = cam
             if st:
                 states[ip] = st
@@ -573,33 +626,44 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
     for n in checked.values():
         for ch in n["channels"]:
             places.setdefault(ch["ip"], []).append((n, ch))
-    cameras, cam_states = r.cameras(places)
+    cameras, cam_states = r.cameras(places, checked)
 
     by_tab = {}
     for n in nvrs:
         by_tab.setdefault(n["tab"], []).append(n["status"])
     entity_ok = {tab for tab, statuses in by_tab.items() if all(s == "ok" for s in statuses)}
-    sheet_ips = {d["ip"] for d in r.devices}
+    sheet_ips = {d["ip"] for d in r.devices if not d.get("behindNvr")}
+    port_ips = {(d.get("tab"), d["ip"]) for d in r.devices if d.get("behindNvr")}
     nvr_ips = {n["ip"] for n in nvrs}
     known = {ip: cams for ip, cams in (r.state.get("nvrChannels") or {}).items() if ip in nvr_ips}
     known.update(r.listed)                  # last known camera IPs per NVR, however long it has been unchecked
     last_seen = {cam for n in nvrs if n["status"] != "ok" for cam in known.get(n["ip"], [])}
     not_on_nvr = [{"tab": d.get("tab"), "ip": d["ip"], "name": d.get("name"), "row": d.get("row")}
                   for d in r.devices if d.get("kind") == "camera" and d.get("tab") in entity_ok
-                  and d["ip"] not in places and d["ip"] not in last_seen]
+                  and not r.places_of(d, places) and (d.get("behindNvr") or d["ip"] not in last_seen)]
     not_in_sheet = [{"tab": n["tab"], "nvr": n["ip"], "nvrName": n["name"], "channel": ch["channel"],
                      "name": ch["name"], "ip": ch["ip"]}
-                    for n in nvrs if n["tab"] in entity_ok for ch in n["channels"] if ch["ip"] not in sheet_ips]
+                    for n in nvrs if n["tab"] in entity_ok for ch in n["channels"]
+                    if ch["ip"] not in sheet_ips and (n["tab"], ch["ip"]) not in port_ips]
     names = {}
     for d in r.devices:
-        if d.get("kind") == "camera":
+        if d.get("kind") == "camera" and not d.get("behindNvr"):
             names.setdefault(d["ip"], d)
     # A camera listed in its own tab and a shared (security) tab may record on one NVR of each (Amey, 2026-12-18).
     expected = {ip: 1 + len(d.get("sharedWith") or []) for ip, d in names.items()}
+    one_camera = []                         # an address on an NVR's own ports is another camera on every NVR
+    for ip, here in places.items():
+        if behind_nvr(ip, r.cc):
+            by_nvr = {}
+            for n, ch in here:
+                by_nvr.setdefault(n["ip"], []).append((n, ch))
+            one_camera += [(ip, x) for x in by_nvr.values()]
+        else:
+            one_camera.append((ip, here))
     twice = [{"tab": (names.get(ip) or here[0][0]).get("tab"),
               "ip": ip, "name": (names[ip].get("name") if ip in names else here[0][1].get("name")),
               "places": [[n["ip"], ch["channel"]] for n, ch in here]}
-             for ip, here in places.items() if len(here) > 1
+             for ip, here in one_camera if len(here) > 1
              and not (len(here) <= expected.get(ip, 1) and len({n["ip"] for n, _ in here}) == len(here))]
     problems = [{"tab": n["tab"], "nvr": n["ip"], "issue": _issue(n, r.user_of(n["ip"], n.get("brand")))}
                 for n in nvrs if n["status"] in PROBLEM_STATUSES]

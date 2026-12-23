@@ -226,9 +226,21 @@ def _shared_ok(tab, tabs_before, shared):
     return tab not in tabs_before and sum(1 for t in tabs if t not in shared) <= 1
 
 
-def parse(tabs_rows, shared_tabs=()):
-    """(devices, problems, counts) from {tab: rows}. shared_tabs: see cctv.shared_tabs.
-    Every device gets "key" (its IP; IP@tab for a second listing in a shared tab) and "sharedWith" (the other tabs)."""
+def behind_nvr(ip, cc):
+    """True for an address on an NVR's own camera ports (cctv.nvr_port_ranges)."""
+    return any(ipaddress.IPv4Address(ip) in n for n in cc["nvr_port_nets"])
+
+
+def device_id(d):
+    """What makes a device one device: its IP (a shared camera has one IP in two tabs), but the IP and the tab for a
+    camera on an NVR's own port, whose address says nothing without its NVR."""
+    return d["key"] if d.get("behindNvr") else d["ip"]
+
+
+def parse(tabs_rows, shared_tabs=(), on_port=lambda ip: False):
+    """(devices, problems, counts) from {tab: rows}. shared_tabs: see cctv.shared_tabs. on_port(ip): see behind_nvr.
+    Every device gets "key" (its IP; IP@tab for a second listing in a shared tab, or on an NVR's own port),
+    "sharedWith" (the other tabs) and "behindNvr"."""
     devices, problems, seen = [], [], {}
     shared = set(shared_tabs or ())
     skipped = 0
@@ -265,13 +277,15 @@ def parse(tabs_rows, shared_tabs=()):
                 problems.append({"tab": tab, "row": i, "issue": "IP missing or not valid" if raw_ip else "IP is blank",
                                  "text": raw_ip[:60] if raw_ip else loc[:120]})
                 continue
-            if ip in seen and not _shared_ok(tab, [t for t, _ in seen[ip]], shared):
-                first = seen[ip][0]
+            behind = kind == "camera" and on_port(ip)
+            uid = f"{ip}@{tab}" if behind else ip
+            if uid in seen and (behind or not _shared_ok(tab, [t for t, _ in seen[uid]], shared)):
+                first = seen[uid][0]
                 problems.append({"tab": tab, "row": i, "issue": f"duplicate IP (also {first[0]} row {first[1]})", "text": ip})
                 continue
-            key = ip if ip not in seen else f"{ip}@{tab}"
-            seen.setdefault(ip, []).append((tab, i))
-            dev = {"kind": kind, "matchedBy": "sheet", "name": loc or ip, "ip": ip, "key": key, "institute": tab, "tab": tab, "row": i,
+            key = uid if uid not in seen else f"{ip}@{tab}"
+            seen.setdefault(uid, []).append((tab, i))
+            dev = {"kind": kind, "behindNvr": behind, "matchedBy": "sheet", "name": loc or ip, "ip": ip, "key": key, "institute": tab, "tab": tab, "row": i,
                    "location": "", "type": typ, "vendor": "", "nvr": None if kind == "nvr" else nvr}
             for k, c in opt.items():
                 dev[k] = cell(c)
@@ -280,16 +294,16 @@ def parse(tabs_rows, shared_tabs=()):
                 nvr = f"{loc or ip} ({ip})"
             devices.append(dev)
     for d in devices:
-        d["sharedWith"] = [t for t, _ in seen[d["ip"]] if t != d["tab"]]
+        d["sharedWith"] = [t for t, _ in seen[device_id(d)] if t != d["tab"]]
     return devices, problems, skipped
 
 
 def unique(devices):
-    """One entry per IP (the first listing): a shared camera is one device in the campus totals."""
-    out, ips = [], set()
+    """One entry per device (the first listing): a shared camera is one device in the campus totals."""
+    out, ids = [], set()
     for d in devices:
-        if d["ip"] not in ips:
-            ips.add(d["ip"])
+        if device_id(d) not in ids:
+            ids.add(device_id(d))
             out.append(d)
     return out
 
@@ -476,19 +490,25 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
     progress("sheet", 0, 0)
     sheet = load_sheet(cfg, store, now, reader, email_reader, lister, force)
     read_at, read_error, tabs = sheet["readAt"], sheet["error"], sheet["tabs"]
-    devices, problems, skipped = parse(sheet["rows"], cc.get("shared_tabs") or ())
+    devices, problems, skipped = parse(sheet["rows"], cc.get("shared_tabs") or (), lambda ip: behind_nvr(ip, cc))
     email_cfg = parse_email_config(sheet["emailRows"], cc.get("email_config_tab") or "Email Config", sheet["emailError"],
                                    [t for t in tabs if any(d["tab"] == t for d in devices)])
     problems = sheet["tabProblems"] + problems + email_cfg["problems"]
-    ips = list(dict.fromkeys(d["ip"] for d in devices))   # a shared camera is pinged once
+    ips = list(dict.fromkeys(d["ip"] for d in devices if not d["behindNvr"]))   # a shared camera is pinged once
     results = check_all(ips, cc, probe, lambda done, total: progress("ping", done, total))
     progress("finishing", 0, 0)
     reach = store.read(*REACH_FILE, default={}) or {}
     seen, down = set(reach.get("seen", [])), dict(reach.get("down", {}))
     limit = cc["escalate_hours"]
     missing = {"up": False, "rttMs": None, "replies": 0, "tries": cc["check_tries"]}
-    for ip in ips:                      # the down history is per IP, once per round
-        if (results.get(ip) or missing)["up"]:
+    states = {ip: "up" if (results.get(ip) or missing)["up"] else "down" for ip in ips}
+    from .cctv_recording_service import port_statuses
+    ports = port_statuses(devices, store, cc, now, {ip for ip in ips if states[ip] == "down"})
+    states.update({uid: p["status"] for uid, p in ports.items()})
+    for ip, state in states.items():    # the down history is per device, once per round
+        if state == "unknown":          # an NVR that could not say: neither a new outage nor the end of one
+            continue
+        if state == "up":
             down.pop(ip, None)
         elif ip not in down:
             down[ip] = {"since": _iso(now), "source": "observed" if ip in seen else "first-seen", "fails": 1}
@@ -496,13 +516,17 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             down[ip]["fails"] = down[ip].get("fails", 1) + 1
         seen.add(ip)
     for d in devices:
-        res = results.get(d["ip"]) or missing
-        rtt = res["rttMs"] if res["up"] else None
-        d.update(rttMs=rtt, pingReplies=res["replies"], pingTries=res["tries"], status="up" if res["up"] else "down")
-        got = f"{res['replies']}/{res['tries']} {cc['check']} replies"
-        d["statusText"] = f"{got}, average {rtt} ms" if res["up"] else \
-            f"{got} (needs {replies_needed(cc)})" if res["replies"] else f"no {cc['check']} reply ({got})"
-        info = down.get(d["ip"]) if rtt is None else None
+        d["status"] = states[device_id(d)]
+        if d["behindNvr"]:
+            d.update(rttMs=None, pingReplies=None, pingTries=None, statusText=ports[device_id(d)]["text"])
+        else:
+            res = results.get(d["ip"]) or missing
+            rtt = res["rttMs"] if res["up"] else None
+            d.update(rttMs=rtt, pingReplies=res["replies"], pingTries=res["tries"])
+            got = f"{res['replies']}/{res['tries']} {cc['check']} replies"
+            d["statusText"] = f"{got}, average {rtt} ms" if res["up"] else \
+                f"{got} (needs {replies_needed(cc)})" if res["replies"] else f"no {cc['check']} reply ({got})"
+        info = down.get(device_id(d)) if d["status"] == "down" else None
         if info:
             hours = max(0.0, (now - _utc(info["since"])).total_seconds() / 3600)
             d.update(downSince=info["since"], downSinceExact=info["source"] == "observed",
@@ -511,7 +535,7 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
         else:
             d.update(downSince=None, downSinceExact=None, downSinceSource=None, downHours=None, escalated=False,
                      failedChecks=0)
-    current = {d["ip"] for d in devices}
+    current = {device_id(d) for d in devices}
     store.write({"seen": sorted(seen & current), "down": {k: v for k, v in down.items() if k in current}}, *REACH_FILE)
     devices.sort(key=lambda d: (d["kind"] != "nvr", d["institute"].lower(), d["row"]))
     return {"schema": 1, "source": "sheet", "generatedAt": _iso(now), "nodesRead": len(devices),
@@ -523,4 +547,5 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             "rules": {"source": "sheet", "sheetTabs": tabs, "tabsFrom": sheet["tabsFrom"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],
                       "checkTries": cc["check_tries"], "checkUpPercent": cc.get("check_up_percent", 80),
                       "checkRepliesNeeded": replies_needed(cc), "escalateHours": limit, "pollMinutes": cc["poll_minutes"],
-                      "sheetMinutes": cc["sheet_minutes"], "sharedTabs": cc.get("shared_tabs") or [], "ipamRanges": []}}
+                      "sheetMinutes": cc["sheet_minutes"], "sharedTabs": cc.get("shared_tabs") or [],
+                      "nvrPortRanges": cc["nvr_port_ranges"], "ipamRanges": []}}

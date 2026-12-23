@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from . import creds
 from .cctv_mail import IST
 from .cctv_recording import RESULT_FILE, run_round
+from .cctv_sheet import device_id
 
 log = logging.getLogger("netmon.cctv.recording")
 
@@ -27,26 +28,57 @@ def _stale_issue(generated):
     return "The recording check has not finished since %s" % since
 
 
+def _is_stale(generated, cc, now):
+    return generated is None or now - generated > timedelta(minutes=STALE_ROUNDS * cc["recording_minutes"])
+
+
+def port_statuses(devices, store, cc, now, down_ips):
+    """{device id: {"status": up/down/unknown, "text"}} of the cameras on an NVR's own ports, as their NVR told the last
+    recording round. Unknown, never down, when the NVR could not say."""
+    cams = [d for d in devices if d["behindNvr"]]
+    if not cams:
+        return {}
+    rec = store.read(RESULT_FILE, default={}) or {}
+    generated = _utc(rec.get("generatedAt"))
+    out = {}
+    for d in cams:
+        c = (rec.get("cameras") or {}).get(device_id(d)) or {}
+        if not cc.get("recording_check"):
+            text = "the server cannot ping this address, and the recording check is off"
+        elif _is_stale(generated, cc, now):
+            text = "the server cannot ping this address, and the NVR check has no recent result"
+        elif not c.get("port"):
+            text = "not checked on its NVR yet"
+        elif c.get("nvr") in down_ips:
+            text = "its NVR %s is down" % c["nvr"]
+        else:
+            out[device_id(d)] = c["port"]
+            continue
+        out[device_id(d)] = {"status": "unknown", "text": text}
+    return out
+
+
 def merge_recording(snap, rec, cc, now, status=None):
     """Add the recording check to the dashboard snapshot, in place. status = RecordingPoller's last attempt."""
     if not cc.get("recording_check"):
         snap["recording"] = {"enabled": False}
         return
     generated = _utc(rec.get("generatedAt")) if isinstance(rec, dict) else None
-    stale = generated is None or now - generated > timedelta(minutes=STALE_ROUNDS * cc["recording_minutes"])
+    stale = _is_stale(generated, cc, now)
     rec = rec if isinstance(rec, dict) and not stale else {}
     cams, nvrs = rec.get("cameras") or {}, rec.get("nvrs") or {}
     counts = {"notRecording": 0, "gaps": 0, "nvrsShortRetention": 0, "nvrsProblem": 0}
     counted = set()                         # a shared camera (listed in two tabs) is counted once
     for d in snap["devices"]:
         if d.get("kind") == "camera":
-            c = cams.get(d["ip"])
+            uid = device_id(d)
+            c = cams.get(uid)
             d["recording"] = dict(c) if c else {"verdict": "not-checked"}
             if c and c.get("nvr"):
                 d["nvr"] = "%s (%s)" % (c.get("nvrName") or c["nvr"], c["nvr"])
                 d["nvrChannel"] = c.get("channel")
-            if d.get("status") != "down" and d["ip"] not in counted:   # a ping-down camera is reported only as down
-                counted.add(d["ip"])
+            if d.get("status") != "down" and uid not in counted:   # a ping-down camera is reported only as down
+                counted.add(uid)
                 counts["notRecording"] += d["recording"]["verdict"] == "not-recording"
                 counts["gaps"] += d["recording"]["verdict"] == "gaps"
         elif d.get("kind") == "nvr":
