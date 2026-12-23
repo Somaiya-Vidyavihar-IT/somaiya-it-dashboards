@@ -260,9 +260,9 @@ Expected: all pass. Open the hub locally: the new tab works, and the hub and Fee
 
 Waits for Anand sir's answers and the Salesforce login. Every server command is shown to Adnan and approved first.
 
-- [ ] **Step 1:** Apply Anand sir's decisions on every row of the spec's "Policy" table, tests first, then the spec. Do not go live with a row unanswered.
+- [x] **Step 1** (2026-12-23): Apply Anand sir's decisions on every row of the spec's "Policy" table, tests first, then the spec. Do not go live with a row unanswered.
 - [ ] **Step 2:** Sheet and service account: Sheet shared by name with the viewers Anand sir confirms and the service account, outside any wider shared drive.
-- [ ] **Step 3:** Certificate made on the server; Adnan creates the read-only user and connected app in production with the spec's field list, after Anand sir approves.
+- [ ] **Step 3:** Certificate made on the server; Adnan checks what the existing read-only user (Anand sir's choice, 2026-12-23) can read, then creates the connected app for it.
 - [ ] **Step 4:** Install the job, run it once by hand, then compare with the figures in Anand sir's email (later figures may be higher) and three institutes' Salesforce records. List every difference.
 - [ ] **Step 5:** Enable the timer. Set `SHEET_ID`, delete `sample.js` and the sample mode with its tests, move the hub link to the normal tabs and cards, and change the release token everywhere.
 - [ ] **Step 6:** Full check, Adnan's OK, `dev` preview with real data, his OK again, then `main`.

@@ -27,6 +27,7 @@ DEMANDS = [{'Institute__c': '1', 'Status__c': 'SUCCESS', 'Category__c': 'Domesti
 
 def daily(n, status='SUCCESS'):
     return {'Institute__c': '1', 'Status__c': status, 'Transaction_Date__c': '2026-12-16',
+            'Remittance_Account__c': 'B1', 'Remittance_Account__r': {'Name': 'Bank Fixture'},
             'CreatedDate': f'2026-12-17T05:{n % 60:02d}:00.000+0000'}
 
 
@@ -207,7 +208,7 @@ class IoTest(unittest.TestCase):
         for fake in (Fake(), Fake(bad={'FROM Demand_Sync__c': (400, quoted)}), Fake([{**daily(1), 'CreatedDate': 'Inst Fixture A'}])):
             log = self.go(fake)[1]
             self.assertTrue(log.strip())
-            for secret in ('Inst Fixture', 'SELECT', 'token-fixture', 'PRIVATE KEY'):
+            for secret in ('Inst Fixture', 'Bank Fixture', 'SELECT', 'token-fixture', 'PRIVATE KEY'):
                 self.assertNotIn(secret, log)
 
     def test_only_selects(self):
@@ -218,6 +219,7 @@ class IoTest(unittest.TestCase):
         for method, url, _, body in data:
             self.assertEqual((method, body), ('GET', None))
             self.assertTrue(url.startswith(SF + '/services/data/'))
+        self.assertTrue(any('Remittance_Account__c, Remittance_Account__r.Name' in u for _, u, _, _ in data))
         self.assertTrue(all(' q=' not in u and ('?q=SELECT ' in u or '/query/' in u) for _, u, _, _ in data))
 
     def test_bad_settings(self):

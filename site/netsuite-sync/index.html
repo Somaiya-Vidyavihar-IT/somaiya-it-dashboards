@@ -3,7 +3,7 @@
 table{font-variant-numeric:tabular-nums}.sync-table{min-width:760px;table-layout:fixed}.sync-table th:first-child{width:33%}.sync-table th:nth-child(3){width:20%}.sync-table td{vertical-align:middle}
 .section-head{display:flex;justify-content:space-between;align-items:end;gap:12px 24px;flex-wrap:wrap;margin-bottom:14px}.section-head h2{margin:0 0 6px}.section-head p{margin:0}.section-head label{display:grid;gap:6px;min-width:210px}
 button.chip{border:1px solid #d9a3ab;padding:6px 9px;text-align:left;text-decoration:underline;text-underline-offset:2px}button.chip:hover{background:#f1d9de}
-.warn{background:#f7e9ec;color:#7d1522;border:1px solid #d9a3ab}#detail-body table{min-width:0}
+.warn{background:#f7e9ec;color:#7d1522;border:1px solid #d9a3ab}#detail-body table{min-width:0}#detail-body .date{white-space:nowrap}
 @media(max-width:700px){
 .sync-table{min-width:0;display:block}.sync-table tbody{display:block}.sync-table thead{display:block}
 .sync-table thead tr{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin-bottom:6px}.sync-table thead tr::before{content:"Sort by";font-size:12px;color:#686368}
@@ -11,20 +11,20 @@ button.chip{border:1px solid #d9a3ab;padding:6px 9px;text-align:left;text-decora
 .sync-table tbody tr{display:block;border-top:1px solid #e3dfe0;padding:12px 0}.sync-table td{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;align-items:center;border:0;padding:4px 0}
 .sync-table td::before{content:attr(data-label);color:#656568;font-size:12px}.sync-table td:first-child{display:block;font-weight:bold;font-size:15px;padding-bottom:6px}.sync-table td:first-child::before,.sync-table td.empty::before{content:none}
 .sync-table td.empty{display:block;padding:24px 0}.sync-table td .chip{justify-self:start;white-space:normal}button.chip{min-height:44px}
-.section-head label{width:100%}dialog{padding:16px}}
+.section-head label{width:100%}dialog{padding:16px}#detail-body th,#detail-body td{padding:10px 6px}}
 </style>
 <script>
 // NetSuite Sync mapper: pure functions over the status Sheet written by netsuite-sync/ (no DOM, no network).
-// The status rules are Anand sir's (email of 2026-12-16). Change them only on his decision.
+// The status rules are Anand sir's (emails of 2026-12-16 and 2026-12-23). Change them only on his decision.
 const NsSheet=(()=>{
 const SHEET_ID='',STALE_MIN=90;
-const RANGES=Object.freeze(['Info!A:E','Daily!A:I','Demand!A:I','Failures!A:F']);
+const RANGES=Object.freeze(['Info!A:E','Daily!A:I','Demand!A:I','Failures!A:G']);
 const COUNTS={records:'Records',successful:'Successful',ok:'Sent ok',failed:'Sent failed',pending:'Pending'};
 const HEADS={
  Info:{asOf:'Data as of',attempt:'Last attempt',result:'Last result',institutes:'Institutes',outside:'Records outside SVU'},
  Daily:{institute:'Institute',records:'Records',successful:'Successful',syncedUpTo:'Synced up to',lastSent:'Last sent',countsDate:'Counts date',ok:'Sent ok',failed:'Sent failed',pending:'Pending'},
  Demand:{institute:'Institute',records:'Records',successful:'Successful',categories:'Categories',lastSent:'Last sent',countsDate:'Counts date',ok:'Sent ok',failed:'Sent failed',pending:'Pending'},
- Failures:{sync:'Sync',institute:'Institute',date:'Date',category:'Category',lastFailed:'Last failed',attempts:'Failed attempts'}};
+ Failures:{sync:'Sync',institute:'Institute',date:'Date',account:'Bank account',category:'Category',lastFailed:'Last failed',attempts:'Failed attempts'}};
 const NUMBERS=new Set([...Object.keys(COUNTS),'institutes','outside','attempts']);
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const text=v=>String(v??'').trim(),normalize=v=>text(v).toLowerCase().replace(/\s+/g,' ');
@@ -66,9 +66,11 @@ function sentToday(r,today){
  if(r.countsDate!==today)return 'Not read yet today';
  return r.ok||r.failed?`${r.ok} ok${r.failed?` / ${r.failed} failed`:''}`:'-';
 }
-function summary(list,today){
+// The Demand sync saves only its successes in Salesforce. "0 failures" would then be a false claim.
+const failuresRecorded=list=>list.some(r=>r.records>r.successful);
+function summary(list,today,recorded=true){
  const sum=k=>list.reduce((n,r)=>n+r[k],0),read=list.every(r=>r.countsDate===today);
- return `Started: ${list.filter(r=>r.records).length} / ${list.length} | Pending failures: ${sum('pending')} | Sent today: ${read?`${sum('ok')} ok, ${sum('failed')} failed`:'not read yet today'}`;
+ return `Started: ${list.filter(r=>r.records).length} / ${list.length} | Pending failures: ${recorded?sum('pending'):'not recorded'} | Sent today: ${read?`${sum('ok')} ok${recorded?`, ${sum('failed')} failed`:''}`:'not read yet today'}`;
 }
 function fmtDate(v){const p=/^(\d{4})-(\d\d)-(\d\d)$/.exec(v||'');return p?`${p[3]}-${MONTHS[p[2]-1]}-${p[1].slice(2)}`:text(v)||'-';}
 function fmtTime(v){const [d,t]=text(v).split(' ');return t?fmtDate(d)+' '+t:fmtDate(d);}
@@ -79,7 +81,7 @@ function freshness(info,now){
  if(!Number.isFinite(min))return 'It is not known when Salesforce was last read, so these figures may be old.';
  return min>STALE_MIN?`Salesforce was last read ${Math.floor(min/60)} h ${min%60} min ago. These figures may be out of date.`:'';
 }
-return Object.freeze({SHEET_ID,STALE_MIN,RANGES,DAILY_KINDS,DEMAND_KINDS,map,dailyStatus,demandStatus,sentToday,summary,freshness,fmtDate,fmtTime});
+return Object.freeze({SHEET_ID,STALE_MIN,RANGES,DAILY_KINDS,DEMAND_KINDS,map,dailyStatus,demandStatus,failuresRecorded,sentToday,summary,freshness,fmtDate,fmtTime});
 })();
 </script>
 </head><body>
@@ -91,6 +93,7 @@ return Object.freeze({SHEET_ID,STALE_MIN,RANGES,DAILY_KINDS,DEMAND_KINDS,map,dai
 <section class="panel" aria-labelledby="daily-title"><div class="section-head"><div><h2 id="daily-title">Daily Transactions</h2><p id="daily-summary"></p></div><label>Status<select id="daily-filter" aria-label="Show Daily Transactions with status"></select></label></div>
 <div class="table-wrap"><table class="sync-table" id="daily-table" role="table" aria-labelledby="daily-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Institute</th><th role="columnheader">Status</th><th role="columnheader">Synced up to</th><th role="columnheader">Last sent</th><th role="columnheader">Sent today</th></tr></thead><tbody id="daily-rows" role="rowgroup"></tbody></table></div></section>
 <section class="panel" aria-labelledby="demand-title"><div class="section-head"><div><h2 id="demand-title">Demand Sync</h2><p id="demand-summary"></p></div><label>Status<select id="demand-filter" aria-label="Show Demand Sync with status"></select></label></div>
+<p class="notice" id="demand-note" hidden>Failures are not recorded in Salesforce, so a failed Demand sync does not show here.</p>
 <div class="table-wrap"><table class="sync-table" id="demand-table" role="table" aria-labelledby="demand-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Institute</th><th role="columnheader">Status</th><th role="columnheader">Categories</th><th role="columnheader">Last sent</th><th role="columnheader">Sent today</th></tr></thead><tbody id="demand-rows" role="rowgroup"></tbody></table></div></section>
 <p class="muted" id="outside-note" hidden></p>
 <section class="panel" aria-labelledby="conn-title"><h2 id="conn-title">Sheet connection</h2><div class="connection-info"><b>Source</b><span>Salesforce production, copied every 30 minutes to a private Google Sheet. Times are IST.</span><b>Last page refresh</b><span id="last-sync"></span><b>Account</b><span id="settings-email"></span></div><p id="connection-error"></p><button id="settings-connect" class="primary">Connect with Google</button></section>
@@ -114,7 +117,9 @@ function chip(key,r){const s=SYNCS[key].status(r);
  return s.kind==='Failure pending'?`<button type="button" class="chip red" data-sync="${key}" data-institute="${esc(r.institute)}" aria-haspopup="dialog" aria-label="${esc(s.label)}: show failed dates of ${esc(r.institute)}">${esc(s.label)}</button>`:`<span class="chip ${s.tone}">${esc(s.label)}</span>`;}
 function renderTable(key){const s=SYNCS[key],cell=(label,html)=>`<td role="cell" data-label="${label}">${html}</td>`;
  const list=sorted(key,filtered(key));
- $(key+'-summary').textContent=data?NsSheet.summary(data[key],today()):'';
+ const recorded=key!=='demand'||!data||NsSheet.failuresRecorded(data.demand);
+ if(key==='demand')$('demand-note').hidden=recorded;
+ $(key+'-summary').textContent=data?NsSheet.summary(data[key],today(),recorded):'';
  const html=list.map(r=>`<tr role="row">${cell('Institute',esc(r.institute))}${cell('Status',chip(key,r))}${cell(s.middle,esc(s.show(r)))}${cell('Last sent',esc(NsSheet.fmtTime(r.lastSent)))}${cell('Sent today',esc(NsSheet.sentToday(r,today())))}</tr>`).join('')
   ||`<tr role="row"><td role="cell" colspan="5" class="empty">${data?(data[key].length?'No institute has this status.':'The Sheet lists no institutes.'):refreshing?'Loading…':syncError?esc(syncError):'Connect with Google to see the sync status.'}</td></tr>`;
  if(shown[key]===html)return;shown[key]=html;$(key+'-rows').innerHTML=html; // unchanged rows keep the keyboard focus
@@ -123,7 +128,7 @@ function showFailures(key,institute){const s=SYNCS[key],list=(data?.failures||[]
  if(!list.length&&opened){closeDetails();return;}
  opened={key,institute};$('detail-title').textContent=institute;
  const demand=key==='demand';
- $('detail-body').innerHTML=`<p>${s.title}: failed dates with no later success.</p><div class="table-wrap"><table><thead><tr><th>${demand?'Voucher date':'Transaction date'}</th>${demand?'<th>Category</th>':''}<th>Last failed</th><th>Failed attempts</th></tr></thead><tbody>${list.map(f=>`<tr><td>${esc(NsSheet.fmtDate(f.date))}</td>${demand?`<td>${esc(f.category||'-')}</td>`:''}<td>${esc(NsSheet.fmtTime(f.lastFailed))}</td><td>${f.attempts}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">The failed dates are not in the Sheet.</td></tr>'}</tbody></table></div><p class="muted">${demand?'':'The reason for each failure is on its sync record in Salesforce. '}Times are IST.</p>`;
+ $('detail-body').innerHTML=`<p>${s.title}: failed dates with no later success.</p><div class="table-wrap"><table><thead><tr><th>${demand?'Voucher date':'Transaction date'}</th><th>${demand?'Category':'Bank account'}</th><th>Last failed</th><th>Failed attempts</th></tr></thead><tbody>${list.map(f=>`<tr><td>${esc(NsSheet.fmtDate(f.date))}</td><td>${esc((demand?f.category:f.account)||'-')}</td><td>${esc(NsSheet.fmtTime(f.lastFailed)).replace(/^\S+/,'<span class="date">$&</span>')}</td><td>${f.attempts}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">The failed dates are not in the Sheet.</td></tr>'}</tbody></table></div><p class="muted">${demand?'':'The reason for each failure is on its sync record in Salesforce. '}Times are IST.</p>`;
  if(!$('details').open)$('details').showModal();}
 function closeDetails(){opened=null;$('details').close();}
 function render(){const stale=data?NsSheet.freshness(data.info,Date.now()):'';

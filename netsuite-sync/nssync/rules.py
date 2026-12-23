@@ -1,20 +1,21 @@
 """Salesforce records -> rows of the status Sheet. Pure functions: no network, no files.
 
-The rules are Anand sir's (email of 2026-12-16). Change them only on his decision."""
+The rules are Anand sir's (emails of 2026-12-16 and 2026-12-23). Change them only on his decision."""
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))   # no daylight saving, so a fixed offset is exact
 
 # A failure is pending until a later success with the same key.
-DAILY_KEY = ('Institute__c', 'Transaction_Date__c')
+DAILY_KEY = ('Institute__c', 'Transaction_Date__c', 'Remittance_Account__c')
 DEMAND_KEY = ('Institute__c', 'Voucher_Date__c', 'Category__c')
 
 HEADERS = {
     'Info': ['Data as of', 'Last attempt', 'Last result', 'Institutes', 'Records outside SVU'],
     'Daily': ['Institute', 'Records', 'Successful', 'Synced up to', 'Last sent', 'Counts date', 'Sent ok', 'Sent failed', 'Pending'],
     'Demand': ['Institute', 'Records', 'Successful', 'Categories', 'Last sent', 'Counts date', 'Sent ok', 'Sent failed', 'Pending'],
-    'Failures': ['Sync', 'Institute', 'Date', 'Category', 'Last failed', 'Failed attempts'],
+    'Failures': ['Sync', 'Institute', 'Date', 'Bank account', 'Category', 'Last failed', 'Failed attempts'],
 }
 
 
@@ -29,6 +30,12 @@ def _created(record):
 
 def _ok(record):
     return record.get('Status__c') == 'SUCCESS'
+
+
+def _account(record):
+    """The bank account's name. A long number in it is cut to its last four digits: the Sheet needs no full number."""
+    name = (record.get('Remittance_Account__r') or {}).get('Name') or ''
+    return re.sub(r'\d(?:[ -]?\d){5,}', lambda m: '••••' + re.sub(r'\D', '', m[0])[-4:], name)
 
 
 def _pending(records, key_fields):
@@ -69,7 +76,7 @@ def _tab(sync, shown, records, key_fields, date_field, middle, today):
                      today.isoformat(), str(ok_today), str(len(sent) - ok_today), str(len(pending))])
         for failed in sorted(pending, key=lambda g: g[-1].get(date_field) or '', reverse=True):
             last = failed[-1]
-            failures.append([sync, name, last.get(date_field) or '', last.get('Category__c') or '',
+            failures.append([sync, name, last.get(date_field) or '', _account(last), last.get('Category__c') or '',
                              stamp(_created(last)), str(len(failed))])
     return rows, failures
 

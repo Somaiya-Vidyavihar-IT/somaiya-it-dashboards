@@ -18,13 +18,12 @@ window.NS_SAMPLE=(()=>{
    ['Sample Institute of Commerce','6','6','All categories, Domestic, International',time(0,90),T,'2','0','0'],
    ['Sample Institute of Design','0','0','','',T,'0','0','0'],
    ['Sample Institute of Education','0','0','','',T,'0','0','0'],
-   ['Sample Institute of Engineering','4','3','Domestic',time(1),T,'0','0','1'],
+   ['Sample Institute of Engineering','3','3','Domestic',time(1),T,'0','0','0'],
    ['Sample Institute of Languages and Civilisational Studies','0','0','','',T,'0','0','0'],
    ['Sample Institute of Management','2','2','International',time(21),T,'0','0','0'],
    ['Sample Institute of Sports','0','0','','',T,'0','0','0']],
-  failures:[['Sync','Institute','Date','Category','Last failed','Failed attempts'],
-   ['Daily','Sample Institute of Commerce',day(1),'',time(0,55),'3'],
-   ['Daily','Sample Institute of Commerce',day(6),'',time(5),'1'],
-   ['Daily','Sample Institute of Engineering',day(4),'',time(1),'2'],
-   ['Demand','Sample Institute of Engineering',day(1),'International',time(1),'1']]};
+  failures:[['Sync','Institute','Date','Bank account','Category','Last failed','Failed attempts'],
+   ['Daily','Sample Institute of Commerce',day(1),'Sample Bank ••••1234','',time(0,55),'3'],
+   ['Daily','Sample Institute of Commerce',day(1),'Sample Bank ••••5678','',time(0,55),'1'],
+   ['Daily','Sample Institute of Engineering',day(4),'Sample Bank ••••9012','',time(1),'2']]};
 })();

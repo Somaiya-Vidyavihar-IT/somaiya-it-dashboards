@@ -8,7 +8,8 @@ from . import JobError
 from .google_jwt import sign
 
 INSTITUTES = "SELECT Id, Name FROM Account WHERE Parent.Name = 'Somaiya Vidyavihar University' ORDER BY Name"
-DAILY = 'SELECT Institute__c, Status__c, Transaction_Date__c, CreatedDate FROM Daily_Transaction_Sync__c'
+DAILY = ('SELECT Institute__c, Status__c, Transaction_Date__c, Remittance_Account__c, Remittance_Account__r.Name, CreatedDate '
+         'FROM Daily_Transaction_Sync__c')
 DEMAND = 'SELECT Institute__c, Status__c, Category__c, Voucher_Date__c, CreatedDate FROM Demand_Sync__c'
 DATA = '/services/data/'
 VERSION = 'v62.0'

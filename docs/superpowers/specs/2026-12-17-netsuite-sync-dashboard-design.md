@@ -1,6 +1,6 @@
 # NetSuite Sync dashboard: design
 
-Date: 2026-12-17 · Status: approved 2026-12-17
+Date: 2026-12-17 · Status: approved 2026-12-17, policy decided by Anand sir 2026-12-23
 
 ## Intent
 
@@ -8,7 +8,7 @@ SVU fee data goes from Salesforce to Oracle NetSuite in two syncs: Daily Transac
 (email, 2026-12-16) for a read-only page, "SVU → NetSuite Sync Status", that shows for each SVU institute whether its
 data is getting there, and which failures still need attention.
 
-Size: medium. One new hub page, one small scheduled job, and one new read-only Salesforce login.
+Size: medium. One new hub page, one small scheduled job, and a certificate login for an existing read-only Salesforce user.
 
 ## Goals
 
@@ -73,7 +73,7 @@ From **Salesforce production** (Adnan, 2026-12-17: Anand sir meant production on
 | Object | Fields |
 |---|---|
 | `Account` (parent is Somaiya Vidyavihar University) | Id, Name |
-| `Daily_Transaction_Sync__c` | Institute, Status, Transaction Date, CreatedDate |
+| `Daily_Transaction_Sync__c` | Institute, Status, Transaction Date, Remittance Account (Id and Name), CreatedDate |
 | `Demand_Sync__c` | Institute, Status, Category, Voucher Date, CreatedDate |
 
 ### The Sheet
@@ -83,7 +83,7 @@ From **Salesforce production** (Adnan, 2026-12-17: Anand sir meant production on
 | Info | the latest run | Data as of, Last attempt, Last result, Institutes, Records outside SVU |
 | Daily | institute | Institute, Records, Successful, Synced up to, Last sent, Counts date, Sent ok, Sent failed, Pending |
 | Demand | institute | Institute, Records, Successful, Categories, Last sent, Counts date, Sent ok, Sent failed, Pending |
-| Failures | pending failure | Sync, Institute, Date, Category, Last failed, Failed attempts |
+| Failures | pending failure | Sync, Institute, Date, Bank account, Category, Last failed, Failed attempts |
 
 The Sheet is shared by name with the viewers Anand sir confirms and the job's service account. It must not sit in a shared drive or
 folder that a wider group can read.
@@ -111,7 +111,7 @@ Institute | Status | Categories | Last sent | Sent today
 - Columns, order, status names, colours, status order and date formats follow the email. Columns sort; each table has a
   status filter; on a phone the tables stay readable.
 - The page works out the day-based statuses (Up to date, Lagging, Behind) itself, using today's date in IST.
-- Clicking "Failure pending" opens the failed dates, with the category for Demand, the time of the last failure and
+- Clicking "Failure pending" opens the failed dates, with the bank account for Daily or the category for Demand, the time of the last failure and
   the number of failed attempts.
 - Refresh reloads the Sheet. It does not make Salesforce run again, and the page says so.
 - If "Data as of" is over 90 minutes old, or the last attempt failed, a warning appears above the tables. If the counts
@@ -123,37 +123,41 @@ Institute | Status | Categories | Last sent | Sent today
 From the email: every SVU institute is listed in both tables; "Faculty of …" and "FLL" only if they have sync records;
 only `SUCCESS` is success; any other status is a failure; times are converted from UTC to IST.
 
-The failure rules are built exactly as the email gives them:
+The failure rules, as in the email plus the bank account he agreed to on 2026-12-23:
 
-- Daily failure key: institute + transaction date.
+- Daily failure key: institute + transaction date + bank account.
 - Demand failure key: institute + voucher date + category.
 
 ## Policy: Anand sir decides
 
-All policy decisions (rules, what is shown, who can see it) are Anand sir's (Adnan, 2026-12-17). These are proposals
-only. The first three are not built before his yes.
+All policy decisions (rules, what is shown, who can see it) are Anand sir's (Adnan, 2026-12-17). He approved the
+proposals by email on 2026-12-23 ("Please proceed with this approach"), with one change: use an existing read-only user.
 
-| Proposal | Why |
+| Decided | Why |
 |---|---|
-| Add the bank account to the Daily failure key, and show it beside the failed date | The sync posts one entry per bank account per date, so a success for one account hides another's failure |
-| Say "Failures are not recorded in Salesforce" for Demand, unless the sync code is changed to save them | The UAT code saves a Demand record only on success, and production holds no failed Demand record, so "Pending failures: 0" would mislead |
-| If Demand failures are saved later: failure key without the voucher date | The voucher date is the day of sending, so a retry that succeeds the next day never clears the failure |
-| Viewers: the five people on the email | Suggested by Adnan |
-| Clicking "Failure pending" lists the failed dates | Asked for by Adnan; not in the email |
+| The page is on the hub, with figures updated every 30 minutes | Proposed by Adnan |
+| Viewers: the five people on his email of 2026-12-16 | Proposed by Adnan |
+| The bank account is part of the Daily failure key and is shown beside the failed date | The sync posts one entry per bank account per date, so a success for one account hides another's failure |
+| Demand shows "Failures are not recorded in Salesforce" for now | The UAT code saves a Demand record only on success, and production holds no failed one, so "Pending failures: 0" would mislead |
+| Clicking "Failure pending" lists the failed dates | Asked for by Adnan |
+| The job uses an existing read-only production user, not a new one | Anand sir's choice |
 
-Checked in production on 2026-12-17 (Adnan, counts only): every failed Daily record has a bank account, so the first
-proposal can work; no failed Daily record has a NetSuite number, so marking "already in NetSuite" was dropped.
+Technical choices that follow:
 
-The failed-dates list is built for the preview and removed if Anand sir says no. Nobody is given access before he confirms
-the viewers.
+- The bank account is matched by its Id. Its name is shown, with any number of six or more digits cut to the last four.
+- A later success without a bank account does not clear a failure that has one. A failure is never hidden by a guess.
+- The Demand note shows while no failed Demand record exists. If Ken42 changes the sync to save failures, they are counted
+  as soon as one appears. Before that, ask Anand sir whether to drop the voucher date from the Demand key: it is the day
+  of sending, so a retry that succeeds the next day would never clear the failure.
+
+Checked in production on 2026-12-17 (Adnan, counts only): every failed Daily record has a bank account; no failed Daily
+record has a NetSuite number, so marking "already in NetSuite" was dropped.
 
 ## Open points
 
-1. **Policy answers.** The table above, before go-live.
-2. **Salesforce login.** A new read-only production user for this job, limited to the fields above and able to see every
-   record of the two sync objects, plus a connected app for the certificate. Adnan is a production admin and creates both
-   after Anand sir approves. His own login is never used by the job. `Account` may also hold people, so limit which
-   accounts this user can see; if that is not possible, only the job's fixed query limits it.
+1. **Access of the existing user.** Check what it can read before the certificate is tied to it: whoever holds the
+   certificate can read all of that. If it is more than the objects above, tell Anand sir and let him decide.
+2. **Connected app** for the certificate, created by Adnan, a production admin. Adnan's own login is never used by the job.
 3. **Field names in production.** Status, bank account and NetSuite number are confirmed. The rest are checked with the
    first read.
 

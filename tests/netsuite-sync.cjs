@@ -34,6 +34,10 @@ assert.equal(N.fmtDate('2026-12-16'),'16-Dec-26');assert.equal(N.fmtTime('2026-1
 assert.equal(N.fmtDate(''),'-');assert.equal(N.fmtTime(''),'-');
 assert.equal(N.summary([d({ok:9,failed:1,pending:2}),d({records:0,successful:0})],T),'Started: 1 / 2 | Pending failures: 2 | Sent today: 9 ok, 1 failed');
 assert.ok(N.summary([d({countsDate:'2026-12-16',ok:9})],T).endsWith('Sent today: not read yet today'));
+// Demand failures are not saved in Salesforce: never shown as "0". Once a failed record exists, they are counted.
+assert.equal(N.failuresRecorded([m({}),m({records:0,successful:0})]),false);assert.equal(N.failuresRecorded([m({}),m({records:3,successful:2})]),true);
+assert.equal(N.summary([m({ok:2}),m({records:0,successful:0})],T,false),'Started: 1 / 2 | Pending failures: not recorded | Sent today: 2 ok');
+assert.equal(N.summary([m({countsDate:'2026-12-16'})],T,false),'Started: 1 / 1 | Pending failures: not recorded | Sent today: not read yet today');
 // Freshness.
 const at=t=>Date.parse('2026-12-17T'+t+':00+05:30'),info=o=>({asOf:'2026-12-17 14:00',attempt:'2026-12-17 14:00',result:'ok',institutes:1,outside:0,...o});
 assert.equal(N.freshness(info({}),at('15:30')),'','90 minutes is still fine');
@@ -46,19 +50,19 @@ assert.ok(N.freshness(info({asOf:''}),at('14:01')).length>0,'An unknown read tim
 const HEAD={info:['Data as of','Last attempt','Last result','Institutes','Records outside SVU'],
  daily:['Institute','Records','Successful','Synced up to','Last sent','Counts date','Sent ok','Sent failed','Pending'],
  demand:['Institute','Records','Successful','Categories','Last sent','Counts date','Sent ok','Sent failed','Pending'],
- failures:['Sync','Institute','Date','Category','Last failed','Failed attempts']};
+ failures:['Sync','Institute','Date','Bank account','Category','Last failed','Failed attempts']};
 const XSS='<img src=x onerror=alert(1)>';
 const nowIst=new Date(Date.now()+19800000).toISOString(),DAY=nowIst.slice(0,10),MIN=DAY+' '+nowIst.slice(11,16);
 const sheet=()=>({info:[HEAD.info,[MIN,MIN,'ok','3','2']],
  daily:[HEAD.daily,['Inst A','10','9',DAY,MIN,DAY,'4','1','2'],['Inst B','3','3','2026-01-05','2026-01-06 10:00',DAY,'0','0','0'],[XSS,'1','0','',MIN,DAY,'0','1','1']],
  demand:[HEAD.demand,['Inst A','2','2','Domestic, International',MIN,DAY,'1','0','0'],['Inst B','0','0','','',DAY,'0','0','0'],[XSS,'1','0','',MIN,DAY,'0','1','1']],
- failures:[HEAD.failures,['Daily','Inst A','2026-12-16','',MIN,'3'],['Daily','Inst A','','',MIN,'1'],['Daily',XSS,'2026-12-11','',MIN,'1'],['Demand',XSS,'2026-12-12',XSS,MIN,'1']]});
+ failures:[HEAD.failures,['Daily','Inst A','2026-12-16','Bank One','',MIN,'3'],['Daily','Inst A','','','',MIN,'1'],['Daily',XSS,'2026-12-11',XSS,'',MIN,'1'],['Demand',XSS,'2026-12-12','',XSS,MIN,'1']]});
 const mapped=N.map(sheet());
 same([mapped.daily.length,mapped.demand.length,mapped.failures.length,mapped.info.outside],[3,3,4,2]);
 same(mapped.daily[0],{institute:'Inst A',records:10,successful:9,syncedUpTo:DAY,lastSent:MIN,countsDate:DAY,ok:4,failed:1,pending:2});
 const flipped=sheet();for(const t of Object.keys(flipped))flipped[t]=flipped[t].map((r,i)=>[...r].reverse().map(c=>i?c:' '+c.toUpperCase()+' '));
 same(N.map(flipped),mapped,'Columns are matched by name');
-for(const [tab,col,label] of [['daily','Pending','Daily'],['demand','Categories','Demand'],['failures','Sync','Failures'],['info','Last result','Info']]){
+for(const [tab,col,label] of [['daily','Pending','Daily'],['demand','Categories','Demand'],['failures','Sync','Failures'],['failures','Bank account','Failures'],['info','Last result','Info']]){
  const s=sheet(),i=s[tab][0].indexOf(col);s[tab]=s[tab].map(r=>r.filter((_,j)=>j!==i));assert.throws(()=>N.map(s),new RegExp(label+' tab is missing: '+col));}
 assert.throws(()=>N.map({...sheet(),info:[HEAD.info]}),/Info tab is empty/);
 assert.throws(()=>N.map({...sheet(),daily:undefined}),/Daily tab is missing/);
@@ -99,6 +103,7 @@ const sheets=p=>p.st.requests.filter(u=>u.includes('sheets.googleapis.com'));
  const s=page();
  assert.equal(s.E('sample-note').hidden,false);assert.ok(s.E('daily-rows').innerHTML.includes('Sample Institute of Arts'));
  for(const kind of ['Up to date','Lagging','Behind','Failure pending (2)','Not started'])assert.ok(s.E('daily-rows').innerHTML.includes(kind),'Sample shows '+kind);
+ assert.equal(s.E('demand-note').hidden,false,'The sample shows the present position');assert.ok(!s.E('demand-rows').innerHTML.includes('Failure pending'));
  assert.equal(s.E('stale-note').hidden,true);assert.equal(s.E('google-connect').hidden,true);
  await s.st.subscriber({accessToken:'t',expiresAt:Date.now()+3600000,email:'viewer@fixture.example'});await s.run('refreshSheet()');
  s.run('disconnectGoogle()');assert.ok(!s.E('data-note').textContent.includes('Disconnected'),'No false warning over sample data');
@@ -106,16 +111,18 @@ const sheets=p=>p.st.requests.filter(u=>u.includes('sheets.googleapis.com'));
 
  // Live: one request for the four tabs; the sample is never used.
  const p=page('fixture-sheet-id');
- assert.equal(p.E('sample-note').hidden,true);assert.ok(p.E('daily-rows').innerHTML.includes('Connect with Google'));
+ assert.equal(p.E('sample-note').hidden,true);assert.equal(p.E('demand-note').hidden,true,'Nothing is claimed before the Sheet is read');assert.ok(p.E('daily-rows').innerHTML.includes('Connect with Google'));
  await connect(p);
  assert.equal(p.st.sampleRead,0);assert.equal(sheets(p).length,1);
- assert.ok(sheets(p)[0].endsWith('/spreadsheets/fixture-sheet-id/values:batchGet?ranges=Info!A:E&ranges=Daily!A:I&ranges=Demand!A:I&ranges=Failures!A:F'));
+ assert.ok(sheets(p)[0].endsWith('/spreadsheets/fixture-sheet-id/values:batchGet?ranges=Info!A:E&ranges=Daily!A:I&ranges=Demand!A:I&ranges=Failures!A:G'));
  const rows=k=>p.E(k+'-rows').innerHTML;
  assert.ok(rows('daily').includes('4 ok / 1 failed'));assert.ok(rows('daily').includes('Failure pending (2)'));assert.ok(rows('demand').includes('Domestic, International'));
  assert.equal(p.E('daily-summary').textContent,'Started: 3 / 3 | Pending failures: 3 | Sent today: 4 ok, 2 failed');
  assert.ok(p.E('outside-note').textContent.startsWith('2 sync records are not counted above'));
  assert.ok(p.E('data-label').textContent.startsWith('Data as of '));
+ assert.equal(p.E('demand-note').hidden,true,'A failed Demand record exists, so failures are counted');
  // Cells are text.
+ p.run('showFailures("daily",data.daily[2].institute)');assert.ok(p.E('detail-body').innerHTML.includes('&lt;img')&&!p.E('detail-body').innerHTML.includes('<img'),'The bank account is escaped');
  p.run('showFailures("demand",data.demand[2].institute)');
  for(const id of ['daily-rows','demand-rows','detail-body']){assert.ok(p.E(id).innerHTML.includes('&lt;img'),id+' escapes cells');assert.ok(!p.E(id).innerHTML.includes('<img'),id+' has no raw HTML');}
  p.run('closeDetails()');
@@ -128,8 +135,14 @@ const sheets=p=>p.st.requests.filter(u=>u.includes('sheets.googleapis.com'));
  // Failed dates: this institute and this sync only; an unknown date is "-".
  p.run("showFailures('daily','Inst A')");assert.ok(p.E('details').open);assert.equal(p.E('detail-title').textContent,'Inst A');
  const body=p.E('detail-body').innerHTML;assert.ok(body.includes('16-Dec-26')&&body.includes('<td>-</td>')&&!body.includes('11-Dec-26')&&!body.includes('12-Dec-26'));assert.ok(!body.includes('Category'));
+ assert.ok(body.includes('<th>Bank account</th>')&&body.includes('<td>Bank One</td>'));
+ p.run("showFailures('demand',data.demand[2].institute)");assert.ok(!p.E('detail-body').innerHTML.includes('Bank account'));p.run("showFailures('daily','Inst A')");
  // Fixed meanwhile: the open list closes by itself.
  p.st.sheet.failures=[HEAD.failures];p.st.sheet.daily[1][8]='0';await p.run('refreshSheet()');assert.equal(p.E('details').open,false);
+ // No failed Demand record: the page says that failures are not recorded, and never "0".
+ {const old=p.st.sheet.demand;p.st.sheet.demand=old.slice(0,3);await p.run('refreshSheet()');
+  assert.equal(p.E('demand-note').hidden,false);assert.ok(p.E('demand-summary').textContent.includes('Pending failures: not recorded'));assert.ok(!p.E('daily-summary').textContent.includes('not recorded'));
+  p.st.sheet.demand=old;await p.run('refreshSheet()');assert.equal(p.E('demand-note').hidden,true);}
  // Temporary errors keep the figures and say so.
  const kept=()=>{assert.ok(rows('daily').includes('Inst A'));assert.ok(p.E('data-note').textContent.includes('may be out of date'),p.E('data-note').textContent);};
  p.st.failed=500;await p.run('refreshSheet()');kept();p.st.failed=0;p.st.network=true;await p.run('refreshSheet()');kept();assert.ok(p.E('data-note').textContent.includes('Check your network'));
