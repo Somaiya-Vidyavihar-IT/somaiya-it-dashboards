@@ -741,6 +741,39 @@ class Join(RoundBase):
         r = self.run_round()
         self.assertEqual([x["ip"] for x in r["recordedTwice"]], ["192.0.2.21"])
 
+    def two_tabs(self):
+        """One NVR listed in Hall and in Lab (live: 172.19.0.36, SIMSR Inst and SVV- Security Campus)."""
+        self.nvrs = {NVR_A: Nvr([(1, "192.0.2.21")])}
+        self.devices = [nvr(NVR_A, "Hall", 2), cam("192.0.2.21", "Hall", 3), dict(nvr(NVR_A, "Lab", 2), name="Lab NVR")]
+
+    def test_nvr_in_two_tabs_is_checked_once(self):
+        self.two_tabs()
+        seen = []
+        r = self.run_round(progress=lambda done, total: seen.append((done, total)))
+        self.assertEqual((len(self.logins()), seen), (1, [(0, 1), (1, 1)]))
+        self.assertEqual((r["recordedTwice"], r["cameras"]["192.0.2.21"]["places"]), ([], [[NVR_A, 1]]))
+
+    def test_nvr_in_two_tabs_keeps_its_retention(self):
+        self.two_tabs()
+        t1 = ist(7, 7, 10)
+        self.nvrs[NVR_A].oldest = {1: [fa(t1 - timedelta(days=13), t1 - timedelta(days=12))]}
+        self.assertEqual(self.run_round(t1)["nvrs"][NVR_A]["retentionDays"], 13.0)
+        self.assertEqual(self.run_round(ist(7, 8, 10))["nvrs"][NVR_A]["retentionDays"], 13.0)
+
+    def test_nvr_in_two_tabs_reports_its_problem_in_both(self):
+        self.two_tabs()
+        self.nvrs[NVR_A].login = NvrUnreachable("global.login: timed out")
+        r = self.run_round()
+        self.assertEqual([(p["tab"], p["issue"].split(":")[0]) for p in r["problems"]],
+                         [("Hall", "NVR %s" % NVR_A), ("Lab", "Lab NVR")])
+        self.assertEqual(len(self.logins()), 1)
+
+    def test_nvr_in_two_tabs_finds_missing_cameras_of_both(self):
+        self.two_tabs()
+        self.devices += [cam("192.0.2.22", "Hall", 4), cam("192.0.2.31", "Lab", 3)]
+        self.assertEqual([(x["tab"], x["ip"]) for x in self.run_round()["notOnNvr"]],
+                         [("Hall", "192.0.2.22"), ("Lab", "192.0.2.31")])
+
     def test_mismatch_only_when_all_entity_nvrs_ok(self):
         self.nvrs[NVR_A2] = Nvr(login=NvrUnreachable("global.login: timed out"))
         self.devices.append(nvr(NVR_A2, "Hall", 5))

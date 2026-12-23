@@ -556,16 +556,21 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
     password it refused; it is updated in place and never written to disk. progress(done, total) counts NVRs."""
     r = _Round(cfg, store, now, client_factory, {} if paused is None else paused, monotonic, hik_factory)
     nvr_devs = [d for d in r.devices if d.get("kind") == "nvr"]
+    first = {}                                  # an NVR listed in two tabs is checked once, as listed first
+    for d in nvr_devs:
+        first.setdefault(d["ip"], d)
     progress = progress or (lambda done, total: None)
     with ThreadPoolExecutor(max_workers=r.cc["recording_workers"]) as pool:
-        jobs = [pool.submit(r.check_nvr, d) for d in nvr_devs]
+        jobs = {ip: pool.submit(r.check_nvr, d) for ip, d in first.items()}
         progress(0, len(jobs))
-        for done, _ in enumerate(as_completed(jobs), 1):
+        for done, _ in enumerate(as_completed(jobs.values()), 1):
             progress(done, len(jobs))
-        nvrs = [j.result() for j in jobs]       # sheet order, as before
+        checked = {ip: j.result() for ip, j in jobs.items()}
+    # one entry per listing, in sheet order: each tab reports its NVR
+    nvrs = [dict(checked[d["ip"]], tab=d.get("tab"), name=d.get("name") or d["ip"]) for d in nvr_devs]
 
     places = {}
-    for n in nvrs:
+    for n in checked.values():
         for ch in n["channels"]:
             places.setdefault(ch["ip"], []).append((n, ch))
     cameras, cam_states = r.cameras(places)
@@ -601,7 +606,7 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
 
     seconds = round(r.mono() - r.t0, 1)
     result = {"schema": 1, "generatedAt": _iso(now), "seconds": seconds,
-              "stopped": STOP_TWO_REFUSALS if r.stopped else None, "nvrs": {n["ip"]: n for n in nvrs},
+              "stopped": STOP_TWO_REFUSALS if r.stopped else None, "nvrs": checked,
               "cameras": cameras, "notOnNvr": not_on_nvr, "notInSheet": not_in_sheet, "recordedTwice": twice,
               "problems": problems}
     state = dict(r.state, cameras=cam_states, nvrChannels=known,
@@ -611,9 +616,9 @@ def run_round(cfg, store, now, client_factory=None, paused=None, monotonic=time.
         state["retentionLast"] = r.today
     store.write(result, RESULT_FILE)
     store.write(state, *STATE_FILE)
-    count = lambda s: sum(1 for n in nvrs if n["status"] == s)
+    count = lambda s: sum(1 for n in checked.values() if n["status"] == s)
     store.audit("cctv-recording nvrs=%d ok=%d refused=%d seconds=%s"
-                % (len(nvrs), count("ok"), count("login-refused"), seconds))
+                % (len(checked), count("ok"), count("login-refused"), seconds))
     for p in problems:
         log.warning("cctv recording: %s", p["issue"])
     return result

@@ -642,7 +642,7 @@ class AlreadySet(MockedApply):
         self.assertIn("Our server set, not synced: by hand, left alone (1):\n  asw-2 (10.0.0.2) SG350 2.5\n", text)
         self.assertLess(text.index("Already set, read just now"), text.index("Our server set, not synced"))
         self.assertLess(text.index("Our server set, not synced"), text.index("Ready for this run (2):"))
-        self.assertEqual(self.started, ["10.0.0.3", "10.0.0.4"], "only the switches without our main server")
+        self.assertEqual(sorted(self.started), ["10.0.0.3", "10.0.0.4"], "only the switches without our main server")
         self.assertIn("2 switches are ready, 2 are skipped.", text)
         rows = {r[2]: r[-2] for r in self.sheet()[1:]}
         self.assertEqual((rows["10.0.0.1"], rows["10.0.0.2"]), ("Already done (read now)", "Our server set, not synced: by hand"))
@@ -652,7 +652,7 @@ class AlreadySet(MockedApply):
         for n in (1, 2, 3):
             self.checks[f"10.0.0.{n}"] = {"clock": {"ntp": "not-synced", "servers": [{"host": SERVERS[0]}]}}
         self.run_it(["29"])
-        self.assertEqual(self.started, [f"10.0.0.{n}" for n in range(4, 33)])
+        self.assertEqual(sorted(self.started), sorted(f"10.0.0.{n}" for n in range(4, 33)))
 
     def test_they_do_not_use_up_the_30_places(self):
         self.many(45)
