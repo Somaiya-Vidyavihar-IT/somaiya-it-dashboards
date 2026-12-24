@@ -33,9 +33,12 @@ def _ok(record):
 
 
 def _account(record):
-    """The bank account's name. A long number in it is cut to its last four digits: the Sheet needs no full number."""
-    name = (record.get('Remittance_Account__r') or {}).get('Name') or ''
-    return re.sub(r'\d(?:[ -]?\d){5,}', lambda m: '••••' + re.sub(r'\D', '', m[0])[-4:], name)
+    """Bank name and Salesforce's code for the account: "Bank One (RA-00001)". The code tells two accounts of one bank apart.
+    A long number in the name is cut to its last four digits: the Sheet needs no full number."""
+    account = record.get('Remittance_Account__r') or {}
+    code, bank = account.get('Name') or '', account.get('Bank_Name__c') or ''
+    bank = re.sub(r'\d(?:[ -]?\d){5,}', lambda m: '••••' + re.sub(r'\D', '', m[0])[-4:], bank)
+    return f'{bank} ({code})' if bank and code else bank or code
 
 
 def _pending(records, key_fields):

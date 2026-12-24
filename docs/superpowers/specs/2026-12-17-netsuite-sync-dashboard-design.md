@@ -73,7 +73,7 @@ From **Salesforce production** (Adnan, 2026-12-17: Anand sir meant production on
 | Object | Fields |
 |---|---|
 | `Account` (parent is Somaiya Vidyavihar University) | Id, Name |
-| `Daily_Transaction_Sync__c` | Institute, Status, Transaction Date, Remittance Account (Id and Name), CreatedDate |
+| `Daily_Transaction_Sync__c` | Institute, Status, Transaction Date, Remittance Account (Id, Name and Bank Name), CreatedDate |
 | `Demand_Sync__c` | Institute, Status, Category, Voucher Date, CreatedDate |
 
 ### The Sheet
@@ -140,11 +140,13 @@ proposals by email on 2026-12-23 ("Please proceed with this approach"), with one
 | The bank account is part of the Daily failure key and is shown beside the failed date | The sync posts one entry per bank account per date, so a success for one account hides another's failure |
 | Demand shows "Failures are not recorded in Salesforce" for now | The UAT code saves a Demand record only on success, and production holds no failed one, so "Pending failures: 0" would mislead |
 | Clicking "Failure pending" lists the failed dates | Asked for by Adnan |
-| The job uses an existing read-only production user, not a new one | Anand sir's choice |
+| The job uses an existing read-only production user as it is, not a new one | Anand sir's choice, confirmed to Adnan by phone on 2026-12-23 after hearing that this user can see all records |
 
 Technical choices that follow:
 
-- The bank account is matched by its Id. Its name is shown, with any number of six or more digits cut to the last four.
+- The bank account is matched by its Id. Its bank name and Salesforce code are shown, `Bank One (RA-00001)`: the record's
+  own name is only an automatic number. The account number is never read. Any number of six or more digits in the bank
+  name is cut to the last four.
 - A later success without a bank account does not clear a failure that has one. A failure is never hidden by a guess.
 - The Demand note shows while no failed Demand record exists. If Ken42 changes the sync to save failures, they are counted
   as soon as one appears. Before that, ask Anand sir whether to drop the voucher date from the Demand key: it is the day
@@ -155,8 +157,9 @@ record has a NetSuite number, so marking "already in NetSuite" was dropped.
 
 ## Open points
 
-1. **Access of the existing user.** Check what it can read before the certificate is tied to it: whoever holds the
-   certificate can read all of that. If it is more than the objects above, tell Anand sir and let him decide.
+1. **Access of the existing user: decided.** Checked in production on 2026-12-23: it can read all fields the job needs and
+   cannot create, edit or delete records, but it can view all data. Anand sir accepted that. Whoever holds the job's
+   private key can read all of it, so the key stays on the server, readable only by the job's own user.
 2. **Connected app** for the certificate, created by Adnan, a production admin. Adnan's own login is never used by the job.
 3. **Field names in production.** Status, bank account and NetSuite number are confirmed. The rest are checked with the
    first read.

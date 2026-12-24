@@ -12,9 +12,9 @@ def inst(id_, name):
     return {'Id': id_, 'Name': name}
 
 
-def daily(institute, status, date, created, account='B1', account_name='Bank One'):
+def daily(institute, status, date, created, account='B1', account_name='Bank One', code='RA-00001'):
     return {'Institute__c': institute, 'Status__c': status, 'Transaction_Date__c': date, 'CreatedDate': created,
-            'Remittance_Account__c': account, 'Remittance_Account__r': {'Name': account_name} if account else None}
+            'Remittance_Account__c': account, 'Remittance_Account__r': {'Name': code, 'Bank_Name__c': account_name} if account else None}
 
 
 def demand(institute, status, category, created, voucher):
@@ -66,8 +66,8 @@ class RulesTest(unittest.TestCase):
 
     def test_failure_shows_the_bank_account_without_its_full_number(self):
         t = '2026-12-17T05:00:00.000+0000'
-        for name, want in (('Bank One Fees', 'Bank One Fees'), ('Bank One 001234567890', 'Bank One ••••7890'),
-                           ('Bank One 0012 3456-7890', 'Bank One ••••7890'), ('Bank 2026', 'Bank 2026')):
+        for name, want in (('Bank One Fees', 'Bank One Fees (RA-00001)'), ('Bank One 001234567890', 'Bank One ••••7890 (RA-00001)'), (None, 'RA-00001'),
+                           ('Bank One 0012 3456-7890', 'Bank One ••••7890 (RA-00001)'), ('Bank 2026', 'Bank 2026 (RA-00001)')):
             r = build([inst('1', 'Inst A')], [daily('1', 'FAILED', '2026-12-16', t, 'B1', name)], [], NOW)
             self.assertEqual(r['Failures'][1][3], want)
         r = build([inst('1', 'Inst A')], [daily('1', 'FAILED', '2026-12-16', t, None)],
@@ -87,7 +87,7 @@ class RulesTest(unittest.TestCase):
             daily('1', 'SUCCESS', '2026-12-16', '2026-12-16T06:00:00.000+0000'),
             daily('1', 'FAILED', '2026-12-16', '2026-12-17T05:00:00.000+0000'),
             daily('1', '', '2026-12-16', '2026-12-17T06:00:00.000+0000')], [], NOW)
-        self.assertEqual(r['Failures'][1], ['Daily', 'Inst A', '2026-12-16', 'Bank One', '', '2026-12-17 11:30', '2'])
+        self.assertEqual(r['Failures'][1], ['Daily', 'Inst A', '2026-12-16', 'Bank One (RA-00001)', '', '2026-12-17 11:30', '2'])
 
     def test_demand_key_is_institute_voucher_date_and_category(self):
         bad, ok = '2026-12-15T05:00:00.000+0000', '2026-12-16T05:00:00.000+0000'

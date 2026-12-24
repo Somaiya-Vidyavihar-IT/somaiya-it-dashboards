@@ -23,7 +23,7 @@ window.NS_SAMPLE=(()=>{
    ['Sample Institute of Management','2','2','International',time(21),T,'0','0','0'],
    ['Sample Institute of Sports','0','0','','',T,'0','0','0']],
   failures:[['Sync','Institute','Date','Bank account','Category','Last failed','Failed attempts'],
-   ['Daily','Sample Institute of Commerce',day(1),'Sample Bank ••••1234','',time(0,55),'3'],
-   ['Daily','Sample Institute of Commerce',day(1),'Sample Bank ••••5678','',time(0,55),'1'],
-   ['Daily','Sample Institute of Engineering',day(4),'Sample Bank ••••9012','',time(1),'2']]};
+   ['Daily','Sample Institute of Commerce',day(1),'Sample Bank (RA-00001)','',time(0,55),'3'],
+   ['Daily','Sample Institute of Commerce',day(1),'Sample Bank (RA-00002)','',time(0,55),'1'],
+   ['Daily','Sample Institute of Engineering',day(4),'Sample Bank (RA-00003)','',time(1),'2']]};
 })();
