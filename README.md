@@ -40,11 +40,11 @@ Status headers: Key, Salesforce org, Institute, Programme type, Batch, Academic 
 
 `tests/fee-migration.cjs` adds synthetic stage rules, step-11 handling, activity window, rendering, escaping, CSV and connection lifecycle checks to `node tests/check.cjs`.
 
-## NetSuite Sync (preview, sample data)
+## NetSuite Sync
 
-`site/netsuite-sync/index.html` (`#netsuite-sync`) shows whether each SVU institute's daily transactions and fee demand reach Oracle NetSuite from Salesforce: status, last sent, sent today and the dates that failed. It is linked only from the dev preview and shows made-up data until it is connected.
+`site/netsuite-sync/index.html` (`#netsuite-sync`) shows whether each SVU institute's daily transactions and fee demand reach Oracle NetSuite from Salesforce: status, last sent, sent today and the dates that failed.
 
-When live it reads a private Google Sheet with the hub's shared sign-in. The job in `netsuite-sync/` fills that Sheet from Salesforce production every 30 minutes, read-only; setup is in [netsuite-sync/README.md](netsuite-sync/README.md). Only people the Sheet is shared with can see the figures.
+It reads a private Google Sheet with the hub's shared sign-in. The job in `netsuite-sync/` fills that Sheet from Salesforce production every 30 minutes, read-only; setup is in [netsuite-sync/README.md](netsuite-sync/README.md). Only people the Sheet is shared with can see the figures.
 
 `tests/netsuite-sync.cjs` is part of `node tests/check.cjs`; the job's own tests are in `netsuite-sync/tests/`.
 
@@ -193,7 +193,7 @@ site/
   koha-support/index.html         # KOHA UI, logic, and mapper
   uat-observations/index.html     # UAT Observations UI, logic, and mapper
   fee-migration/index.html        # Fee Migration progress UI and mapper (tool's status Sheet)
-  netsuite-sync/index.html       # NetSuite Sync status UI and mapper (status Sheet); sample.js = made-up preview data
+  netsuite-sync/index.html       # NetSuite Sync status UI and mapper (status Sheet)
   network-monitoring/index.html   # Network Monitoring UI (data from the campus collector API)
   cctv-monitoring/index.html      # CCTV Monitoring UI (CCTV sheet or SolarWinds, via the campus collector API)
   vendor/viz/                     # Viz.js 3.31.0 (Graphviz in WebAssembly) for the topology diagram; see its README
@@ -213,7 +213,7 @@ tests/
 .github/workflows/pages.yml       # Checks and Pages deployment
 ```
 
-Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-12-2`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
+Keep future dashboards in `site/<name>/` with a hub entry. Preserve the Pages subpath, shared session contract, and versioned resource/navigation pattern when addressing stale cached code: every `?v=` on shared scripts and the hub's embedded-dashboard URL uses one release token (currently `2026-12-24-1`). Change all of them together for a release; `tests/table-sort.cjs` fails if they differ. Read agent guidance explicitly when using an assistant; `claude.md` is supplied with the requested lowercase filename.
 
 ## Local development and checks
 

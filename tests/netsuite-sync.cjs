@@ -68,18 +68,22 @@ assert.throws(()=>N.map({...sheet(),info:[HEAD.info]}),/Info tab is empty/);
 assert.throws(()=>N.map({...sheet(),daily:undefined}),/Daily tab is missing/);
 {const s=sheet();s.daily[1][8]='x';assert.throws(()=>N.map(s),/Daily tab.*Pending.*not a number/);}
 {const s=sheet();s.daily[1][8]='';assert.throws(()=>N.map(s),/not a number/,'A blank count is not 0');}
-assert.equal(N.SHEET_ID,'','Not live yet');
+assert.match(N.SHEET_ID,/^[\w-]{30,}$/,'Connected to a Sheet');
 console.log('Passed NetSuite Sync mapping: status rules and limits, sent today, freshness, columns by name, unreadable counts.');
 
 // ---- Page (all scripts, fake DOM and fake Google).
 for(const word of ['localStorage','sessionStorage','indexedDB','client_secret'])assert.ok(!html.includes(word),'Page does not use '+word);
 assert.ok(html.includes('auth/spreadsheets.readonly')&&!/auth\/spreadsheets['" ]/.test(html),'Read-only Sheets scope');
-const sampleJs=fs.readFileSync(path.join(dir,'sample.js'),'utf8');
-function page(sheetId=''){
- const all=scripts.join('\n');assert.ok(all.includes("SHEET_ID=''"));
+// Live only: no made-up data and no way back to it.
+assert.ok(!fs.existsSync(path.join(dir,'sample.js')));assert.ok(!/sample|made up/i.test(html),'No sample mode');
+const hub=fs.readFileSync(path.join(dir,'../index.html'),'utf8'),previewAt=hub.indexOf('if(preview||location.hostname');
+for(const part of ["'netsuite-sync':'NetSuite Sync'",'<a href="#netsuite-sync">','href="netsuite-sync/"'])assert.ok(hub.includes(part)&&hub.indexOf(part)<previewAt,'Normal hub link: '+part);
+assert.ok(!hub.slice(previewAt).includes('netsuite'),'No preview-only link left');
+function page(sheetId){
+ const real="SHEET_ID='"+N.SHEET_ID+"'",all=scripts.join('\n');assert.equal(all.split(N.SHEET_ID).length,2,'The Sheet is named once');
  const el=()=>({value:'',textContent:'',innerHTML:'',hidden:false,disabled:false,title:'',open:false,classList:{add(){},remove(){}},addEventListener(){},showModal(){this.open=true},close(){this.open=false}});
  const elements=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(x=>[x[1],el()]));
- const st={requests:[],clears:0,failed:0,sheet:sheet(),sampleRead:0,network:false};
+ const st={requests:[],clears:0,failed:0,sheet:sheet(),network:false};
  const oauth={initTokenClient(o){st.callback=o.callback;return {requestAccessToken(){}}},hasGrantedAllScopes(){return true}};
  const window={SOMAIYA_CONFIG:{googleClientId:'fixture.apps.googleusercontent.com'},google:{accounts:{oauth2:oauth}},addEventListener(){},SomaiyaSession:{subscribe(fn){st.subscriber=fn},set(){},clear(){st.clears++}}};
  const ctx={console,window,google:window.google,Intl,Date,AbortSignal,setInterval(){},setTimeout(){},clearTimeout(){},
@@ -90,30 +94,18 @@ function page(sheetId=''){
    if(st.network)throw new TypeError('Failed to fetch');
    if(st.failed)return {ok:false,status:st.failed};
    return {ok:true,json:async()=>({valueRanges:['info','daily','demand','failures'].map(k=>({values:st.sheet[k]}))})};}};
- vm.createContext(ctx);vm.runInContext(sampleJs,ctx);
- const sample=window.NS_SAMPLE;Object.defineProperty(window,'NS_SAMPLE',{get(){st.sampleRead++;return sample}});
- vm.runInContext(all.replace("SHEET_ID=''",'SHEET_ID='+JSON.stringify(sheetId)),ctx);
+ vm.createContext(ctx);vm.runInContext(all.replace(real,'SHEET_ID='+JSON.stringify(sheetId)),ctx);
  return {st,run:s=>vm.runInContext(s,ctx),E:id=>elements.get(id)};
 }
 const tick=()=>new Promise(r=>setImmediate(r));
 const connect=async p=>{p.run('initializeGoogle();connectGoogle()');await p.st.callback({access_token:'fixture-access-token',expires_in:3600});await tick();};
 const sheets=p=>p.st.requests.filter(u=>u.includes('sheets.googleapis.com'));
 (async()=>{
- // Not live: made-up data under a notice, and no Sheets request even when signed in.
- const s=page();
- assert.equal(s.E('sample-note').hidden,false);assert.ok(s.E('daily-rows').innerHTML.includes('Sample Institute of Arts'));
- for(const kind of ['Up to date','Lagging','Behind','Failure pending (2)','Not started'])assert.ok(s.E('daily-rows').innerHTML.includes(kind),'Sample shows '+kind);
- assert.equal(s.E('demand-note').hidden,false,'The sample shows the present position');assert.ok(!s.E('demand-rows').innerHTML.includes('Failure pending'));
- assert.equal(s.E('stale-note').hidden,true);assert.equal(s.E('google-connect').hidden,true);
- await s.st.subscriber({accessToken:'t',expiresAt:Date.now()+3600000,email:'viewer@fixture.example'});await s.run('refreshSheet()');
- s.run('disconnectGoogle()');assert.ok(!s.E('data-note').textContent.includes('Disconnected'),'No false warning over sample data');
- assert.equal(sheets(s).length,0);assert.ok(s.E('daily-rows').innerHTML.includes('Sample Institute'));
-
- // Live: one request for the four tabs; the sample is never used.
+ // One request for the four tabs, and none before sign-in.
  const p=page('fixture-sheet-id');
- assert.equal(p.E('sample-note').hidden,true);assert.equal(p.E('demand-note').hidden,true,'Nothing is claimed before the Sheet is read');assert.ok(p.E('daily-rows').innerHTML.includes('Connect with Google'));
+ assert.equal(sheets(p).length,0);assert.equal(p.E('google-connect').hidden,false);assert.equal(p.E('demand-note').hidden,true,'Nothing is claimed before the Sheet is read');assert.ok(p.E('daily-rows').innerHTML.includes('Connect with Google'));
  await connect(p);
- assert.equal(p.st.sampleRead,0);assert.equal(sheets(p).length,1);
+ assert.equal(sheets(p).length,1);
  assert.ok(sheets(p)[0].endsWith('/spreadsheets/fixture-sheet-id/values:batchGet?ranges=Info!A:E&ranges=Daily!A:I&ranges=Demand!A:I&ranges=Failures!A:G'));
  const rows=k=>p.E(k+'-rows').innerHTML;
  assert.ok(rows('daily').includes('4 ok / 1 failed'));assert.ok(rows('daily').includes('Failure pending (2)'));assert.ok(rows('demand').includes('Domestic, International'));
@@ -172,5 +164,5 @@ const sheets=p=>p.st.requests.filter(u=>u.includes('sheets.googleapis.com'));
  // Expiry ends the shared session; disconnect clears.
  p.st.failed=401;await p.run('refreshSheet()');assert.equal(p.st.clears,1);assert.ok(rows('daily').includes('expired')&&!rows('daily').includes('Inst A'));
  p.st.failed=0;await connect(p);assert.ok(rows('daily').includes('Inst A'));p.run('disconnectGoogle()');assert.equal(p.st.clears,2);assert.ok(!rows('daily').includes('Inst A')&&!rows('demand').includes('Inst A'));
- console.log('Passed NetSuite Sync page: sample mode, one read, escaping, filters, failed dates, old figures, missing column, access denied, logout, expiry, disconnect.');
+ console.log('Passed NetSuite Sync page: live only, normal hub link, one read, escaping, filters, failed dates, old figures, missing column, access denied, logout, expiry, disconnect.');
 })().catch(e=>{console.error(e);process.exitCode=1});

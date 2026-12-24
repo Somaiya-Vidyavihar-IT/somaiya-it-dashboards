@@ -16,7 +16,7 @@ Somaiya IT Dashboards is a read-only GitHub Pages hub for the support team. Goog
 - `site/shared/session.js` and `session-worker.js`: portal-owned and shared in-memory authorization, tab exchange, and recovery.
 - `site/config.js`: public Google OAuth client ID and the campus network API address (`netmonApiBase`).
 - `site/seo-monitoring/index.html`: SEO Monitoring **prototype**, linked only from the dev preview. Findings, figures and proposal text stay in its private Sheet, never in this public repository.
-- `site/netsuite-sync/index.html`: NetSuite Sync status UI and its mapper `NsSheet`, linked only from the dev preview while it shows `sample.js` (made-up data).
+- `site/netsuite-sync/index.html`: NetSuite Sync status UI and its mapper `NsSheet` (reads the private status Sheet).
 - `netsuite-sync/`: the Python job that reads Salesforce production and fills the NetSuite Sync status Sheet. It runs on the internal AWS server and is never deployed to Pages.
 - `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API, not Google Sheets.
 - `site/cctv-monitoring/index.html`: CCTV Monitoring UI. Same campus API (`/api/v1/cctv/*`); device list from the CCTV Google Sheet (collector pings each device) or SolarWinds; separate access list.
@@ -96,7 +96,7 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 - Only `SUCCESS` is success. A failure is pending until a later success with the same key: Daily = institute + transaction date + bank account (`Remittance_Account__c`), Demand = institute + voucher date + category (`rules.DAILY_KEY`, `rules.DEMAND_KEY`). The Sheet holds the bank account as bank name and Salesforce code, `Bank One (RA-00001)` (the job never reads the account number), with any long number cut to its last four digits.
 - Salesforce saves a Demand record only on success. While the Sheet holds no failed Demand record, the page says "Failures are not recorded in Salesforce" and never shows 0.
 - The page works out Up to date (0 to 3 days), Lagging (4 to 30) and Behind from today's date in IST, warns when the figures are over 90 minutes old or the last read failed, and shows "Not read yet today" when the counts are of an earlier day.
-- A blank `NsSheet.SHEET_ID` means sample mode: no Sheets request. At go-live set it, delete `sample.js` and the sample mode, and move the hub link to the normal tabs and cards.
+- `NsSheet.SHEET_ID` names the live Sheet. There is no sample mode: made-up rows live only in `tests/netsuite-sync.cjs`.
 
 ## Security and authorization
 
