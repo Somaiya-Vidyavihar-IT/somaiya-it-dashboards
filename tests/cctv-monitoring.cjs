@@ -246,5 +246,38 @@ const viewer=(p,m)=>p==='/api/v1/cctv/me'?{status:200,body:{email:'guard@somaiya
   assert.ok(p.el('rules').innerHTML.includes('10.1.1.0/24'));
   p.el('cam-state').value='unknown';vm.runInContext('renderCameras()',p.ctx);assert.equal(p.el('cam-count').textContent,'1 of 2 cameras');}
 
+ // Unstable ping: devices that lost some but not all pings in the last 24 hours, by entity and NVR, and as a CSV report.
+ {const cam=(name,ip,tab,o={})=>({kind:'camera',matchedBy:'sheet',name,ip,institute:tab,tab,row:3,location:'',status:'up',statusText:'',pingReplies:5,pingTries:5,downSince:null,downHours:null,escalated:false,sharedWith:[],nvr:'NVR name (192.0.2.10)',...o});
+  const n={up:1,warning:0,down:0,unmonitored:0,unknown:0,escalated:0,total:4};
+  const h=(o)=>({rounds:288,unstable:1,silent:0,sent:1440,lost:1,worstHour:'2026-12-24T07:30:00Z',lastUnstable:'2026-12-24T08:10:00Z',...o});
+  const pingSnap={schema:1,source:'sheet',generatedAt:'2026-12-24T08:15:00Z',summary:{cameras:n,nvrs:n,escalated:0,sheetProblems:0},institutes:[{name:'Hall',cameras:1,nvrs:0},{name:'Lab',cameras:4,nvrs:1}],sheetProblems:[],notInSolarWinds:[],rules:{source:'sheet',sheetTabs:['Hall','Lab'],check:'ping',checkTries:5,checkUpPercent:80,checkRepliesNeeded:4},
+   devices:[cam('Lab - NVR','192.0.2.10','Lab',{kind:'nvr',nvr:null}),cam('Gate <b>2</b>','192.0.2.11','Lab',{status:'down',pingReplies:3,statusText:'3/5 ping replies (needs 4)'}),
+    cam('Lobby','192.0.2.12','Lab'),cam('Steady','192.0.2.13','Lab'),cam('Shared','192.0.2.14','Lab',{sharedWith:['Hall']}),cam('Shared','192.0.2.14','Hall',{sharedWith:['Lab'],nvr:null}),
+    cam('Port','10.1.1.65','Lab',{behindNvr:true,pingReplies:null,pingTries:null})],
+   pingHistory:{hours:24,since:'2026-12-23T08:20:00Z',rounds:288,error:null,devices:{'192.0.2.12':h({unstable:40,lost:72,silent:12,sent:1380}),'192.0.2.11':h({unstable:96,lost:144}),'192.0.2.14':h()}}};
+  const show=s=>{const p=harness(API,{});vm.runInContext('snap='+JSON.stringify(s)+';me={};render()',p.ctx);return p};
+  let p=show(pingSnap),rows=p.el('unst-rows').innerHTML.split('<tr>').slice(1),groups=p.el('unst-groups').innerHTML.split('<tr>').slice(1);
+  assert.equal(p.el('nav-unstable').hidden,false);
+  assert.deepEqual(rows.map(r=>r.match(/<b>(.*?)<\/b>/)[1]),['Gate &lt;b&gt;2&lt;/b&gt;','Lobby','Shared'],'most unstable rounds first, a shared camera once, a steady one never');
+  assert.ok(rows[0].includes('96 of 288')&&rows[0].includes('10%')&&rows[0].includes('144 of 1440')&&rows[0].includes('24 Dec, 13:00–14:00')&&rows[0].includes('Down</span> <small class="muted" title="3/5'),rows[0]);
+  assert.ok(rows[1].includes('12 with no reply')&&rows[1].includes('5.2%')&&!rows[0].includes('with no reply'),rows[1]);
+  assert.ok(rows[2].includes('also Hall')&&rows[2].includes('0.1%'),'one lost ping in a day is still visible: '+rows[2]);
+  assert.equal(groups.length,2);assert.ok(groups[0].includes('Lab - NVR (192.0.2.10)')&&groups[0].includes('3 of 5')&&groups[0].includes('5.1%'),'NVR and its pinged cameras, the NVR named as in the sheet: '+groups[0]);
+  assert.ok(groups[1].includes('Hall')&&groups[1].includes('No NVR in the sheet')&&groups[1].includes('1 of 1'),groups[1]);
+  assert.ok(p.el('unst-note').textContent.startsWith('3 cameras or NVRs')&&p.el('unst-note').textContent.includes('last 24 hours'),p.el('unst-note').textContent);
+  // Entity filter, and the CSV has the same rows.
+  p.el('unst-inst').value='Hall';vm.runInContext('renderUnstable()',p.ctx);
+  assert.equal(p.el('unst-rows').innerHTML.split('<tr>').length,2);assert.equal(p.el('unst-groups').innerHTML.split('<tr>').length,2);
+  p.el('unst-inst').value='';vm.runInContext('renderUnstable();downloadUnstable()',p.ctx);
+  const csv=p.blobs[0].split('\r\n');assert.equal(csv.length,4);
+  assert.ok(csv[0].includes('Unstable rounds,Rounds checked,Rounds with no reply,Pings lost,Pings sent,Pings lost %'));
+  assert.ok(csv[1].includes('Lab,Lab - NVR (192.0.2.10),96,288,0,144,1440,10,"24 Dec, 13:00–14:00"'),csv[1]);
+  // History shorter than 24 hours is said; nothing found; a failure; an older server.
+  p=show({...pingSnap,pingHistory:{...pingSnap.pingHistory,since:'2026-12-24T05:15:00Z',rounds:36,devices:{}}});
+  assert.ok(p.el('unst-note').textContent.includes('history starts')&&p.el('unst-rows').innerHTML.includes('No camera or NVR lost only some of its pings'),p.el('unst-note').textContent);
+  p=show({...pingSnap,pingHistory:{hours:24,since:null,rounds:0,devices:{},error:'OSError: <i>disk full</i>'}});
+  assert.ok(p.el('unst-rows').innerHTML.includes('OSError: &lt;i&gt;disk full&lt;/i&gt;'));
+  p=show({...pingSnap,pingHistory:undefined});assert.equal(p.el('nav-unstable').hidden,true,'An older server: no tab');}
+
  console.log('Passed CCTV page: CCTV routes only, escaping, escalations, IPAM gap, filters, safe CSV, Read now, access denied, old server, unreachable, expiry, not configured, sheet mode, recording check, progress bars, check recordings now.');
 })().catch(e=>{console.error(e);process.exitCode=1});

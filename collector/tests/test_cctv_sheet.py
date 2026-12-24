@@ -368,6 +368,29 @@ class Collect(unittest.TestCase):
                                "192.0.2.4": {"up": False, "rttMs": None, "replies": 0, "tries": 5}})
         self.assertEqual(len(calls), 20, "all 5 pings go to every device, also after the first reply")
 
+    def test_ping_history_in_the_snapshot(self):
+        """2 of 5 pings lost in one round: listed for 24 hours, also after a clean round. A silent device is not."""
+        lost = {"n": 0}
+
+        def probe(ip):
+            if ip == "192.0.2.11" and lost["n"] < 2:
+                lost["n"] += 1
+                return None
+            return self.probe(ip)
+        for minutes in (0, 5):
+            snap = cctv_sheet.collect_sheet(self.cfg, self.store, now=NOW + timedelta(minutes=minutes), reader=self.reader,
+                                            probe=probe, email_reader=lambda: EMAIL_ROWS, lister=lambda: TABS)
+        h = snap["pingHistory"]
+        self.assertEqual((h["hours"], h["rounds"], h["error"], list(h["devices"])), (24, 2, None, ["192.0.2.11"]))
+        self.assertEqual((h["devices"]["192.0.2.11"]["unstable"], h["devices"]["192.0.2.11"]["lost"]), (1, 2))
+
+    def test_a_ping_history_failure_never_stops_the_round(self):
+        with mock.patch("netmon.cctv_ping.update", side_effect=OSError("disk full")), \
+                self.assertLogs("netmon.cctv.sheet", "ERROR"):
+            snap = self.collect(NOW)
+        self.assertEqual(snap["pingHistory"]["error"], "OSError: disk full")
+        self.assertEqual((snap["pingHistory"]["devices"], snap["summary"]["cameras"]["down"]), ({}, 2))
+
     def test_replies_needed_rounds_up(self):
         need = lambda tries, pct: cctv_sheet.replies_needed({"check_tries": tries, "check_up_percent": pct})
         self.assertEqual((need(5, 80), need(5, 81), need(2, 50), need(3, 80), need(5, 1), need(5, 100)),

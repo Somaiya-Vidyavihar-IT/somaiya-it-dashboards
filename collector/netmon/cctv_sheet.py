@@ -478,6 +478,17 @@ def load_sheet(cfg, store, now, reader=None, email_reader=None, lister=None, for
             "tabProblems": cache.get("tabProblems", [])}
 
 
+def _ping_history(store, now, tries, results):
+    """The last 24 hours of lost pings. Never fails the round: statuses and emails do not depend on it."""
+    from . import cctv_ping
+    try:
+        return cctv_ping.update(store, now, tries, results)
+    except Exception as exc:
+        log.exception("CCTV ping history failed")
+        return {"hours": cctv_ping.HOURS, "since": None, "rounds": 0, "devices": {},
+                "error": f"{exc.__class__.__name__}: {exc}"[:300]}
+
+
 def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=None, lister=None, force=False,
                   progress=None):
     """Snapshot for cctv.json in sheet mode (same shape as SolarWinds mode, plus sheet fields).
@@ -497,6 +508,7 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
     ips = list(dict.fromkeys(d["ip"] for d in devices if not d["behindNvr"]))   # a shared camera is pinged once
     results = check_all(ips, cc, probe, lambda done, total: progress("ping", done, total))
     progress("finishing", 0, 0)
+    ping_history = _ping_history(store, now, cc["check_tries"], results)
     reach = store.read(*REACH_FILE, default={}) or {}
     seen, down = set(reach.get("seen", [])), dict(reach.get("down", {}))
     limit = cc["escalate_hours"]
@@ -544,6 +556,7 @@ def collect_sheet(cfg, store, now=None, reader=None, probe=None, email_reader=No
             "institutes": institutes(devices),
             "devices": devices, "sheetProblems": problems, "sheetRowsSkipped": skipped, "sheetReadAt": read_at,
             "sheetError": read_error, "emailConfig": email_cfg, "notInSolarWinds": [], "notInSolarWindsAt": None, "notInSolarWindsError": None,
+            "pingHistory": ping_history,
             "rules": {"source": "sheet", "sheetTabs": tabs, "tabsFrom": sheet["tabsFrom"], "check": cc["check"], "tcpPorts": cc["tcp_ports"],
                       "checkTries": cc["check_tries"], "checkUpPercent": cc.get("check_up_percent", 80),
                       "checkRepliesNeeded": replies_needed(cc), "escalateHours": limit, "pollMinutes": cc["poll_minutes"],
