@@ -156,6 +156,17 @@ camera_ranges = []                        # untagged nodes in these CIDRs are ca
 ipam_ranges = []                          # CCTV subnets in SolarWinds IPAM: live IPs here that SolarWinds
                                           # does not poll are listed as "Not in SolarWinds"
 
+# IT Asset Register (`netmon assets`, timer netmon-assets every 30 minutes, Ubuntu only): joins the asset register sheet
+# with netmon's saved switch, access point and CCTV results and replaces the dashboard sheet that the hub page reads.
+# It has its own Google service account, not the CCTV one: Viewer on the register, Editor on the dashboard sheet.
+[assets]
+register_id = ""                          # e.g. "<SHEET_ID>"; tabs "Master Inventory" and "Pending"; only read
+dashboard_id = ""                         # a sheet of its own: every update replaces its cells; both blank = off
+service_account_file = ""                 # e.g. "/opt/netmon/secrets/assets-sheet.json"
+approved_time_servers = []                # as the switches show them, names and addresses, e.g. ["<TIME_SERVER>"]. Not the
+                                          # same as [ntp] servers, which says what to set on switches
+ayurvihar_entities = []                   # CCTV sheet tabs whose cameras and NVRs are on the Ayurvihar campus; all others are Vidyavihar
+
 # AP power-saving pilot, LOG-ONLY (`netmon apsaver`, task netmon-apsaver every 10 minutes). From start to end
 # (IST) it reads the client count of the APs whose IP is in ap_subnets ('show ap active' on their WLC only) and
 # records which AP ports it WOULD turn off (0 clients on zero_checks checks in a row) and back on at end.

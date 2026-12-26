@@ -15,6 +15,7 @@
   python -m netmon [--config PATH] ntp-set --mark-tested "CBS350 3.5" --ip 10.0.0.1 --by NAME
   python -m netmon [--config PATH] ntp-set --clear-journal 10.0.0.1 --by NAME
   python -m netmon [--config PATH] set-password switch --set NAME | wlc | solarwinds | smtp | nvr | hikvision
+  python -m netmon [--config PATH] assets
   python -m netmon [--config PATH] cctv-mail-test --to ADDRESS
   python -m netmon [--config PATH] cctv-recording
   python -m netmon [--config PATH] check-config
@@ -77,6 +78,8 @@ def main(argv=None):
     fg.add_argument("--locked", action="store_true", help=argparse.SUPPRESS)  # the API already took refresh.lock
     sub.add_parser("cctv", help="check cameras and NVRs once (the API does this every few minutes)")
     sub.add_parser("cctv-recording", help="check what the NVRs record, once (the API does this every recording_minutes)")
+    sub.add_parser("assets", help="update the IT Asset Register's dashboard Sheet from the register and netmon's saved results "
+                                  "(no device login)")
     mt = sub.add_parser("cctv-mail-test", help="send one test email with the CCTV mail settings (ignores the Emails switches)")
     mt.add_argument("--to", required=True)
     s = sub.add_parser("serve", help="HTTPS API for the hub page")
@@ -155,6 +158,9 @@ def main(argv=None):
                           **change)
     if args.cmd == "cctv-recording":
         return _cctv_recording(cfg)
+    if args.cmd == "assets":
+        from .assets import run
+        return run(cfg)
     if args.cmd == "cctv-mail-test":
         return _cctv_mail_test(cfg, args.to)
     if args.cmd == "cctv":
@@ -258,6 +264,14 @@ def main(argv=None):
             print("  CCTV: off (set cctv.sheet_id with source = \"sheet\", or cctv.solarwinds_host)")
         if cc["enabled"] and not cc["viewers"]:
             print("  WARNING: cctv.viewers is empty; nobody can open the CCTV dashboard.")
+        reg = cfg["assets"]
+        if reg["register_id"]:
+            count, key = len(reg["approved_time_servers"]), reg["service_account_file"]
+            print(f"  Asset register: on, {count} approved time server{'s' * (count != 1)}")
+            print(f"  {'found  ' if os.path.exists(key) else 'MISSING'} {key} (service account key for the asset register)")
+            missing += not os.path.exists(key)
+        else:
+            print("  Asset register: off")
         sv = cfg["ap_saver"]
         if sv["enabled"]:
             print(f"  AP saver: LOG-ONLY, APs in {', '.join(sv['ap_subnets'])}, checks {sv['start']}-{sv['end']} IST, "

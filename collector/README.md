@@ -17,6 +17,7 @@ Nothing here writes to devices. Every command is asserted at import time to star
 | `netmon-uplinks` | every 10 minutes (stopped after 9) | `python -m netmon uplinks` (outgoing load of uplink ports; read-only `show` commands) |
 | `netmon-wlc` | every hour at :20 (stopped after 20 min) | `python -m netmon wlc` (Aruba WLCs read again; the snapshot's AP data is rebuilt, no switch logins) |
 | `netmon-apsaver` | every 10 minutes (stopped after 5 min) | `python -m netmon apsaver` (AP power-saving pilot, log-only; does nothing unless `[ap_saver] enabled = true`) |
+| `netmon-assets` (Ubuntu only) | every 30 minutes, at :05 and :35 (stopped after 10 min) | `python -m netmon assets` (fills the IT Asset Register's dashboard Sheet; does nothing unless `[assets]` is set) |
 | `netmon-api` | at startup, auto-restart | `python -m netmon serve` |
 | Run now (dashboard) | on demand, IT Network Team | same as the full run; one run at a time |
 | CCTV: SolarWinds read | every `cctv.poll_minutes` (5) inside `netmon-api`, and on demand | `python -m netmon cctv` runs one read by hand |
@@ -51,6 +52,38 @@ Nothing here writes to devices. Every command is asserted at import time to star
 **Switch terminal.** `netmon/terminal.py` and `netmon/termlogin.py` serve a live command line to one switch at a time (`/api/v1/terminal/*`, shown on the page as a button in the switch details). It uses only the login set remembered for that switch. Who sees it: only the people in `[terminal] users` in `config.toml` (they must also be in `server.network_team`; `/api/v1/me` answers `canTerminal`). The list is empty by default. Adding or removing a person needs a restart of `netmon-api`. Sessions end after 5 minutes idle, when the sign-in ends or the browser is gone; at most 3 run at once. Typed text and switch output are never logged; the audit log has only the open and close lines. This is the one place where the collector side sends what a person types; everything else stays show-only.
 
 **No SSH from the collector.** A neighbour switch whose management IP is in a configured subnet but does not answer tcp/22 from the collector is listed as its own switch (state "No SSH from collector", linked under the switch that sees it, with a `no-ssh` warning finding) instead of only an info finding. The 15-minute check skips it. Reconnect on it checks tcp/22 first and logs in only if it now answers; the switches behind it are crawled by the next full run. Output goes to `data\refresh.log`; the result to `data\refresh-status.json`.
+
+## IT Asset Register (`[assets]`, `netmon/assets.py`)
+
+`netmon assets` reads the asset register (a Google Sheet people keep), `latest.json` and `cctv.json`, works out the NTP status of every asset and replaces the private dashboard Sheet that the hub page reads. It logs in to no device and never writes to the register. The Sheet's columns are at the top of `netmon/assets.py`, the status words in `netmon/assets_rules.py`.
+
+| File | What it does |
+|---|---|
+| `netmon/assets_rules.py` | One asset's facts to status, reason and action |
+| `netmon/assets_inventory.py` | Register and netmon's devices to one list: matching, IDs, last good checks, addresses taken out of texts |
+| `netmon/assets.py` | Reads the files and Sheets, writes the dashboard Sheet |
+
+- **Setup:** a Google service account of its own (not the CCTV one) with the Sheets API on, Viewer on the register and Editor on the dashboard Sheet. Link sharing of the dashboard Sheet stays off; its viewers are added by name. Put the JSON key in `/opt/netmon/secrets`, fill in `[assets]`, run `sudo netmon check-config` and `sudo netmon assets`, then enable `netmon-assets.timer` (Ubuntu only: `install-tasks.ps1` creates no Windows task). Missing tabs in the dashboard Sheet are made by the job.
+- **The register** needs the tabs `Master Inventory` and `Pending`, header in the first row, columns found by name. A switch, access point, recorder or camera in it is matched to netmon's by kind, campus and IP address, and counted once. Without an address it cannot be matched: a row with only a hostname shows as "Not found by netmon" beside netmon's own entry.
+- **Campus:** netmon does not record a campus yet. Switches and access points count as Vidyavihar; cameras and recorders too, except in the CCTV tabs named in `ayurvihar_entities`.
+- **Cameras on a recorder's own ports** share their addresses, so they are counted per CCTV tab and never matched to a register row by address.
+- **A switch is Compliant** only when netmon read it in the last 48 hours, it was synced to a server in `approved_time_servers`, and its clock was within 2 minutes. List each approved server in every way the switches show it (name and address). A change applies at the next run.
+- **IDs and last checks** are in `data/state/assets.json`. Back it up: without it netmon's devices are numbered from the start and can get other IDs than before. The log then says "no saved IDs".
+- **When something fails**, the figures stay, `Last attempt` and `Last result` change, and the exit code is 1. Exit code 2: another update was running.
+
+| Last result | Meaning |
+|---|---|
+| `ok` | Updated |
+| `register-empty`, `register-columns`, `pending-columns`, `register-tab-missing`, `register-too-long` | The register has no rows, a column or tab is missing or renamed, or a tab has 3,000 rows or more |
+| `register-http-403`, `dashboard-http-403` | The Sheet is not shared with the service account (other numbers: Google's answer) |
+| `register-unreachable`, `dashboard-unreachable` | Google could not be reached |
+| `no-switches`, `no-cctv`, `no-access-points` | `latest.json` or `cctv.json` is missing or lists none |
+| `wlc-failed` | The last run could not read a wireless controller, so its access points are missing. The hourly read normally clears it |
+| `cctv-campus-missing` | A tab in `ayurvihar_entities` has no devices in `cctv.json`: it was renamed, emptied or misspelt. Correct the setting |
+| `cctv-entity-missing` | A monitored CCTV entity had devices before and has none now: its tab was renamed or lost its header row. Correct the CCTV sheet, or set its Monitor to No |
+| `job-error` | Anything else; the log names the kind of error |
+
+`key-file` and `google-login` appear only in `logs/netmon-assets.log`, because without a login nothing can be written.
 
 ## Install on the collector host (Windows 10/11 or Windows Server)
 
@@ -224,7 +257,7 @@ The token also carries the hub's read-only Sheets scope, because the hub shares 
 
 ## Data handling
 
-`data_dir` holds switch names, IPs, serials and topology, and camera/NVR names and IPs: treat it as internal. Snapshots, reports and captures are pruned after `keep_days`. Lost links stay flagged until they age out. Back up `config.toml`; `data_dir` can be rebuilt by running the collector.
+`data_dir` holds switch names, IPs, serials and topology, and camera/NVR names and IPs: treat it as internal. With `[assets]` set, device names, places and NTP status, without addresses or serials, are in the IT Asset Register's dashboard Sheet. Snapshots, reports and captures are pruned after `keep_days`. Lost links stay flagged until they age out. Back up `config.toml` and `data/state/assets.json` (the asset IDs); the rest of `data_dir` can be rebuilt by running the collector.
 
 ## Development
 

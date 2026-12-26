@@ -165,6 +165,7 @@ def validate(raw):
     cctv = validate_cctv(raw.get("cctv", {}))
     ap_saver = validate_ap_saver(raw.get("ap_saver", {}))
     return {"collector": col, "subnets": subnets, "wlc": wlc, "server": srv, "cctv": cctv, "ap_saver": ap_saver,
+            "assets": validate_assets(raw.get("assets", {}), cctv),
             "ntp": validate_ntp(raw.get("ntp", {})),
             "terminal": validate_terminal(raw.get("terminal", {}), srv["network_team"])}
 
@@ -256,6 +257,35 @@ DEFAULT_NVR_NAME_PATTERN = r"(?<![A-Za-z])NVR(?![A-Za-z])"  # SAV-PHY-NVR-1, D.e
 
 
 DEFAULT_SA_FILE = r"C:\netmon\secrets\cctv-sheet.json"
+
+
+SHEET_ID = re.compile(r"[A-Za-z0-9_-]{20,100}")
+
+
+def validate_assets(raw, cctv):
+    """[assets]: the IT Asset Register job; off without the two sheet IDs. It overwrites the dashboard Sheet, so that may be
+    no other sheet netmon knows. Its Google account is not the CCTV one: that one can open other sheets."""
+    out = {k: str(raw.get(k, "")).strip() for k in ("register_id", "dashboard_id", "service_account_file")}
+    servers = raw.get("approved_time_servers", [])
+    if not isinstance(servers, list) or not all(isinstance(s, str) for s in servers):
+        raise ConfigError('assets.approved_time_servers must be a list of names or addresses, e.g. ["<TIME_SERVER>"]')
+    out["approved_time_servers"] = [s.strip().lower() for s in servers if s.strip()]
+    tabs = raw.get("ayurvihar_entities", [])
+    if not isinstance(tabs, list) or not all(isinstance(t, str) and t.strip() for t in tabs):
+        raise ConfigError("assets.ayurvihar_entities must be a list of CCTV tab names")
+    out["ayurvihar_entities"] = [t.strip() for t in tabs]
+    if not out["register_id"] and not out["dashboard_id"]:
+        return out
+    for key in ("register_id", "dashboard_id"):
+        if not SHEET_ID.fullmatch(out[key]):
+            raise ConfigError(f"assets.{key} must be the long ID from the sheet's address (between /d/ and /edit)")
+    if out["dashboard_id"] in (out["register_id"], cctv["sheet_id"]):
+        raise ConfigError("assets.dashboard_id must be a sheet of its own: every update replaces its cells")
+    if not out["service_account_file"] or out["service_account_file"] == cctv["service_account_file"]:
+        raise ConfigError("assets.service_account_file must be the JSON key of the asset register's own service account")
+    if not out["approved_time_servers"]:
+        raise ConfigError("assets.approved_time_servers is empty: no switch could ever be compliant")
+    return out
 
 
 def validate_cctv(raw):
