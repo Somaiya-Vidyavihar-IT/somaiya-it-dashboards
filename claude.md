@@ -15,6 +15,7 @@ Start with the relevant files:
 - UAT Observations UI and mapper: `site/uat-observations/index.html` (contract in `AGENTS.md` → Data contracts → UAT Observations).
 - Network Monitoring UI: `site/network-monitoring/index.html`. Collector and API: `collector/` (see `collector/README.md` and `AGENTS.md` → Network Monitoring). Its data comes from the campus API, never Sheets; keep real device data out of the repo.
 - CCTV Monitoring UI: `site/cctv-monitoring/index.html`. Same campus API (`/api/v1/cctv/*`, own allowlist), which reads SolarWinds read-only (`collector/netmon/cctv.py`; `AGENTS.md` → CCTV Monitoring).
+- IT Asset Register UI and mapper: `site/asset-register/index.html` (`AGENTS.md` → Data contracts → IT Asset Register). Sample data only: the netmon job that writes its Sheet (`collector/netmon/assets.py`) is built but not running yet.
 - Queue sorting: `site/shared/table-sort.js`.
 - Shared authorization: `site/shared/session.js` and `site/shared/session-worker.js`.
 - Public configuration: `site/config.js`.

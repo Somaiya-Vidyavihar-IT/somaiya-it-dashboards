@@ -16,6 +16,7 @@ Somaiya IT Dashboards is a read-only GitHub Pages hub for the support team. Goog
 - `site/config.js`: public Google OAuth client ID and the campus network API address (`netmonApiBase`).
 - `site/network-monitoring/index.html`: Network Monitoring UI. Its data comes from the campus collector API, not Google Sheets.
 - `site/cctv-monitoring/index.html`: CCTV Monitoring UI. Same campus API (`/api/v1/cctv/*`); device list from the CCTV Google Sheet (collector pings each device) or SolarWinds; separate access list.
+- `site/asset-register/index.html`: IT Asset Register UI and its mapper `ArSheet` (first script, no DOM). `sample.js` beside it holds invented rows, used only while `ArSheet.SHEET_ID` is blank and deleted at go-live.
 - `site/vendor/viz/`: unmodified Viz.js (Graphviz in WebAssembly), the first approved browser dependency. Required to lay out the topology DOT file; loaded only by the Topology diagram. Update it only from the npm tarball with a checked integrity hash (see its README).
 - `site/vendor/xterm/`: unmodified xterm.js 6.0.0 and its fit add-on 0.11.0, the second approved browser dependency. Draws the switch terminal screen; loaded only when a terminal is opened; it makes no requests of its own. Update it only from the npm tarballs with checked integrity hashes (see its README).
 - `collector/`: the Python network collector, the SolarWinds reader for CCTV (`netmon/cctv.py`) and the HTTPS API (`netmon`) that run on a campus Windows host. It is never deployed to Pages.
@@ -89,6 +90,25 @@ Headers: Sr No., Date Marked, Observations, Status, Remarks, Remarks from Somaiy
 Done and Already Done count as Marked Done; Working as expected is separate. All other or blank statuses remain outstanding. These are sheet statuses, never inferred IT acceptance. Vendor/team remarks remain separate escaped text. No owners, module, priorities, closure dates, or acceptance decisions are invented. Daily snapshots group Date Marked using current statuses and remarks; historical pending and daily resolved figures are unavailable. CSV exports follow the current queue and combined filters.
 
 `tests/uat.cjs` adds synthetic mapping, merged dates, filters, rendering, exports, and connection lifecycle checks to `node tests/check.cjs`. Keep the existing Production and KOHA contracts unchanged.
+
+### IT Asset Register
+
+`site/asset-register/index.html` (`#asset-register`) shows every IT asset, whether it can be monitored and whether it is NTP compliant. **Not live yet:** the netmon job that writes its Sheet (`netmon assets`: `collector/netmon/assets.py`, `assets_inventory.py`, `assets_rules.py`) is built but not set up on a server, `ArSheet.SHEET_ID` is blank, and the page shows sample data. This is the format the job writes.
+
+- One private dashboard Sheet, read with the shared Google authorization. The page never reads the asset register itself. Columns are matched by name; every cell is text; times are `YYYY-MM-DD HH:MM` IST.
+  - `Info` (one row): Data as of, Last attempt, Last result, Switches checked, CCTV checked, Register read. Last result is `ok` or an error code. After a failed update only Last attempt and Last result change.
+  - `Assets`: ID, Name, Category, Type, Campus, Location, Division, Asset status, NTP status, Reason, Action, Access, Last checked.
+  - `Pending`: Category, Division, Contact, Asset list (Received / Not received), Access (Granted / Pending / Not needed), Due date.
+- The job works out every status; the page only counts, filters and shows. Keep the rules in one place. NTP status is exactly one of `Compliant`, `Not synced`, `NTP pending`, `Cannot verify`, `Under review`, `Not applicable`, `Inactive`; Access is one of `Accessible`, `Not accessible`, `Access pending`. Any other word, a missing column or an empty `Assets` tab is shown as an error, never as figures.
+- Compliance % = Compliant ÷ (Compliant + Not synced + NTP pending + Cannot verify), one decimal, rounded down; "–" when nothing is eligible. Only a check by netmon makes an asset Compliant, never a result a person typed.
+- Missing is not zero: a list that was not received shows "List not received", with no number.
+- Types `Switch`, `Wi-Fi Access Point`, `NVR` and `IP Camera` have their own category rows; the rest of Network Infrastructure is "Firewall, Wi-Fi and network systems".
+- No IP address, serial number, MAC address, register remark, host or NTP server name may reach the Sheet or this repository.
+- The page reads `Info` every 30 seconds while visible, and all three tabs when "Data as of" changes or on Refresh. It warns when the figures are over 90 minutes old, switches over 24 hours or CCTV over 3 hours, and when the last update failed.
+- Access is the Sheet's own sharing: Viewer, by name, never by link or shared folder. 403 and 404 clear the figures and keep the shared session.
+- The job only reads the register, has its own service account, writes all three tabs in one request, and publishes nothing when any part is missing or failed. IDs given to netmon's devices are kept in its state and never given out again.
+
+`tests/asset-register.cjs` covers the mapper, filters, CSV, print rules and the connection lifecycle with invented rows. It also feeds `collector/tests/data/asset-register-tabs.json`, the job's own output as checked by `collector/tests/test_assets_job.py`, through `ArSheet.map`: a change of the format must pass on both sides.
 
 ## Security and authorization
 

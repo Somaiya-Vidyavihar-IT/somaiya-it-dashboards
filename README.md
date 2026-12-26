@@ -54,6 +54,34 @@ Done and Already Done count as Marked Done; Working as expected is separate. All
 - **Emails (sheet mode):** from itsurveillance@somaiya.edu: NVR down/back up, many cameras down at once, a daily site report, escalations after 2 and 7 days, and monitoring problems. One switch per entity (its Emails column: Off / Test / On) and the recipients are in the sheet's Email Config tab; the Connection tab shows each entity as Live / Trial (Test) / Trial (Off), the last email and the recipients. See [collector/README.md](collector/README.md#emails-sheet-mode-netmoncctv_mailpy).
 - **Not yet:** checking that video was actually recorded (needs the NVRs' own APIs).
 
+### IT Asset Register
+
+`site/asset-register/index.html` (`#asset-register`) shows every IT asset, whether it can be monitored and whether its clock follows an approved time server (NTP).
+
+> **Preview with sample data.** Every asset on the page is made up. The netmon job that will fill its Google Sheet is built but not running yet, so nothing here is a real result.
+
+- **Overview:** the compliance percentage and what stands behind it, then totals by category, division and campus. Select a status or a category to open those assets.
+- **Needs action:** NTP-eligible assets that are not Compliant, with what to do. **All assets:** search, filters, sorting and CSV. **Access and exceptions:** lists and access still pending, and assets that cannot use NTP.
+- **Campus** applies to every tab. **Print** gives the overview followed by access and exceptions.
+- **Data source (planned):** every 30 minutes a netmon job reads the asset register and netmon's own check results, and writes a separate private Sheet with the tabs `Info`, `Assets` and `Pending`. The page reads only that Sheet. The format is in [AGENTS.md](AGENTS.md#it-asset-register).
+
+| Status | Meaning | Counts in the percentage |
+| --- | --- | --- |
+| Compliant | Synced to an approved time server, clock within 2 minutes | Yes |
+| Not synced | An approved server is set, but the device does not follow it or its clock is over 2 minutes wrong | Yes |
+| NTP pending | No time server, only factory ones, or one that is not approved | Yes |
+| Cannot verify | No check exists, or no good check in 48 hours | Yes |
+| Under review | Not yet confirmed that it supports NTP | No |
+| Not applicable | It cannot use NTP; the register gives the reason | No |
+| Inactive | Marked Inactive in the register | No |
+
+**Who maintains what**
+
+- Asset owners and IT: the asset register Sheet, including the exception reason and the `Pending` tab. Nobody types in the dashboard Sheet: each update replaces it.
+- netmon: check results, statuses and the dashboard Sheet.
+- **To add a viewer:** the dashboard Sheet's owner shares that Sheet with the person as Viewer, by name. Do not open it by link and do not share the register. Someone without access sees whom to ask.
+- **To add an approved time server:** `approved_time_servers` under `[assets]` in netmon's configuration on the campus server, never in this repository. The next update applies it.
+
 ### AI Review in the dashboards
 
 The optional **AI Review** column supplies supporting analysis:
@@ -84,6 +112,8 @@ Only the configured tab's cell values are fetched. Spreadsheet metadata locates 
 | Production Support | [KJS Master Tracker](https://docs.google.com/spreadsheets/d/1Slj1cNkj4ZKE1-lXc1Ci-wwaibIEu0-lcRNnxkb7keU/edit) | `All modules Bugs, Issues`; also accepts `All Module Bugs, Issues` |
 | KOHA Library Support | [KOHA responses](https://docs.google.com/spreadsheets/d/1zNrZWjO8hSxGbHCbTuf7K7OEWu85V8Jg9DOse7r7HtA/edit?gid=122111389) | `Form Responses 1` |
 | UAT Observations | [SF-ABACUS UAT](https://docs.google.com/spreadsheets/d/1zUAI44uCROMww_23Jg1Rdm_9sgwaiSY3YRzkI0PM-W4/edit) | `UAT Obervations` (source spelling) |
+
+The IT Asset Register will read its own private dashboard Sheet (tabs `Info`, `Assets`, `Pending`). It is not connected yet.
 
 ### Production fields
 
@@ -175,6 +205,8 @@ site/
   uat-observations/index.html     # UAT Observations UI, logic, and mapper
   network-monitoring/index.html   # Network Monitoring UI (data from the campus collector API)
   cctv-monitoring/index.html      # CCTV Monitoring UI (CCTV sheet or SolarWinds, via the campus collector API)
+  asset-register/index.html       # IT Asset Register UI, logic, and mapper
+  asset-register/sample.js        # Invented assets for the preview; deleted when the page goes live
   vendor/viz/                     # Viz.js 3.31.0 (Graphviz in WebAssembly) for the topology diagram; see its README
   vendor/xterm/                   # xterm.js 6.0.0 and fit add-on 0.11.0 for the switch terminal; see its README
 collector/                        # netmon: read-only network + CCTV collector and HTTPS API (campus host, not Pages)
@@ -186,6 +218,7 @@ tests/
   uat.cjs                         # UAT mapping, merged dates, filters, exports, lifecycle
   network-monitoring.cjs          # Network page access, escaping, filters, Run now, switch refresh, expiry
   cctv-monitoring.cjs             # CCTV page routes, escaping, escalations, CSV, Read now, denial, expiry
+  asset-register.cjs              # Asset Register mapping, filters, CSV, print, access denied, expiry
   table-sort.cjs                  # Queue sorting, hub accessibility, release token
   koha-screenshots.cjs            # KOHA screenshot links, previews, export
 .github/workflows/pages.yml       # Checks and Pages deployment

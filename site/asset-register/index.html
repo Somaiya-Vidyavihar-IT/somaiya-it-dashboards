@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>IT Asset Register · Somaiya IT</title><script src="../shared/embed.js?v=2026-12-26-1"></script><style>*{box-sizing:border-box}body{margin:0;background:#f7f7f7;color:#231f20;font:14px Arial,sans-serif;border-top:5px solid #b7202e}header{background:#fff;border-bottom:1px solid #ddd;padding:10px 3%;display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}header img{width:150px}main{max-width:1500px;margin:auto;padding:20px 3%}h1{font-size:24px;color:#b7202e;margin:4px 0}h2{font-size:20px;margin:0 0 6px}p{line-height:1.6}small,.muted{color:#656568}button,input,select{font:inherit}button,.btn{cursor:pointer;border:1px solid #d7d3d4;border-radius:6px;padding:10px 14px;background:#fff;color:#383436;text-decoration:none}button:disabled{opacity:.55;cursor:default}.primary{background:#b7202e;color:#fff;border-color:#b7202e}:focus-visible{outline:3px solid #ed1c24;outline-offset:3px}.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.eyebrow{font-size:11px;letter-spacing:1.7px;font-weight:bold}.panel{padding:18px;background:#fff;border:1px solid #e3dfe0;border-radius:9px;margin:16px 0}.sync{border-left:4px solid #b7202e}.notice{background:#fff6e7;padding:13px 16px;border-radius:6px;line-height:1.6}input,select{width:100%;min-height:38px;padding:10px;border:1px solid #ccc;border-radius:5px;background:#fff;color:#231f20}h1+p,.panel>h2+p{margin:6px 0 12px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{text-align:left;color:#686368;background:#faf8f9;font-size:12px}th,td{padding:12px;border-bottom:1px solid #eee;vertical-align:middle}td{line-height:1.5;overflow-wrap:break-word}.trial{background:#fff3b0;border-left:4px solid #d4a300}.warn{background:#f7e9ec;color:#7d1522;border:1px solid #d9a3ab;margin:16px 0}.chip{display:inline-block;border-radius:5px;padding:4px 7px;background:#fff4dc;color:#7a4b00;white-space:nowrap}.chip.green{background:#e8f5ed;color:#21633b}.chip.red{background:#f7e9ec;color:#a11c2b}.chip.grey{background:#efeeee;color:#4d494b}[hidden]{display:none!important}.connection-info{display:grid;grid-template-columns:170px 1fr;gap:14px;line-height:1.5;overflow-wrap:anywhere}#toast{position:fixed;bottom:20px;right:20px;background:#231f20;color:#fff;padding:14px;z-index:20}.empty{padding:30px;text-align:center;color:#656568}html.embedded body{border-top:0}html.embedded header img,html.embedded #account-email,html.embedded #disconnect,html.embedded header a.btn{display:none}html.embedded header{background:transparent;border:0;padding:12px 3% 0;justify-content:flex-end}html.embedded header:has(#google-connect[hidden]){display:none}
+.row{display:flex;justify-content:space-between;gap:12px 24px;align-items:end;flex-wrap:wrap}.row p{margin:6px 0 0}.row label{display:grid;gap:6px;min-width:190px}.sync .row{align-items:center}.sync .row .row{align-items:end;gap:12px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid #ddd}.tabs button{border:0;background:transparent;border-bottom:3px solid transparent;border-radius:0;padding:12px 14px}.tabs button:hover{color:#b7202e}.tabs button[aria-selected=true]{border-color:#b7202e;color:#b7202e;font-weight:bold}
+.head{display:grid;grid-template-columns:minmax(210px,270px) minmax(0,1fr);gap:28px;align-items:center}.big{font-size:60px;font-weight:bold;line-height:1}.head p{margin:8px 0 0}
+.bar{display:flex;gap:2px;height:26px;border-radius:5px;overflow:hidden}.bar i{display:block;min-width:2px}.bar.s{height:12px;border-radius:3px}.g{background:#2f7d50}.a{background:#d98a00}.r{background:#b7202e}.u{background:#a39ea0}
+.link{border:0;background:none;padding:0;color:inherit;text-align:left;text-decoration:underline;text-decoration-color:#a39ea0;text-underline-offset:3px;border-radius:2px}.link:hover{color:#b7202e;text-decoration-color:currentColor}
+.legend{display:flex;flex-wrap:wrap;gap:10px 26px;margin-top:14px}.legend .link{display:flex;gap:8px;align-items:center}.legend i{width:12px;height:12px;border-radius:3px}.legend b{font-size:16px}.head .aside{border-top:1px solid #eee;margin-top:16px;padding-top:12px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:16px 0}.stat{background:#fff;border:1px solid #e3dfe0;border-radius:9px;padding:16px}.stat b{display:block;font-size:26px;margin:4px 0}
+.sum{table-layout:fixed;min-width:820px;margin-top:10px}.sum th:nth-child(1){width:25%}.sum th:nth-child(2){width:18%}.sum th:nth-child(3),.sum th:nth-child(4),.sum th:nth-child(6){width:10%}.sum.short th:nth-child(1){width:43%}.sum.short th:nth-child(2),.sum.short th:nth-child(3),.sum.short th:nth-child(5){width:10%}.sum.short th:nth-child(4){width:27%}.nw{white-space:nowrap}.sum td small{display:block;margin-top:4px;line-height:1.4}.n{text-align:right}
+.states{display:flex;flex-wrap:wrap;gap:8px 32px;margin:10px 0 0;line-height:1.6}.print-only{display:none}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}.filters label{display:grid;gap:6px}.list td small{display:block;margin-top:4px;line-height:1.4}.list td:first-child{min-width:130px}.list td:last-child{min-width:104px}.wide{min-width:1180px}.wide th,.wide td{padding:12px 8px}.id{white-space:nowrap}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}.foot p{margin:0}
+.sort-button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;font:inherit;color:inherit}.sort-button::after{content:"↕";opacity:.45}th[aria-sort=ascending] .sort-button::after{content:"▲";opacity:1}th[aria-sort=descending] .sort-button::after{content:"▼";opacity:1}.sort-button:focus-visible{outline:2px solid #ed1c24;outline-offset:3px;border-radius:2px}
+@media(max-width:900px){.stats{grid-template-columns:1fr 1fr}}
+@media screen and (max-width:700px){main{padding:16px 12px}.panel{padding:14px}.connection-info{grid-template-columns:1fr;gap:6px}header{padding:12px}
+.head{grid-template-columns:1fr;gap:16px}.big{font-size:52px}.legend{display:grid;gap:0}.legend .link{min-height:44px}.row label{width:100%}.sync .row .row{width:100%;justify-content:flex-start}select{min-height:44px}.stats{gap:12px}
+.fold{min-width:0}.list td:first-child,.list td:last-child{min-width:0}.fold thead{display:none}.fold,.fold tbody,.fold tr{display:block}.fold tr{padding:12px 0;border-bottom:1px solid #e3dfe0}.fold td{display:grid;grid-template-columns:112px minmax(0,1fr);gap:10px;border:0;padding:4px 0;text-align:left;align-items:center}.fold td::before{content:attr(data-label);color:#656568;font-size:12px}.fold td:first-child{display:block;font-weight:bold;font-size:15px;padding-bottom:6px}.fold td:first-child small{font-weight:normal;font-size:12px}.fold td:first-child .link{min-height:44px}.fold td:first-child::before,.fold td.empty::before{content:none}.fold td.empty{display:block;padding:24px 0}.fold td .chip{justify-self:start;white-space:normal}
+.wide thead{display:block}.wide thead tr{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0 0 12px}.wide thead tr::before{content:"Sort by";font-size:12px;color:#686368;flex-basis:100%}.wide th{border:1px solid #e3dfe0;border-radius:6px;padding:0}.wide th .sort-button{padding:14px 10px}.foot button{width:100%;min-height:44px}}
+@media(max-width:420px){.stat{padding:12px}.stat b{font-size:22px}}
+@media print{
+body{background:#fff;border:0}main{max-width:none;padding:0}header,.tabs,.controls,.connection,#toast,button:not(.link){display:none!important}
+#panel-action,#panel-all{display:none!important}
+#panel-overview[hidden],#panel-access[hidden]{display:block!important}
+.print-only{display:block}.link{text-decoration:none}.panel{padding:12px;margin:10px 0}.stats{grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0}.stat{padding:10px}.stat b{font-size:20px}.big{font-size:44px}
+.table-wrap{overflow:visible}.sum{min-width:0}.sum th:nth-child(6),.sum.short th:nth-child(5){width:13%}th,td{padding:7px 6px;font-size:12px}tr,.stat,.head{break-inside:avoid}h2{break-after:avoid}
+.bar i,.legend i,.chip,.trial,.warn,th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+<script>
+// IT Asset Register mapper: pure functions over the dashboard Sheet written by netmon (no DOM, no network).
+// netmon works out every status; this page only counts, filters and shows.
+const ArSheet=(()=>{
+const SHEET_ID='';
+const RANGES=Object.freeze(['Info!A:F','Assets!A:M','Pending!A:F']);
+const HEADS={
+ Info:{asOf:'Data as of',attempt:'Last attempt',result:'Last result',switches:'Switches checked',cctv:'CCTV checked',register:'Register read'},
+ Assets:{id:'ID',name:'Name',category:'Category',type:'Type',campus:'Campus',location:'Location',division:'Division',assetStatus:'Asset status',ntpStatus:'NTP status',reason:'Reason',action:'Action',access:'Access',lastChecked:'Last checked'},
+ Pending:{category:'Category',division:'Division',contact:'Contact',list:'Asset list',access:'Access',due:'Due date'}};
+const ELIGIBLE=Object.freeze(['Compliant','Not synced','NTP pending','Cannot verify']);
+const STATUSES=Object.freeze([...ELIGIBLE,'Under review','Not applicable','Inactive']);
+const ACCESS=Object.freeze(['Accessible','Not accessible','Access pending']);
+const CCTV='CCTV & Surveillance',NETWORK='Network Infrastructure',NETWORK_REST='Firewall, Wi-Fi and network systems';
+const TYPES=new Map([['switch','Switches'],['wi-fi access point','Wi-Fi access points'],['nvr','CCTV recorders'],['ip camera','Cameras']]);
+const FIRST=['Switches','Wi-Fi access points',NETWORK_REST],LAST=['CCTV recorders','Cameras'];
+const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const text=v=>String(v??'').trim(),normalize=v=>text(v).toLowerCase().replace(/\s+/g,' '),named=v=>text(v)||'Not given';
+const problem=message=>Object.assign(new Error(message),{format:true});
+function rows(values,tab){
+ const [header,...body]=values||[],names=(header||[]).map(normalize),spec=HEADS[tab];
+ const missing=Object.values(spec).filter(n=>!names.includes(normalize(n)));
+ if(missing.length)throw problem(`${tab} tab is missing: ${missing.join(', ')}`);
+ return body.filter(r=>r&&r.some(v=>text(v))).map(r=>Object.fromEntries(Object.entries(spec).map(([k,n])=>[k,text(r[names.indexOf(normalize(n))])])));
+}
+function mapInfo(values){const info=rows(values,'Info')[0];if(!info)throw problem('Info tab is empty');return info;}
+// A status this page does not know cannot be counted, so it is an error: the totals would look right and be wrong.
+function map(tabs){
+ const info=mapInfo(tabs.info),assets=rows(tabs.assets,'Assets'),pending=rows(tabs.pending,'Pending');
+ if(!assets.length)throw problem('Assets tab is empty');
+ for(const a of assets){a.name=a.name||a.id;
+  if(!STATUSES.includes(a.ntpStatus))throw problem(`Assets tab: NTP status "${a.ntpStatus}" of ${a.id||'an asset'} is not known`);
+  if(!ACCESS.includes(a.access))throw problem(`Assets tab: Access "${a.access}" of ${a.id||'an asset'} is not known`);}
+ return {info,assets,pending};
+}
+function totals(assets){
+ const count=(words,key)=>{const m=new Map(words.map(w=>[w,0]));for(const a of assets){const w=named(a[key]);m.set(w,(m.get(w)||0)+1);}return Object.fromEntries(m);};
+ const byStatus=count(STATUSES,'ntpStatus'),eligible=ELIGIBLE.reduce((n,s)=>n+byStatus[s],0),compliant=byStatus.Compliant;
+ return {total:assets.length,byStatus,eligible,compliant,percent:eligible?Math.floor(compliant*1000/eligible)/10:null,access:count(ACCESS,'access'),assetStatus:count([],'assetStatus')};
+}
+const group=a=>TYPES.get(normalize(a.type))||(normalize(a.category)===normalize(NETWORK)?NETWORK_REST:named(a.category));
+const listWaiting=p=>normalize(p.list)!=='received',accessWaiting=p=>!['granted','not needed'].includes(normalize(p.access));
+function gather(list,label){const m=new Map();for(const x of list){const k=label(x);m.has(k)?m.get(k).push(x):m.set(k,[x]);}return m;}
+const divisions=list=>[...new Set(list.map(x=>named(x.division)))];
+function groups(assets,pending){
+ const has=gather(assets,group),categories=new Set(assets.map(a=>normalize(a.category)));
+ const known=new Map([...has.keys()].map(l=>[normalize(l),l]));
+ const due=gather(pending.filter(listWaiting),p=>{const label=normalize(p.category)===normalize(NETWORK)?NETWORK_REST:normalize(p.category)===normalize(CCTV)?CCTV:named(p.category);return known.get(normalize(label))||label;});
+ const rank=l=>FIRST.includes(l)?FIRST.indexOf(l):LAST.includes(l)?20+LAST.indexOf(l):10;
+ const out=[...has].map(([label,list])=>({label,division:divisions(list).join(', '),...totals(list),waiting:false,missing:divisions(due.get(LAST.includes(label)?known.get(normalize(CCTV))||CCTV:label)||[])})); // CCTV has one list for its two rows
+ out.sort((a,b)=>rank(a.label)-rank(b.label)||a.label.localeCompare(b.label));
+ // Assets netmon finds by itself (switches, access points) do not prove that the network team's list has arrived.
+ const waiting=[...due].filter(([label,list])=>!has.has(label)&&(label===NETWORK_REST||!categories.has(normalize(list[0].category))));
+ return [...out,...waiting.map(([label,list])=>({label,division:divisions(list).join(', '),...totals([]),waiting:true,missing:[]})).sort((a,b)=>a.label.localeCompare(b.label))];
+}
+const by=(assets,key)=>[...gather(assets,a=>named(a[key]))].map(([label,list])=>({label,...totals(list)})).sort((a,b)=>a.label.localeCompare(b.label));
+// Everything that counts against the percentage, in the order its owners work through it.
+const needsAction=assets=>assets.filter(a=>ELIGIBLE.includes(a.ntpStatus)&&a.ntpStatus!=='Compliant').sort((a,b)=>named(a.division).localeCompare(named(b.division))||ELIGIBLE.indexOf(a.ntpStatus)-ELIGIBLE.indexOf(b.ntpStatus)||a.name.localeCompare(b.name,'en',{numeric:true}));
+const FIELDS={campus:a=>named(a.campus),division:a=>named(a.division),group,status:a=>a.ntpStatus,access:a=>a.access,assetStatus:a=>named(a.assetStatus)};
+function filter(assets,f){const want=Object.entries(FIELDS).filter(([k])=>f[k]),q=normalize(f.text);
+ return assets.filter(a=>want.every(([k,get])=>get(a)===f[k])&&(!q||[a.name,a.id,a.location].some(v=>normalize(v).includes(q))));}
+// A cell that a spreadsheet would run as a formula is kept as text.
+const csvCell=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
+const csv=assets=>[Object.values(HEADS.Assets),...assets.map(a=>Object.keys(HEADS.Assets).map(k=>a[k]))].map(r=>r.map(csvCell).join(',')).join('\r\n');
+function fmtTime(v){const p=/^(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d))?$/.exec(text(v));if(!p||!MONTHS[p[2]-1])return text(v);
+ return `${+p[3]} ${MONTHS[p[2]-1]} ${p[1]}`+(p[4]?`, ${p[4]%12||12}:${p[5]} ${p[4]<12?'AM':'PM'}`:'');}
+const minutes=(v,now)=>Math.floor((now-Date.parse(text(v).replace(' ','T')+':00+05:30'))/60000);
+function warnings(info,now){
+ const out=[],age=m=>`${Math.floor(m/60)} h ${m%60} min`;
+ const old=(value,limit,unknown,say)=>{const m=minutes(value,now);if(!Number.isFinite(m))out.push(unknown);else if(m>limit)out.push(say(age(m)));};
+ if(info.result!=='ok')out.push(`The last update failed (${fmtTime(info.attempt)||'time not known'}, ${info.result||'no reason given'}). These figures are from ${fmtTime(info.asOf)||'an unknown time'}.`);
+ else old(info.asOf,90,'It is not known when these figures were updated, so they may be old.',a=>`These figures are ${a} old. They should update every 30 minutes.`);
+ old(info.switches,1440,'It is not known when the switches were last checked.',a=>`Switches were last checked ${a} ago, so their results may be out of date.`);
+ old(info.cctv,180,'It is not known when CCTV was last checked.',a=>`CCTV was last checked ${a} ago, so its results may be out of date.`);
+ return out;
+}
+return Object.freeze({SHEET_ID,RANGES,ELIGIBLE,STATUSES,ACCESS,map,mapInfo,totals,groups,group,by,named,listWaiting,accessWaiting,needsAction,filter,csv,warnings,fmtTime});
+})();
+</script>
+</head><body>
+<header><img src="../assets/somaiya-university.svg" alt="Somaiya Vidyavihar University"><div class="actions"><span id="account-email">Not signed in</span><button type="button" id="google-connect" class="primary">Connect with Google</button><button type="button" id="disconnect" hidden>Disconnect all</button><a class="btn" href="../">Dashboard hub</a></div></header>
+<main><div class="eyebrow">SVV IT · ASSETS AND COMPLIANCE</div><h1>IT Asset Register</h1><p class="muted">What IT assets we have, which ones we can monitor, and whether their clocks follow an approved time server. Read-only.</p>
+<p class="notice trial" id="sample-note" role="note" hidden>Sample data: every asset on this page is made up.</p>
+<div class="panel sync"><div class="row"><div><b id="data-label">Not connected</b><p class="muted" id="data-note" aria-live="polite"></p><p class="print-only" id="print-campus"></p></div><div class="row controls"><label>Campus<select id="campus"></select></label><button type="button" id="refresh">↻ Refresh</button><button type="button" id="print">Print</button></div></div></div>
+<div id="warnings" role="status"></div>
+<p class="panel empty" id="message" role="status"></p>
+<div id="content" hidden>
+<div class="tabs" role="tablist" aria-label="Asset register views"><button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true">Overview</button><button type="button" role="tab" id="tab-action" aria-controls="panel-action" aria-selected="false" tabindex="-1">Needs action</button><button type="button" role="tab" id="tab-all" aria-controls="panel-all" aria-selected="false" tabindex="-1">All assets</button><button type="button" role="tab" id="tab-access" aria-controls="panel-access" aria-selected="false" tabindex="-1">Access and exceptions</button></div>
+<div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview"><div id="overview-body"></div></div>
+<div id="panel-action" role="tabpanel" aria-labelledby="tab-action" hidden><section class="panel"><div class="row"><div><h2 id="action-title">Needs action</h2><p class="muted">NTP-eligible assets that are not Compliant, with what to do. Sorted by division.</p></div><button type="button" id="action-csv">Download CSV</button></div>
+<div class="filters"><label>Division<select id="action-division"></select></label><label>NTP status<select id="action-status"></select></label><label class="search">Search<input id="action-text" type="search" placeholder="Name, ID or location" autocomplete="off"></label></div>
+<div class="table-wrap"><table class="fold list" id="action-table" role="table" aria-labelledby="action-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Asset</th><th role="columnheader">Category</th><th role="columnheader">Location</th><th role="columnheader">Division</th><th role="columnheader">Status</th><th role="columnheader">Reason</th><th role="columnheader">What to do</th><th role="columnheader">Last checked</th></tr></thead><tbody id="action-rows" role="rowgroup"></tbody></table></div><div class="foot"><p class="muted" id="action-count" role="status" tabindex="-1"></p><button type="button" id="action-more">Show 100 more</button></div></section></div>
+<div id="panel-all" role="tabpanel" aria-labelledby="tab-all" hidden><section class="panel"><div class="row"><div><h2 id="all-title">All assets</h2><p class="muted">Every asset, whatever its status. Select a column name to sort.</p></div><div class="actions"><button type="button" id="all-clear">Clear filters</button><button type="button" id="all-csv">Download CSV</button></div></div>
+<div class="filters"><label class="search">Search<input id="all-text" type="search" placeholder="Name, ID or location" autocomplete="off"></label><label>Category<select id="all-group"></select></label><label>Division<select id="all-division"></select></label><label>NTP status<select id="all-status"></select></label><label>Access<select id="all-access"></select></label><label>Asset status<select id="all-asset"></select></label></div>
+<div class="table-wrap"><table class="fold list wide" id="all-table" role="table" aria-labelledby="all-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Asset</th><th role="columnheader">ID</th><th role="columnheader">Category</th><th role="columnheader">Campus</th><th role="columnheader">Location</th><th role="columnheader">Division</th><th role="columnheader">Asset status</th><th role="columnheader">NTP status</th><th role="columnheader">What to do</th><th role="columnheader">Access</th><th role="columnheader">Last checked</th></tr></thead><tbody id="all-rows" role="rowgroup"></tbody></table></div><div class="foot"><p class="muted" id="all-count" role="status" tabindex="-1"></p><button type="button" id="all-more">Show 100 more</button></div></section></div>
+<div id="panel-access" role="tabpanel" aria-labelledby="tab-access" hidden><section class="panel"><h2 id="waiting-title">Lists and access still pending</h2><p class="muted">Kept per category and division, for all campuses together.</p>
+<div class="table-wrap"><table class="fold list" id="waiting-table" role="table" aria-labelledby="waiting-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Category</th><th role="columnheader">Division</th><th role="columnheader">Waiting for</th><th role="columnheader">Contact</th><th role="columnheader">Due date</th></tr></thead><tbody id="waiting-rows" role="rowgroup"></tbody></table></div></section>
+<section class="panel"><h2 id="exception-title">Assets that cannot use NTP</h2><p class="muted">Marked Not applicable in the asset register, and left out of the percentage.</p>
+<div class="table-wrap"><table class="fold list" id="exception-table" role="table" aria-labelledby="exception-title"><thead role="rowgroup"><tr role="row"><th role="columnheader">Asset</th><th role="columnheader">Category</th><th role="columnheader">Location</th><th role="columnheader">Division</th><th role="columnheader">Reason</th></tr></thead><tbody id="exception-rows" role="rowgroup"></tbody></table></div></section></div>
+</div>
+<section class="panel connection" aria-labelledby="conn-title"><h2 id="conn-title">Sheet connection</h2><div class="connection-info"><b>Source</b><span>The asset register and netmon's own checks, copied every 30 minutes to a private Google Sheet. Times are IST.</span><b>Last page refresh</b><span id="last-sync"></span><b>Account</b><span id="settings-email"></span></div><p id="connection-error"></p><button type="button" id="settings-connect" class="primary">Connect with Google</button></section>
+</main><div id="toast" role="status" hidden></div>
+<script src="sample.js"></script><script src="../config.js"></script><script src="../shared/session.js?v=2026-12-26-1"></script><script src="../shared/table-sort.js?v=2026-12-26-1"></script>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=n=>n.toLocaleString('en-IN'),percent=p=>p===null?'–':p+'%';
+const SAMPLE=!ArSheet.SHEET_ID,TABS=['overview','action','all','access'];
+let data=null,tab='overview',syncTime='',syncError='',refreshing=false,authGeneration=0,accessToken='',tokenExpiresAt=0,tokenClient=null,loginPending=false,loginGeneration=0,authState={configured:false,authenticated:false,email:''};
+function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>{$('toast').hidden=true;},4000)}
+const drawn={};
+function draw(id,html){if(drawn[id]===html)return;drawn[id]=html;$(id).innerHTML=html;} // unchanged parts keep the keyboard focus
+// ---------- Views ----------
+const COLORS={Compliant:'g','Not synced':'a','NTP pending':'r','Cannot verify':'u'};
+const inCampus=()=>ArSheet.filter(data?.assets||[],{campus:$('campus').value});
+const cell=(label,html,cls='')=>`<td role="cell" data-label="${label}"${cls?` class="${cls}"`:''}>${html}</td>`;
+const table=(cls,heads,body)=>`<div class="table-wrap"><table class="fold ${cls}" role="table"><thead role="rowgroup"><tr role="row">${heads.map(([h,c])=>`<th role="columnheader"${c?` class="${c}"`:''}>${h}</th>`).join('')}</tr></thead><tbody role="rowgroup">${body}</tbody></table></div>`;
+const counted=(t,words)=>words.filter(s=>t.byStatus[s]).map(s=>`${num(t.byStatus[s])} ${s}`);
+function bar(t,small){return `<div class="bar${small?' s':''}" role="img" aria-label="${counted(t,ArSheet.ELIGIBLE).join(', ')}">${ArSheet.ELIGIBLE.map(s=>t.byStatus[s]?`<i class="${COLORS[s]}" style="flex:${t.byStatus[s]}"></i>`:'').join('')}</div>`;}
+const words=list=>list.map(w=>`<span class="nw">${w}</span>`).join(' · ');
+function statusCell(t){
+ if(t.waiting)return '<span class="chip">List not received</span>';
+ const rest=counted(t,ArSheet.STATUSES.slice(ArSheet.ELIGIBLE.length));
+ if(!t.eligible)return rest.length===1?`<span class="chip grey">${rest[0].replace(/^\S+ /,'')}</span>`:`<small>${words(rest)}</small>`;
+ return `<div>${bar(t,true)}<small>${words([...counted(t,ArSheet.ELIGIBLE),...rest])}</small></div>`;}
+const figures=t=>cell('Assets',t.waiting?'–':num(t.total),'n')+cell('NTP-eligible',t.eligible?num(t.eligible):'–','n')+cell('Status',statusCell(t))+cell('Compliance',`<b>${percent(t.percent)}</b>`,'n');
+const HEAD_FIGURES=[['Assets','n'],['NTP-eligible','n'],['Status'],['Compliance','n']];
+const statusLink=(s,label)=>`<button type="button" class="link" data-status="${s}">${label}</button>`;
+function overview(list){
+ const t=ArSheet.totals(list),received=data.pending.filter(p=>!ArSheet.listWaiting(p)).length,cameras=list.filter(a=>ArSheet.group(a)==='Cameras'&&a.ntpStatus==='Under review').length;
+ const s=t.byStatus,out=[];
+ if(s['Under review'])out.push(statusLink('Under review',num(s['Under review'])+' under review')+(cameras?`, including ${num(cameras)} camera${cameras===1?'':'s'}`:''));
+ if(s['Not applicable'])out.push(statusLink('Not applicable',num(s['Not applicable'])+' not applicable'));
+ if(s.Inactive)out.push(statusLink('Inactive',num(s.Inactive)+' inactive'));
+ const stat=(label,n,note)=>`<div class="stat">${label}<b>${num(n)}</b><span class="muted">${note}</span></div>`;
+ const named=g=>{const notes=[];if(['CCTV recorders','Cameras'].includes(g.label))notes.push('Only entities netmon monitors');if(g.missing.length)notes.push('List not received from '+g.missing.join(', '));
+  return (g.waiting?esc(g.label):`<button type="button" class="link" data-group="${esc(g.label)}">${esc(g.label)}</button>`)+notes.map(n=>`<small>${esc(n)}</small>`).join('');};
+ const split=(title,key)=>`<section class="panel"><h2>By ${title.toLowerCase()}</h2>${table('sum short',[[title],...HEAD_FIGURES],ArSheet.by(list,key).map(g=>`<tr role="row">${cell(title,esc(g.label))}${figures(g)}</tr>`).join(''))}</section>`;
+ return `<section class="panel"><div class="head"><div><h2>NTP compliance</h2><div class="big">${percent(t.percent)}</div><p>${t.eligible?`${num(t.compliant)} of ${num(t.eligible)} NTP-eligible assets verified`:'No NTP-eligible assets yet'}</p></div><div>${t.eligible?bar(t)+`<div class="legend">${ArSheet.ELIGIBLE.map(k=>statusLink(k,`<i class="${COLORS[k]}"></i><span><b>${num(s[k])}</b> ${k}</span>`)).join('')}</div>`:''}${out.length?`<p class="aside"><b>Not counted in the percentage:</b> ${out.join(' · ')}</p>`:''}</div></div></section>
+<div class="stats">${stat('Total assets',t.total,`${received} of ${data.pending.length} lists received`)}${stat('Accessible',t.access.Accessible,'netmon can reach them')}${stat('Not accessible',t.access['Not accessible'],'netmon tried and got no answer')}${stat('Access pending',t.access['Access pending'],'no check or no access yet')}</div>
+<section class="panel"><h2>By category</h2>${table('sum',[['Category'],['Division'],...HEAD_FIGURES],ArSheet.groups(list,data.pending).map(g=>`<tr role="row">${cell('Category',named(g))}${cell('Division',esc(g.division))}${figures(g)}</tr>`).join(''))}</section>
+${split('Division','division')}${split('Campus','campus')}
+<section class="panel"><h2>Asset status</h2><p class="states">${Object.entries(t.assetStatus).sort(([a],[b])=>a.localeCompare(b)).map(([k,n])=>`<span><b>${num(n)}</b> ${esc(k)}</span>`).join('')}</p></section>`;}
+function options(id,all,values){const e=$(id),now=e.value,list=[...new Set([...values,...(now?[now]:[])])];
+ draw(id,`<option value="">${all}</option>`+list.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join(''));e.value=now;} // a chosen value stays chosen even when its last asset is gone
+const values=f=>[...new Set((data?.assets||[]).map(f))].sort((a,b)=>a.localeCompare(b));
+const TONES={Compliant:'green','Not synced':'','NTP pending':'red'};
+const chip=a=>`<span class="chip ${TONES[a.ntpStatus]??'grey'}">${a.ntpStatus}</span>`,checked=a=>esc(ArSheet.fmtTime(a.lastChecked)||(ArSheet.ELIGIBLE.includes(a.ntpStatus)?'No recent check':'–'));
+const none=(cols,text)=>`<tr role="row"><td role="cell" colspan="${cols}" class="empty">${text}</td></tr>`;
+const line=cells=>`<tr role="row">${cells.join('')}</tr>`;
+// One sort rule for each column of All assets, in the same order.
+const SORT=[a=>a.name,a=>a.id,ArSheet.group,a=>a.campus,a=>a.location,a=>a.division,a=>a.assetStatus,a=>ArSheet.STATUSES.indexOf(a.ntpStatus),a=>a.action,a=>ArSheet.ACCESS.indexOf(a.access),a=>a.lastChecked];
+const STEP=100;
+const LISTS={
+ action:{cols:8,limit:STEP,filters:{division:'action-division',status:'action-status',text:'action-text'},from:ArSheet.needsAction,
+  row:a=>line([cell('Asset',esc(a.name)),cell('Category',esc(ArSheet.group(a))),cell('Location',esc(a.location||'–')),cell('Division',esc(ArSheet.named(a.division))),cell('Status',chip(a)),cell('Reason',esc(a.reason||'–')),cell('What to do',esc(a.action||'–')),cell('Last checked',checked(a))])},
+ all:{cols:11,limit:STEP,filters:{group:'all-group',division:'all-division',status:'all-status',access:'all-access',assetStatus:'all-asset',text:'all-text'},from:list=>list,
+  row:a=>line([cell('Asset',esc(a.name)),cell('ID',esc(a.id),'id'),cell('Category',esc(ArSheet.group(a))),cell('Campus',esc(ArSheet.named(a.campus))),cell('Location',esc(a.location||'–')),cell('Division',esc(ArSheet.named(a.division))),cell('Asset status',esc(ArSheet.named(a.assetStatus))),cell('NTP status',`<div>${chip(a)}${a.reason?`<small>${esc(a.reason)}</small>`:''}</div>`),cell('What to do',esc(a.action||'–')),cell('Access',esc(a.access)),cell('Last checked',checked(a))])}};
+const sorter=window.SomaiyaTableSort?window.SomaiyaTableSort.init($('all-table'),{columns:SORT,onChange:()=>{LISTS.all.limit=STEP;drawList('all');}}):null;
+function listed(key){const l=LISTS[key],f=Object.fromEntries(Object.entries(l.filters).map(([k,id])=>[k,$(id).value])),list=ArSheet.filter(l.from(inCampus()),f);return key==='all'&&sorter?sorter.apply(list):list;}
+function drawList(key){const l=LISTS[key],list=data?listed(key):[],show=list.slice(0,l.limit);
+ draw(key+'-rows',show.map(l.row).join('')||(data?none(l.cols,l.from(inCampus()).length?'No asset matches these filters.':key==='action'?'Nothing needs action here.':'No assets here.'):''));
+ $(key+'-count').textContent=data?`Showing ${num(show.length)} of ${num(list.length)}`:'';$(key+'-more').hidden=show.length>=list.length;$(key+'-csv').disabled=!list.length;}
+function drawAccess(){
+ const waiting=(data?.pending||[]).filter(p=>ArSheet.listWaiting(p)||ArSheet.accessWaiting(p)),exceptions=inCampus().filter(a=>a.ntpStatus==='Not applicable');
+ draw('waiting-rows',!data?'':waiting.map(p=>line([cell('Category',esc(ArSheet.named(p.category))),cell('Division',esc(ArSheet.named(p.division))),cell('Waiting for',`<div>${[ArSheet.listWaiting(p)&&'Asset list',ArSheet.accessWaiting(p)&&'Read-only access'].filter(Boolean).map(w=>`<span class="chip">${w}</span>`).join(' ')}</div>`),cell('Contact',esc(p.contact||'–')),cell('Due date',esc(ArSheet.fmtTime(p.due)||'–'))])).join('')||none(5,'Nothing is pending.'));
+ draw('exception-rows',!data?'':exceptions.map(a=>line([cell('Asset',esc(a.name)),cell('Category',esc(ArSheet.group(a))),cell('Location',esc(a.location||'–')),cell('Division',esc(ArSheet.named(a.division))),cell('Reason',esc(a.reason||'–'))])).join('')||none(5,'No asset is marked Not applicable.'));}
+function clearFilters(key){for(const id of Object.values(LISTS[key].filters))$(id).value='';LISTS[key].limit=STEP;}
+function openAll(filters){clearFilters('all');for(const [k,v] of Object.entries(filters))$(LISTS.all.filters[k]).value=v;drawList('all');selectTab('all',true);}
+function download(key){const url=URL.createObjectURL(new Blob(['\ufeff'+ArSheet.csv(listed(key))],{type:'text/csv'})),a=document.createElement('a');
+ a.href=url;a.download=`somaiya-it-assets-${key==='action'?'needs-action-':''}${new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date())}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function selectTab(name,focus){tab=name;for(const t of TABS){const on=t===name;$('tab-'+t).setAttribute('aria-selected',String(on));$('tab-'+t).tabIndex=on?0:-1;$('panel-'+t).hidden=!on;}if(focus)$('tab-'+name).focus();}
+function render(){
+ options('campus','All campuses',values(a=>ArSheet.named(a.campus)));
+ $('sample-note').hidden=!SAMPLE;$('content').hidden=!data;$('message').hidden=!!data;$('campus').disabled=!data;$('print').disabled=!data;
+ $('message').textContent=data?'':syncError||(refreshing?'Loading…':'Connect with Google to see the asset register.');
+ draw('warnings',data&&!SAMPLE?ArSheet.warnings(data.info,Date.now()).map(w=>`<p class="notice warn">${esc(w)}</p>`).join(''):'');
+ options('action-division','All divisions',values(a=>ArSheet.named(a.division)));options('action-status','All that need action',ArSheet.ELIGIBLE.slice(1));
+ options('all-group','All categories',values(ArSheet.group));options('all-division','All divisions',values(a=>ArSheet.named(a.division)));options('all-status','All statuses',ArSheet.STATUSES);options('all-access','All access',ArSheet.ACCESS);options('all-asset','All asset statuses',values(a=>ArSheet.named(a.assetStatus)));
+ const list=inCampus();$('tab-action').textContent=data?`Needs action (${num(ArSheet.needsAction(list).length)})`:'Needs action';$('tab-all').textContent=data?`All assets (${num(list.length)})`:'All assets';
+ draw('overview-body',data?overview(list):'');drawList('action');drawList('all');drawAccess();
+ renderSync();}
+function renderSync(){const time=syncTime?new Date(syncTime).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour12:false})+' IST':'Not yet',at=v=>ArSheet.fmtTime(v)||'not known';
+ $('data-label').textContent=data?'Data as of '+at(data.info.asOf):refreshing?'Loading…':'Not connected';
+ $('data-note').textContent=!data?'':syncError?'The page could not be refreshed, so this may be out of date. '+syncError:`Switches checked ${at(data.info.switches)} · CCTV checked ${at(data.info.cctv)} · Register read ${at(data.info.register)}`;
+ $('print-campus').textContent='Campus: '+($('campus').value||'All campuses');
+ $('last-sync').textContent=SAMPLE?'Sample data':time;$('connection-error').textContent=syncError;
+ $('account-email').textContent=authState.email||'Not signed in';$('settings-email').textContent=authState.email||'Not signed in';$('disconnect').hidden=!authState.authenticated;$('google-connect').hidden=SAMPLE||authState.authenticated;$('settings-connect').hidden=SAMPLE||authState.authenticated;
+ const last=window.SomaiyaSession?.lastAccount?.()||'';$('google-connect').textContent=last?'Reconnect':'Connect with Google';$('google-connect').title=last?'Reconnect as '+last:'';
+ $('google-connect').disabled=loginPending;$('settings-connect').disabled=loginPending;$('refresh').disabled=SAMPLE||refreshing||!authState.authenticated;$('refresh').textContent=refreshing?'Refreshing…':'↻ Refresh';}
+// ---------- Google sign-in and reading ----------
+function clearSheet(){authGeneration++;data=SAMPLE?ArSheet.map(window.AR_SAMPLE):null;syncTime='';$('campus').value='';clearFilters('action');clearFilters('all');render();}
+const SHEET_SCOPE='https://www.googleapis.com/auth/spreadsheets.readonly',EMAIL_SCOPE='https://www.googleapis.com/auth/userinfo.email';
+function initializeGoogle(){const clientId=window.SOMAIYA_CONFIG?.googleClientId||'';authState.configured=/^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(clientId);if(!authState.configured){syncError='Google connection needs the public OAuth Client ID. It is set in config.js.';renderSync();return}if(!window.google?.accounts?.oauth2){syncError='Google authorization could not load. Check your network and reload.';renderSync();return}tokenClient=google.accounts.oauth2.initTokenClient({client_id:clientId,scope:SHEET_SCOPE+' '+EMAIL_SCOPE,include_granted_scopes:false,callback:receiveToken,error_callback:()=>{loginPending=false;syncError='Google connection was cancelled or the popup was blocked. Try connecting again.';renderSync()}});renderSync()}
+function connectGoogle(chooseAccount){if(loginPending)return;if(!authState.configured){toast('Add the OAuth Client ID in config.js to enable Google connection.');return}if(!tokenClient){toast('Google authorization is still loading. Check your network and reload.');return}loginPending=true;loginGeneration=authGeneration;renderSync();const hint=chooseAccount?'':window.SomaiyaSession?.lastAccount?.()||'';tokenClient.requestAccessToken(hint?{prompt:'',login_hint:hint}:{prompt:'select_account'})}
+async function receiveToken(response){const generation=loginGeneration;loginPending=false;if(generation!==authGeneration)return;if(response.error||!response.access_token){syncError='Google permission was not granted. Try connecting again.';renderSync();return}if(!google.accounts.oauth2.hasGrantedAllScopes(response,SHEET_SCOPE,EMAIL_SCOPE)){syncError='Please grant the requested read-only sheet and email permissions.';renderSync();return}accessToken=response.access_token;tokenExpiresAt=Date.now()+Number(response.expires_in||0)*1000;try{const identity=await googleRead('https://www.googleapis.com/oauth2/v2/userinfo');if(generation!==authGeneration)return;if(!identity.email)throw Error('Google did not provide the connected account email.');authState.authenticated=true;authState.email=identity.email;syncError='';window.SomaiyaSession?.set({accessToken,expiresAt:tokenExpiresAt,email:identity.email});renderSync();await refreshSheet()}catch(e){if(generation!==authGeneration)return;accessToken='';tokenExpiresAt=0;authState.authenticated=false;syncError=e.message;renderSync()}}
+function disconnectGoogle(){window.SomaiyaSession?.forget?.();window.SomaiyaSession?.clear('Disconnected across all dashboards.');accessToken='';tokenExpiresAt=0;loginPending=false;authState={...authState,authenticated:false,email:''};syncError=SAMPLE?'':'Disconnected. Connect with Google to see the asset register again.';clearSheet();toast('Disconnected from all dashboards. Sheet data and the shared session were cleared.')}
+async function googleRead(url){const response=await fetch(url,{headers:{Authorization:'Bearer '+accessToken},cache:'no-store',signal:AbortSignal.timeout(20000)});if(!response.ok){const denied='You do not have access to this dashboard. Ask the IT dashboards administrator.',messages={400:'The dashboard Sheet is not ready: one of its tabs is missing.',401:'Google authorization expired. Click Connect with Google to continue.',403:denied,404:denied,429:'Google rate limit reached. Retrying on the next refresh.'};const error=Error(messages[response.status]||'Google Sheets could not be reached. Retrying automatically.');error.status=response.status;throw error}return response.json()}
+async function readTabs(ranges){const query=ranges.map(r=>'ranges='+encodeURIComponent(r)).join('&');
+ const answer=await googleRead('https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(ArSheet.SHEET_ID)+'/values:batchGet?'+query);return (answer.valueRanges||[]).map(r=>r.values);}
+// The asset list is long, so a normal round reads only Info, and all three tabs in one request once "Data as of" has changed.
+async function readSheet(everything){
+ const had=data;if(had&&!everything){const [values]=await readTabs(ArSheet.RANGES.slice(0,1)),info=ArSheet.mapInfo(values);if(info.asOf&&info.asOf===had.info.asOf)return {...had,info};}
+ const [info,assets,pending]=await readTabs(ArSheet.RANGES);return ArSheet.map({info,assets,pending});}
+async function refreshSheet(everything=false){if(SAMPLE){render();return}if(refreshing)return;if(!authState.authenticated){renderSync();return}
+ if(Date.now()>=tokenExpiresAt){expire();return}
+ refreshing=true;if(data)renderSync();else render();let replaced=false;const generation=authGeneration;
+ try{const next=await readSheet(everything);if(generation!==authGeneration){replaced=true;return}data=next;syncTime=new Date().toISOString();syncError='';}
+ catch(e){if(generation!==authGeneration){replaced=true;return}
+  if(e.status===401){expire();return}
+  if([400,403,404].includes(e.status)||e.format)clearSheet();
+  syncError=e.name==='TimeoutError'?'Google did not answer in time. Retrying automatically.':e.name==='TypeError'?'Google Sheets could not be reached. Check your network. Retrying automatically.':e.message;}
+ finally{refreshing=false;render();if(replaced&&authState.authenticated)refreshSheet()}} // the account changed meanwhile: read with the new one
+function expire(){window.SomaiyaSession?.clear('Google authorization expired. Connect with Google again.');accessToken='';authState={...authState,authenticated:false,email:''};syncError='Google authorization expired. Click Connect with Google to continue.';clearSheet();}
+// ---------- Wiring ----------
+$('refresh').onclick=()=>refreshSheet(true);$('google-connect').onclick=()=>connectGoogle(false);$('settings-connect').onclick=()=>connectGoogle(true);$('disconnect').onclick=disconnectGoogle;
+$('campus').addEventListener('input',()=>{LISTS.action.limit=LISTS.all.limit=STEP;render();});
+for(const key of Object.keys(LISTS)){for(const id of Object.values(LISTS[key].filters))$(id).addEventListener('input',()=>{LISTS[key].limit=STEP;drawList(key);});
+ $(key+'-more').onclick=()=>{LISTS[key].limit+=STEP;drawList(key);if($(key+'-more').hidden)$(key+'-count').focus();};$(key+'-csv').onclick=()=>download(key);}
+$('all-clear').onclick=()=>{clearFilters('all');drawList('all');};
+$('overview-body').onclick=e=>{const b=e.target.closest('[data-status],[data-group]');if(b)openAll(b.dataset.status?{status:b.dataset.status}:{group:b.dataset.group});};
+$('print').onclick=()=>window.print();
+TABS.forEach((t,i)=>{$('tab-'+t).onclick=()=>selectTab(t);
+ $('tab-'+t).onkeydown=e=>{const to={ArrowRight:i+1,ArrowLeft:i-1+TABS.length,Home:0,End:TABS.length-1}[e.key];if(to===undefined)return;e.preventDefault();selectTab(TABS[to%TABS.length],true);};});
+window.addEventListener('focus',()=>refreshSheet());document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSheet();});setInterval(()=>{if(!document.hidden)refreshSheet();},30000);
+clearSheet();
+window.SomaiyaSession?.subscribe(session=>{
+ const connected=!!session.accessToken&&session.expiresAt>Date.now();
+ if(connected&&accessToken===session.accessToken&&authState.authenticated){renderSync();return;}
+ if(!connected&&!authState.authenticated&&!accessToken){if(session.reason&&!SAMPLE){syncError=session.reason;render();}return;}
+ loginPending=false;accessToken=connected?session.accessToken:'';tokenExpiresAt=connected?session.expiresAt:0;
+ authState={...authState,authenticated:connected,email:connected?session.email:''};
+ syncError=connected||SAMPLE?'':session.reason||'Connect with Google to see the asset register.';clearSheet();
+ if(connected)refreshSheet();
+});
+</script><script src="https://accounts.google.com/gsi/client" async defer onload="initializeGoogle()" onerror="if(!SAMPLE){syncError='Google authorization could not load. Check your network and reload.';render()}"></script></body></html>
